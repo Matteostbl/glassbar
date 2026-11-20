@@ -1,11 +1,13 @@
 using System.Runtime.InteropServices;
+using GlassBar.Core.Models;
 
 namespace GlassBar.Shell;
 
 /// <summary>
 /// Safely hides and restores the native Windows 11 taskbar (Shell_TrayWnd & all Shell_SecondaryTrayWnd)
 /// without patching explorer.exe or writing undocumented registry keys.
-/// Also manages official SHAppBarMessage work-area reservation per monitor.
+/// Reserves the bottom work area on EVERY connected monitor (including vertical / secondary monitors)
+/// via official SPI_SETWORKAREA so maximized windows never slide behind GlassBar.
 /// </summary>
 public sealed class NativeTaskbarController : IDisposable
 {
@@ -20,6 +22,9 @@ public sealed class NativeTaskbarController : IDisposable
     private const uint ABS_AUTOHIDE = 0x0000001;
     private const int SW_HIDE = 0;
     private const int SW_SHOW = 5;
+
+    private const uint SPI_SETWORKAREA = 0x002F;
+    private const uint SPIF_SENDCHANGE = 0x0002;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct APPBARDATA
@@ -44,7 +49,11 @@ public sealed class NativeTaskbarController : IDisposable
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern uint RegisterWindowMessageW(string lpString);
 
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SystemParametersInfoW(uint uiAction, uint uiParam, ref NativeWin32.RECT pvParam, uint fWinIni);
+
     private readonly HashSet<nint> _registeredAppBars = [];
+    private readonly List<PixelRect> _reservedMonitorBounds = [];
     private bool _capturedInitialState;
     private bool _wasOriginallyAutoHide;
     private bool _isHidden;
@@ -81,6 +90,20 @@ public sealed class NativeTaskbarController : IDisposable
 
     public static void ShowAllNativeTaskbars(bool restoreAutoHideState, bool originallyAutoHide)
     {
+        // Reset work area on every connected monitor before showing Explorer's native taskbars
+        var monitorMgr = new MonitorManager();
+        foreach (var mon in monitorMgr.GetMonitors())
+        {
+            var full = new NativeWin32.RECT
+            {
+                Left = mon.Bounds.Left,
+                Top = mon.Bounds.Top,
+                Right = mon.Bounds.Right,
+                Bottom = mon.Bounds.Bottom
+            };
+            SystemParametersInfoW(SPI_SETWORKAREA, 0, ref full, SPIF_SENDCHANGE);
+        }
+
         if (restoreAutoHideState)
             SetNativeAutoHideState(originallyAutoHide);
 
@@ -96,7 +119,6 @@ public sealed class NativeTaskbarController : IDisposable
             _capturedInitialState = true;
         }
 
-        // Setting ABS_AUTOHIDE frees Windows' bottom reserved work-area cleanly across all monitors
         SetNativeAutoHideState(true);
 
         foreach (nint hwnd in EnumerateNativeTaskbarWindows())
@@ -115,9 +137,45 @@ public sealed class NativeTaskbarController : IDisposable
         }
     }
 
-    public void RestoreNativeTaskbar()
+    /// <summary>
+    /// Reserves the exact bottom bar zone on EVERY monitor (Primary, Secondary, and Vertical!)
+    /// using official SPI_SETWORKAREA so maximized windows stop cleanly right above GlassBar.
+    /// </summary>
+    public void ReserveMonitorBottomWorkArea(MonitorDescriptor monitor, int reservedHeightPx)
+    {
+        var workRect = new NativeWin32.RECT
+        {
+            Left = monitor.Bounds.Left,
+            Top = monitor.Bounds.Top,
+            Right = monitor.Bounds.Right,
+            Bottom = Math.Max(monitor.Bounds.Top + 200, monitor.Bounds.Bottom - reservedHeightPx)
+        };
+
+        SystemParametersInfoW(SPI_SETWORKAREA, 0, ref workRect, SPIF_SENDCHANGE);
+        _reservedMonitorBounds.Add(monitor.Bounds);
+    }
+
+    public void ClearAllReservedWorkAreas()
     {
         UnregisterAllAppBars();
+
+        foreach (var bounds in _reservedMonitorBounds)
+        {
+            var full = new NativeWin32.RECT
+            {
+                Left = bounds.Left,
+                Top = bounds.Top,
+                Right = bounds.Right,
+                Bottom = bounds.Bottom
+            };
+            SystemParametersInfoW(SPI_SETWORKAREA, 0, ref full, SPIF_SENDCHANGE);
+        }
+        _reservedMonitorBounds.Clear();
+    }
+
+    public void RestoreNativeTaskbar()
+    {
+        ClearAllReservedWorkAreas();
 
         if (_capturedInitialState)
             SetNativeAutoHideState(_wasOriginallyAutoHide);
@@ -196,7 +254,7 @@ public sealed class NativeTaskbarController : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        if (_isHidden || _registeredAppBars.Count > 0)
+        if (_isHidden || _registeredAppBars.Count > 0 || _reservedMonitorBounds.Count > 0)
             RestoreNativeTaskbar();
     }
 }

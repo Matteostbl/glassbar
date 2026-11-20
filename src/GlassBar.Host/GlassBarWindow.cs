@@ -20,50 +20,37 @@ namespace GlassBar.Host;
 
 /// <summary>
 /// Unified floating Liquid Glass dock window per monitor:
-/// [Start] [Date & Clock] [Gemini Usage] [Media] | [Apps with macOS Magnification] [^]
-/// Replaces the native Windows 11 taskbar safely at the bottom edge of each monitor.
+/// [Start] [Apps with macOS Magnification] | [Gemini Usage] [Media] [^ Background Apps] [Network + Volume] [Date & Clock]
+/// Replaces the native Windows 11 taskbar safely across all monitors (including vertical monitors).
 /// </summary>
 internal sealed class GlassBarWindow : IDisposable
 {
-    private const float ShadowPadTopDip = 48f; // Generous headroom for macOS magnified icons + floating tooltip
+    private const float ShadowPadTopDip = 48f;
     private const float ShadowPadBottomDip = 26f;
     private const float ShadowPadSideDip = 22f;
 
     private const nuint HitTestTimerId = 1001;
     private const nuint MagnifyTimerId = 1002;
 
-    private const uint CmdToggleTheme = 1;
-    private const uint CmdToggleCompact = 2;
-    private const uint CmdToggleFilterByMonitor = 3;
-    private const uint CmdToggleNativeTaskbar = 4;
-    private const uint CmdToggleClockWidget = 5;
-    private const uint CmdToggleGeminiWidget = 6;
-    private const uint CmdToggleMediaCard = 7;
-    private const uint CmdResetGeminiSession = 8;
-    private const uint CmdReloadMonitors = 9;
-    private const uint CmdQuit = 10;
-
     private readonly MonitorDescriptor _monitor;
     private readonly Compositor _compositor;
     private readonly Direct2DContext _d2d;
     private readonly GlassBarSettings _settings;
+
+    private readonly Action<GlassBarWindow, int, int> _onShowThemedMenu;
+    private readonly Action<GlassBarWindow, int, int> _onShowBackgroundApps;
     private readonly Action _onToggleTheme;
-    private readonly Action _onToggleCompact;
-    private readonly Action _onToggleFilterByMonitor;
-    private readonly Action _onToggleNativeTaskbar;
-    private readonly Action<string> _onToggleWidget;
     private readonly Action _onOpenGeminiDashboard;
-    private readonly Action _onResetGeminiSession;
-    private readonly Action _onReloadMonitors;
-    private readonly Action _onQuit;
+    private readonly Action<int> _onAdjustGeminiPercent;
     private readonly Action _onMediaPlayPause;
     private readonly Action<bool> _onMediaSkip;
+    private readonly Action<int> _onVolumeScroll;
+    private readonly Action _onVolumeMuteToggle;
 
     private readonly DesktopWindowTarget _target;
     private readonly ContainerVisual _rootVisual;
     private readonly LiquidGlassCapsule _dockCapsule;
 
-    // Dedicated transparent foreground surface above the dock for macOS-style icon magnification & tooltips
     private readonly SpriteVisual _iconOverlayVisual;
     private CompositionDrawingSurface? _iconOverlaySurface;
     private CompositionSurfaceBrush? _iconOverlayBrush;
@@ -72,12 +59,16 @@ internal sealed class GlassBarWindow : IDisposable
 
     private GlassTheme _theme;
     private IReadOnlyList<TrackedWindow> _visibleWindows = [];
-    private GeminiUsageSnapshot _gemini = new(0, 0, "5h 00m", "Lun", false);
+    private GeminiUsageSnapshot _gemini = new(0, 0, "0m", "Lun", false);
     private MediaSnapshot _media = new(false, string.Empty, string.Empty, false, null, 0);
+    private AudioSnapshot _audio = new(75, false, true);
+    private NetworkSnapshot _network = new(NetworkKind.Ethernet, "Ethernet", true);
 
     private float _barWidthDip;
     private float _barHeightDip;
     private float _dpiScale;
+    private int _winScreenX;
+    private int _winScreenY;
     private bool _isClickThrough = true;
     private bool _trackingMouseLeave;
     private bool _disposed;
@@ -93,18 +84,22 @@ internal sealed class GlassBarWindow : IDisposable
     private readonly List<HitZone> _zones = [];
     private string? _hoveredZoneId;
 
-    // Left-to-right layout rects (dock-local DIPs): ALL widgets on the left of the apps
+    // Layout rects (dock-local DIPs)
     private RectangleF _startRect;
-    private RectangleF _clockRect;
-    private bool _showClock;
+    private readonly List<(RectangleF Rect, TrackedWindow Window)> _appSlots = [];
+    private float _dividerX;
+    private bool _hasDivider;
     private RectangleF _geminiRect;
     private bool _showGemini;
     private RectangleF _mediaRect;
     private bool _showMedia;
-    private float _dividerX;
-    private bool _hasDivider;
-    private readonly List<(RectangleF Rect, TrackedWindow Window)> _appSlots = [];
-    private RectangleF _chevronRect;
+    private RectangleF _bgAppsRect;
+    private RectangleF _systemRect;
+    private RectangleF _networkSubRect;
+    private RectangleF _volumeSubRect;
+    private bool _showSystem;
+    private RectangleF _clockRect;
+    private bool _showClock;
 
     private IDWriteTextFormat _bold11;
     private IDWriteTextFormat _bold13;
@@ -121,7 +116,7 @@ internal sealed class GlassBarWindow : IDisposable
         get
         {
             float dockH = _settings.IsCompactMode ? _theme.Layout.CompactCapsuleHeight : _theme.Layout.CapsuleHeight;
-            return (int)MathF.Round((dockH + _theme.Layout.BottomMargin + 4f) * _dpiScale);
+            return (int)MathF.Round((dockH + _theme.Layout.BottomMargin + 6f) * _dpiScale);
         }
     }
 
@@ -133,34 +128,30 @@ internal sealed class GlassBarWindow : IDisposable
         CompositionBrush sharedGlassBrush,
         GlassTheme theme,
         GlassBarSettings settings,
+        Action<GlassBarWindow, int, int> onShowThemedMenu,
+        Action<GlassBarWindow, int, int> onShowBackgroundApps,
         Action onToggleTheme,
-        Action onToggleCompact,
-        Action onToggleFilterByMonitor,
-        Action onToggleNativeTaskbar,
-        Action<string> onToggleWidget,
         Action onOpenGeminiDashboard,
-        Action onResetGeminiSession,
-        Action onReloadMonitors,
-        Action onQuit,
+        Action<int> onAdjustGeminiPercent,
         Action onMediaPlayPause,
-        Action<bool> onMediaSkip)
+        Action<bool> onMediaSkip,
+        Action<int> onVolumeScroll,
+        Action onVolumeMuteToggle)
     {
         _monitor = monitor;
         _compositor = compositor;
         _d2d = d2d;
         _theme = theme;
         _settings = settings;
+        _onShowThemedMenu = onShowThemedMenu;
+        _onShowBackgroundApps = onShowBackgroundApps;
         _onToggleTheme = onToggleTheme;
-        _onToggleCompact = onToggleCompact;
-        _onToggleFilterByMonitor = onToggleFilterByMonitor;
-        _onToggleNativeTaskbar = onToggleNativeTaskbar;
-        _onToggleWidget = onToggleWidget;
         _onOpenGeminiDashboard = onOpenGeminiDashboard;
-        _onResetGeminiSession = onResetGeminiSession;
-        _onReloadMonitors = onReloadMonitors;
-        _onQuit = onQuit;
+        _onAdjustGeminiPercent = onAdjustGeminiPercent;
         _onMediaPlayPause = onMediaPlayPause;
         _onMediaSkip = onMediaSkip;
+        _onVolumeScroll = onVolumeScroll;
+        _onVolumeMuteToggle = onVolumeMuteToggle;
         _dpiScale = monitor.ScaleFactor;
 
         (_bold11, _bold13, _bold15, _bold16, _regular10, _microBold9) = CreateTextFormats(theme);
@@ -175,6 +166,8 @@ internal sealed class GlassBarWindow : IDisposable
         uint style = NativeWin32.WS_POPUP | NativeWin32.WS_VISIBLE;
 
         var (winX, winY, winW, winH) = ComputeWindowRectPx();
+        _winScreenX = winX;
+        _winScreenY = winY;
 
         Hwnd = HostWin32.CreateWindowExW(
             exStyle,
@@ -246,7 +239,6 @@ internal sealed class GlassBarWindow : IDisposable
         float capsuleH = _settings.IsCompactMode ? _theme.Layout.CompactCapsuleHeight : _theme.Layout.CapsuleHeight;
         _barHeightDip = capsuleH + ShadowPadTopDip + ShadowPadBottomDip;
 
-        // When replacing the native taskbar, anchor directly to physical monitor Bounds!
         PixelRect anchor = _settings.HideNativeTaskbar ? _monitor.Bounds : _monitor.WorkArea;
         _barWidthDip = anchor.Width / _dpiScale;
 
@@ -304,6 +296,8 @@ internal sealed class GlassBarWindow : IDisposable
     public void RepositionWindow()
     {
         var (winX, winY, winW, winH) = ComputeWindowRectPx();
+        _winScreenX = winX;
+        _winScreenY = winY;
         HostWin32.SetWindowPos(
             Hwnd, HostWin32.HWND_TOPMOST, winX, winY, winW, winH,
             HostWin32.SWP_NOACTIVATE | HostWin32.SWP_SHOWWINDOW);
@@ -320,11 +314,20 @@ internal sealed class GlassBarWindow : IDisposable
         LayoutAndRender(animateDock: _settings.EnableAnimations);
     }
 
-    public void UpdateWidgets(GeminiUsageSnapshot gemini, MediaSnapshot media)
+    public void UpdateWidgets(GeminiUsageSnapshot gemini, MediaSnapshot media, AudioSnapshot audio, NetworkSnapshot network)
     {
         _gemini = gemini;
         _media = media;
+        _audio = audio;
+        _network = network;
         RedrawDock();
+    }
+
+    public (int screenX, int screenY) DockTopAnchorForZone(RectangleF dockLocalRect)
+    {
+        int x = _winScreenX + (int)MathF.Round((_dockCapsule.X + dockLocalRect.X + dockLocalRect.Width * 0.5f) * _dpiScale);
+        int y = _winScreenY + (int)MathF.Round(_dockCapsule.Y * _dpiScale);
+        return (x, y);
     }
 
     public void LayoutAndRender(bool animateDock)
@@ -341,33 +344,30 @@ internal sealed class GlassBarWindow : IDisposable
         bool isNarrow = _barWidthDip < 1200f || _monitor.IsPortrait;
 
         float startW = tileH;
-        float clockW = isNarrow ? 94f : (compact ? 136f : 154f);
         float geminiW = compact ? 186f : 212f;
-        float mediaW = compact ? 174f : 202f;
+        float mediaW = compact ? 172f : 198f;
+        float bgAppsW = compact ? 28f : 34f;
+        float systemW = isNarrow ? 74f : (compact ? 84f : 96f);
+        float clockW = isNarrow ? 92f : (compact ? 134f : 150f);
         float dividerSpace = 10f;
-        float chevronW = compact ? 26f : 32f;
         float appSlotW = tileH;
 
-        _showClock = _settings.ShowClockWidget;
         _showGemini = _settings.ShowGeminiWidget && !isNarrow;
         _showMedia = _settings.ShowMediaCardWidget && !isNarrow;
+        _showSystem = _settings.ShowSystemClusterWidget;
+        _showClock = _settings.ShowClockWidget;
 
-        bool anyWidget = _showClock || _showGemini || _showMedia;
-        float fixedWidth = padX * 2f + startW + gap + chevronW;
-        if (_showClock) fixedWidth += clockW + gap;
+        bool anyRightItem = _showGemini || _showMedia || _showSystem || _showClock;
+        float fixedWidth = padX * 2f + startW + gap + bgAppsW;
         if (_showGemini) fixedWidth += geminiW + gap;
         if (_showMedia) fixedWidth += mediaW + gap;
-        if (anyWidget) fixedWidth += dividerSpace;
+        if (_showSystem) fixedWidth += systemW + gap;
+        if (_showClock) fixedWidth += clockW + gap;
+        if (anyRightItem) fixedWidth += dividerSpace;
 
         float remainingForApps = MathF.Max(appSlotW, maxDockW - fixedWidth - gap);
         int maxApps = Math.Max(1, (int)((remainingForApps + gap) / (appSlotW + gap)));
         int appCount = Math.Min(_visibleWindows.Count, maxApps);
-
-        float appsWidth = appCount > 0 ? appCount * appSlotW + (appCount - 1) * gap : 0f;
-        float totalDockW = MathF.Min(maxDockW, fixedWidth + (appCount > 0 ? appsWidth + gap : 0f));
-
-        float dockX = (_barWidthDip - totalDockW) * 0.5f;
-        float dockY = ShadowPadTopDip;
 
         // Preserve existing magnification scales when window list refreshes
         var nextScales = new float[appCount];
@@ -385,7 +385,7 @@ internal sealed class GlassBarWindow : IDisposable
         _zones.Add(new HitZone("start", cursor, tilePadY, startW, tileH));
         cursor += startW + gap;
 
-        // 2. ALL APPLICATIONS ON THE LEFT (with macOS hover magnification!)
+        // 2. ALL APPLICATIONS ON THE LEFT (with macOS wave magnification!)
         for (int i = 0; i < appCount; i++)
         {
             var r = new RectangleF(cursor, tilePadY, appSlotW, tileH);
@@ -395,14 +395,14 @@ internal sealed class GlassBarWindow : IDisposable
         }
 
         // Subtle glass divider separating Left Apps from Right Widgets
-        _hasDivider = anyWidget && appCount > 0;
+        _hasDivider = anyRightItem && appCount > 0;
         if (_hasDivider)
         {
             _dividerX = cursor + 2f;
             cursor += dividerSpace;
         }
 
-        // 3. ALL WIDGETS & DATE/CLOCK ON THE RIGHT
+        // 3. ALL WIDGETS ON THE RIGHT
         if (_showGemini)
         {
             _geminiRect = new RectangleF(cursor, tilePadY, geminiW, tileH);
@@ -417,21 +417,34 @@ internal sealed class GlassBarWindow : IDisposable
             cursor += mediaW + gap;
         }
 
-        // Quick Menu Chevron (^) right before Date & Clock
-        _chevronRect = new RectangleF(cursor, tilePadY, chevronW, tileH);
-        _zones.Add(new HitZone("chevron", cursor, tilePadY, chevronW, tileH));
-        cursor += chevronW + gap;
+        // Background Apps Tray Flyout button (^)
+        _bgAppsRect = new RectangleF(cursor, tilePadY, bgAppsW, tileH);
+        _zones.Add(new HitZone("bgapps", cursor, tilePadY, bgAppsW, tileH));
+        cursor += bgAppsW + gap;
 
-        // Date & Clock anchored cleanly at the far right
+        // Network + Volume System Controls Tile
+        if (_showSystem)
+        {
+            _systemRect = new RectangleF(cursor, tilePadY, systemW, tileH);
+            float netW = isNarrow ? 30f : 34f;
+            _networkSubRect = new RectangleF(cursor, tilePadY, netW, tileH);
+            _volumeSubRect = new RectangleF(cursor + netW, tilePadY, systemW - netW, tileH);
+            _zones.Add(new HitZone("network", _networkSubRect.X, _networkSubRect.Y, _networkSubRect.Width, _networkSubRect.Height));
+            _zones.Add(new HitZone("volume", _volumeSubRect.X, _volumeSubRect.Y, _volumeSubRect.Width, _volumeSubRect.Height));
+            cursor += systemW + gap;
+        }
+
+        // Date & Clock anchored at far right
         if (_showClock)
         {
             _clockRect = new RectangleF(cursor, tilePadY, clockW, tileH);
             _zones.Add(new HitZone("clock", cursor, tilePadY, clockW, tileH));
         }
 
-        float exactRight = _showClock ? _clockRect.Right : _chevronRect.Right;
-        totalDockW = exactRight + padX;
-        dockX = (_barWidthDip - totalDockW) * 0.5f;
+        float exactRight = _showClock ? _clockRect.Right : (_showSystem ? _systemRect.Right : _bgAppsRect.Right);
+        float totalDockW = exactRight + padX;
+        float dockX = (_barWidthDip - totalDockW) * 0.5f;
+        float dockY = ShadowPadTopDip;
 
         _dockCapsule.SetBounds(dockX, dockY, totalDockW, dockH, radius, _dpiScale, animatePosition: animateDock);
         RedrawDock();
@@ -454,17 +467,15 @@ internal sealed class GlassBarWindow : IDisposable
             // 1. Start Squircle
             DrawStartTile(dc, _startRect, tileRadius, dark, primary, accent);
 
-            // 2. Left Widgets
-            if (_showClock)
-                DrawDateClockCard(dc, _clockRect, tileRadius, dark, primary, secondary);
+            // 2. App squircle frames & active dots
+            for (int i = 0; i < _appSlots.Count; i++)
+            {
+                var (rect, win) = _appSlots[i];
+                bool hovered = _hoveredZoneId == $"app_{i}";
+                DrawAppTileBackdrop(dc, rect, tileRadius, win, hovered, dark, accent);
+            }
 
-            if (_showGemini)
-                DrawGeminiUsageCard(dc, _geminiRect, tileRadius, dark, primary, secondary);
-
-            if (_showMedia)
-                DrawMediaOrCalendarCard(dc, _mediaRect, tileRadius, dark, primary, secondary);
-
-            // Subtle glass vertical separator between widgets and apps
+            // Glass vertical separator
             if (_hasDivider)
             {
                 using var divBrush = dc.CreateSolidColorBrush(dark
@@ -473,23 +484,23 @@ internal sealed class GlassBarWindow : IDisposable
                 dc.DrawLine(new Vector2(_dividerX, 12f), new Vector2(_dividerX, h - 12f), divBrush, 1.0f);
             }
 
-            // 3. App squircle frames & active dots (the icons themselves draw on _iconOverlayVisual for macOS pop-out!)
-            for (int i = 0; i < _appSlots.Count; i++)
-            {
-                var (rect, win) = _appSlots[i];
-                bool hovered = _hoveredZoneId == $"app_{i}";
-                DrawAppTileBackdrop(dc, rect, tileRadius, win, hovered, dark, accent);
-            }
+            // 3. Right Widgets
+            if (_showGemini)
+                DrawGeminiUsageCard(dc, _geminiRect, tileRadius, dark, primary, secondary);
 
-            // 4. Quick Menu Chevron (^)
-            DrawChevronTile(dc, _chevronRect, tileRadius, dark, primary, accent);
+            if (_showMedia)
+                DrawMediaOrCalendarCard(dc, _mediaRect, tileRadius, dark, primary, secondary);
+
+            DrawBgAppsChevronTile(dc, _bgAppsRect, tileRadius, dark, primary, accent);
+
+            if (_showSystem)
+                DrawSystemNetworkAudioTile(dc, _systemRect, tileRadius, dark, primary, secondary, accent);
+
+            if (_showClock)
+                DrawDateClockCard(dc, _clockRect, tileRadius, dark, primary, secondary);
         });
     }
 
-    /// <summary>
-    /// Draws magnified macOS-style app icons (physically rising above the glass bar edge!)
-    /// and a crisp glass tooltip pill above the hovered app.
-    /// </summary>
     private void RedrawMagnifiedIconsOverlay()
     {
         if (_iconOverlaySurface is null || _disposed)
@@ -523,15 +534,12 @@ internal sealed class GlassBarWindow : IDisposable
 
                 float progress = Math.Clamp((scale - 1.0f) / (maxScale - 1.0f), 0f, 1f);
                 float drawSize = baseIcon * scale;
-
-                // Lift smoothly upward as scale increases (macOS dock pop-out!)
                 float liftY = progress * 14f;
                 float cx = dockX + rect.X + rect.Width * 0.5f;
                 float cy = dockY + rect.Y + rect.Height * 0.5f - 1.2f - liftY;
                 float ix = cx - drawSize * 0.5f;
                 float iy = cy - drawSize * 0.5f;
 
-                // Soft glow / grounding shadow beneath lifted icon
                 if (progress > 0.05f)
                 {
                     using var shadowBrush = dc.CreateSolidColorBrush(new Color4(0f, 0f, 0f, 0.28f * progress));
@@ -557,7 +565,7 @@ internal sealed class GlassBarWindow : IDisposable
                 }
             }
 
-            // Floating frosted tooltip pill right above the hovered app (macOS style!)
+            // Floating frosted tooltip pill above hovered app
             if (hoveredIndex >= 0 && hoveredIndex < _appSlots.Count)
             {
                 var (rect, win) = _appSlots[hoveredIndex];
@@ -570,10 +578,10 @@ internal sealed class GlassBarWindow : IDisposable
 
                 var tipRect = new RectangleF(tipX, tipY, tipW, tipH);
                 using var tipBg = dc.CreateSolidColorBrush(_theme.IsDark
-                    ? new Color4(0.06f, 0.08f, 0.13f, 0.84f)
-                    : new Color4(0.97f, 0.98f, 1f, 0.90f));
+                    ? new Color4(0.06f, 0.08f, 0.13f, 0.86f)
+                    : new Color4(0.97f, 0.98f, 1f, 0.92f));
                 using var tipBorder = dc.CreateSolidColorBrush(_theme.IsDark
-                    ? new Color4(1f, 1f, 1f, 0.24f)
+                    ? new Color4(1f, 1f, 1f, 0.22f)
                     : new Color4(0f, 0f, 0f, 0.14f));
                 using var tipTxt = dc.CreateSolidColorBrush(Direct2DContext.ToColor4(RgbaColor.ParseHex(_theme.Typography.PrimaryTextColor)));
 
@@ -600,7 +608,6 @@ internal sealed class GlassBarWindow : IDisposable
         using (var bgBrush = dc.CreateSolidColorBrush(fill))
             dc.FillRoundedRectangle(new RoundedRectangle(rect, radius, radius), bgBrush);
 
-        // Whisper-thin, refined specular glass border (much softer than before)
         float topAlpha = dark ? (hovered ? 0.36f : 0.21f) : (hovered ? 0.72f : 0.48f);
         float botAlpha = dark ? (hovered ? 0.14f : 0.07f) : (hovered ? 0.28f : 0.16f);
 
@@ -663,21 +670,16 @@ internal sealed class GlassBarWindow : IDisposable
         dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(dx, dy, dotW, dotH), dotH * 0.5f, dotH * 0.5f), dotBrush);
     }
 
-    /// <summary>
-    /// Gemini Usage / Credits 2-Bar Card (Session & Weekly) with iconic 4-point Gemini sparkle badge.
-    /// </summary>
     private void DrawGeminiUsageCard(ID2D1DeviceContext dc, RectangleF r, float radius, bool dark, Color4 primary, Color4 secondary)
     {
         bool hovered = _hoveredZoneId == "gemini";
         DrawGlassTile(dc, r, radius, dark, hovered, emphasize: true);
 
-        // Left rounded white/dark badge with Gemini 4-point Sparkle
         float badgeSize = r.Height - 10f;
         var badgeRect = new RectangleF(r.X + 5f, r.Y + 5f, badgeSize, badgeSize);
         using (var badgeBg = dc.CreateSolidColorBrush(dark ? new Color4(0.96f, 0.97f, 1f, 0.95f) : new Color4(0.08f, 0.10f, 0.16f, 0.94f)))
             dc.FillRoundedRectangle(new RoundedRectangle(badgeRect, 9f, 9f), badgeBg);
 
-        // Draw iconic 4-point Gemini star with blue -> indigo -> cyan gradient
         float cx = badgeRect.X + badgeRect.Width * 0.5f;
         float cy = badgeRect.Y + badgeRect.Height * 0.5f;
         float outerR = badgeSize * 0.36f;
@@ -709,14 +711,12 @@ internal sealed class GlassBarWindow : IDisposable
             dc.FillGeometry(starGeo, gemBrush);
         }
 
-        // Tiny live green status dot on badge corner when Gemini / Antigravity is actively tracked
         if (_gemini.IsGeminiActiveNow)
         {
             using var liveDot = dc.CreateSolidColorBrush(new Color4(0.20f, 0.86f, 0.45f, 1f));
             dc.FillEllipse(new Ellipse(new Vector2(badgeRect.Right - 4f, badgeRect.Top + 4f), 2.8f, 2.8f), liveDot);
         }
 
-        // Right 2 rows: Session & Semaine (matching the exact typography & layout of the reference!)
         float contentX = badgeRect.Right + 8f;
         float contentW = r.Right - contentX - 9f;
         float rowH = (r.Height - 10f) * 0.5f;
@@ -734,7 +734,7 @@ internal sealed class GlassBarWindow : IDisposable
     {
         float labelW = 46f;
         float pctW = 30f;
-        float subW = 40f;
+        float subW = 38f;
         float barX = x + labelW + 2f;
         float barW = MathF.Max(22f, w - labelW - subW - pctW - 8f);
         float barH = 4.0f;
@@ -773,7 +773,6 @@ internal sealed class GlassBarWindow : IDisposable
 
         float thumbSize = r.Height - 10f;
         var leftTile = new RectangleF(r.X + 5f, r.Y + 5f, thumbSize, thumbSize);
-
         bool hasMedia = _media.HasSession;
 
         if (hasMedia)
@@ -836,9 +835,9 @@ internal sealed class GlassBarWindow : IDisposable
         using (var barBrush = dc.CreateSolidColorBrush(accentBarColor))
             dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(textX, line1Y + 2f, 2.5f, 12.5f), 1.25f, 1.25f), barBrush);
 
-        string title = hasMedia ? Truncate(_media.Title, 19) : "Rechercher";
+        string title = hasMedia ? Truncate(_media.Title, 18) : "Rechercher";
         string subtitle = hasMedia
-            ? $"{(_media.IsPlaying ? "▶" : "❚❚")} {Truncate(string.IsNullOrEmpty(_media.Artist) ? "Lecture en cours" : _media.Artist, 18)}"
+            ? $"{(_media.IsPlaying ? "▶" : "❚❚")} {Truncate(string.IsNullOrEmpty(_media.Artist) ? "Lecture en cours" : _media.Artist, 17)}"
             : "Aucun média actif";
 
         using var pBrush = dc.CreateSolidColorBrush(primary);
@@ -851,9 +850,9 @@ internal sealed class GlassBarWindow : IDisposable
         dc.DrawText(subtitle, _regular10, new Vortice.Mathematics.Rect(textX, line2Y, textW, 15f), sBrush);
     }
 
-    private void DrawChevronTile(ID2D1DeviceContext dc, RectangleF r, float radius, bool dark, Color4 primary, Color4 accent)
+    private void DrawBgAppsChevronTile(ID2D1DeviceContext dc, RectangleF r, float radius, bool dark, Color4 primary, Color4 accent)
     {
-        bool hovered = _hoveredZoneId == "chevron";
+        bool hovered = _hoveredZoneId == "bgapps";
         DrawGlassTile(dc, r, radius, dark, hovered, emphasize: false);
 
         float cx = r.X + r.Width * 0.5f;
@@ -861,6 +860,131 @@ internal sealed class GlassBarWindow : IDisposable
         using var brush = dc.CreateSolidColorBrush(hovered ? accent : primary);
         dc.DrawLine(new Vector2(cx - 4.5f, cy + 2f), new Vector2(cx, cy - 2.5f), brush, 1.6f);
         dc.DrawLine(new Vector2(cx, cy - 2.5f), new Vector2(cx + 4.5f, cy + 2f), brush, 1.6f);
+    }
+
+    /// <summary>
+    /// Sleek Network (Ethernet / Wi-Fi) + Sound Volume (% + scroll wheel + click mute) system squircle right next to Date & Clock.
+    /// </summary>
+    private void DrawSystemNetworkAudioTile(ID2D1DeviceContext dc, RectangleF r, float radius, bool dark, Color4 primary, Color4 secondary, Color4 accent)
+    {
+        bool netHover = _hoveredZoneId == "network";
+        bool volHover = _hoveredZoneId == "volume";
+        DrawGlassTile(dc, r, radius, dark, netHover || volHover, emphasize: true);
+
+        var subHoverFill = dark ? new Color4(1f, 1f, 1f, 0.12f) : new Color4(1f, 1f, 1f, 0.45f);
+        var danger = new Color4(0.96f, 0.34f, 0.32f, 1f);
+
+        // 1. Network sub-zone (left side of tile)
+        if (netHover)
+        {
+            using var hb = dc.CreateSolidColorBrush(subHoverFill);
+            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(_networkSubRect.X + 3f, _networkSubRect.Y + 4f, _networkSubRect.Width - 4f, _networkSubRect.Height - 8f), 9f, 9f), hb);
+        }
+
+        float ncx = _networkSubRect.X + _networkSubRect.Width * 0.5f + 1f;
+        float ncy = _networkSubRect.Y + _networkSubRect.Height * 0.5f;
+        Color4 netCol = !_network.IsConnected ? danger : (netHover ? accent : primary);
+
+        using (var netBrush = dc.CreateSolidColorBrush(netCol))
+        {
+            if (_network.Kind == NetworkKind.Ethernet)
+            {
+                // Crisp minimal Ethernet monitor/plug glyph
+                dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(ncx - 6.5f, ncy - 6f, 13f, 9f), 1.8f, 1.8f), netBrush, 1.4f);
+                dc.DrawLine(new Vector2(ncx, ncy + 3f), new Vector2(ncx, ncy + 6.5f), netBrush, 1.4f);
+                dc.DrawLine(new Vector2(ncx - 4.5f, ncy + 6.5f), new Vector2(ncx + 4.5f, ncy + 6.5f), netBrush, 1.4f);
+            }
+            else if (_network.Kind == NetworkKind.Wifi)
+            {
+                // Crisp Wi-Fi arcs
+                dc.FillEllipse(new Ellipse(new Vector2(ncx, ncy + 4.5f), 1.5f, 1.5f), netBrush);
+                DrawWifiArc(dc, ncx, ncy + 4.5f, 4.5f, netBrush);
+                DrawWifiArc(dc, ncx, ncy + 4.5f, 8.2f, netBrush);
+            }
+            else
+            {
+                // Offline crossed globe
+                dc.DrawEllipse(new Ellipse(new Vector2(ncx, ncy), 6f, 6f), netBrush, 1.4f);
+                dc.DrawLine(new Vector2(ncx - 5f, ncy - 5f), new Vector2(ncx + 5f, ncy + 5f), netBrush, 1.5f);
+            }
+        }
+
+        // Subtle inner divider between Network & Sound
+        using (var div = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.12f) : new Color4(0f, 0f, 0f, 0.10f)))
+            dc.DrawLine(new Vector2(_volumeSubRect.X, r.Y + 11f), new Vector2(_volumeSubRect.X, r.Bottom - 11f), div, 0.9f);
+
+        // 2. Sound Volume sub-zone (right side of tile)
+        if (volHover)
+        {
+            using var hb = dc.CreateSolidColorBrush(subHoverFill);
+            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(_volumeSubRect.X + 2f, _volumeSubRect.Y + 4f, _volumeSubRect.Width - 5f, _volumeSubRect.Height - 8f), 9f, 9f), hb);
+        }
+
+        bool narrow = _systemRect.Width < 80f;
+        float scx = narrow ? _volumeSubRect.X + _volumeSubRect.Width * 0.5f - 2f : _volumeSubRect.X + 14f;
+        float scy = _volumeSubRect.Y + _volumeSubRect.Height * 0.5f;
+        Color4 volCol = _audio.IsMuted ? danger : (volHover ? accent : primary);
+
+        using (var volBrush = dc.CreateSolidColorBrush(volCol))
+        {
+            // Speaker cone polygon
+            using (var cone = _d2d.D2DFactory.CreatePathGeometry())
+            {
+                using (var sink = cone.Open())
+                {
+                    sink.BeginFigure(new Vector2(scx - 6f, scy - 2.6f), FigureBegin.Filled);
+                    sink.AddLine(new Vector2(scx - 3f, scy - 2.6f));
+                    sink.AddLine(new Vector2(scx + 0.8f, scy - 5.8f));
+                    sink.AddLine(new Vector2(scx + 0.8f, scy + 5.8f));
+                    sink.AddLine(new Vector2(scx - 3f, scy + 2.6f));
+                    sink.AddLine(new Vector2(scx - 6f, scy + 2.6f));
+                    sink.EndFigure(FigureEnd.Closed);
+                    sink.Close();
+                }
+                dc.FillGeometry(cone, volBrush);
+            }
+
+            if (_audio.IsMuted || _audio.VolumePercent == 0)
+            {
+                dc.DrawLine(new Vector2(scx + 3.2f, scy - 2.8f), new Vector2(scx + 7.5f, scy + 2.8f), volBrush, 1.4f);
+                dc.DrawLine(new Vector2(scx + 7.5f, scy - 2.8f), new Vector2(scx + 3.2f, scy + 2.8f), volBrush, 1.4f);
+            }
+            else
+            {
+                if (_audio.VolumePercent >= 1)
+                    dc.DrawLine(new Vector2(scx + 3.6f, scy - 2.6f), new Vector2(scx + 3.6f, scy + 2.6f), volBrush, 1.4f);
+                if (_audio.VolumePercent >= 45)
+                    dc.DrawLine(new Vector2(scx + 6.4f, scy - 4.4f), new Vector2(scx + 6.4f, scy + 4.4f), volBrush, 1.4f);
+            }
+
+            if (!narrow)
+            {
+                _bold11.TextAlignment = TextAlignment.Trailing;
+                string txt = _audio.IsMuted ? "Off" : $"{_audio.VolumePercent}%";
+                dc.DrawText(txt, _bold11, new Vortice.Mathematics.Rect(_volumeSubRect.X + 20f, _volumeSubRect.Y, _volumeSubRect.Width - 28f, _volumeSubRect.Height), volBrush);
+            }
+        }
+    }
+
+    private void DrawWifiArc(ID2D1DeviceContext dc, float cx, float cy, float radius, ID2D1Brush brush)
+    {
+        using var geo = _d2d.D2DFactory.CreatePathGeometry();
+        using (var sink = geo.Open())
+        {
+            float a1 = -MathF.PI * 0.78f;
+            float a2 = -MathF.PI * 0.22f;
+            sink.BeginFigure(new Vector2(cx + MathF.Cos(a1) * radius, cy + MathF.Sin(a1) * radius), FigureBegin.Hollow);
+            sink.AddArc(new ArcSegment
+            {
+                Point = new Vector2(cx + MathF.Cos(a2) * radius, cy + MathF.Sin(a2) * radius),
+                Size = new Vortice.Mathematics.Size(radius, radius),
+                SweepDirection = SweepDirection.Clockwise,
+                ArcSize = ArcSize.Small
+            });
+            sink.EndFigure(FigureEnd.Open);
+            sink.Close();
+        }
+        dc.DrawGeometry(geo, brush, 1.4f);
     }
 
     private void DrawDateClockCard(ID2D1DeviceContext dc, RectangleF r, float radius, bool dark, Color4 primary, Color4 secondary)
@@ -948,12 +1072,20 @@ internal sealed class GlassBarWindow : IDisposable
                 return 0;
 
             case HostWin32.WM_RBUTTONUP:
-                ShowContextMenu();
+                if (HostWin32.GetCursorPos(out var pt))
+                {
+                    int anchorY = _winScreenY + (int)MathF.Round(_dockCapsule.Y * _dpiScale);
+                    _onShowThemedMenu(this, pt.X, anchorY);
+                }
                 return 0;
 
             case HostWin32.WM_MOUSEWHEEL:
                 short delta = (short)((wParam >> 16) & 0xFFFF);
-                if (_hoveredZoneId == "media" && _media.HasSession)
+                if (_hoveredZoneId == "volume")
+                    _onVolumeScroll(delta > 0 ? 4 : -4);
+                else if (_hoveredZoneId == "gemini")
+                    _onAdjustGeminiPercent(delta > 0 ? 5 : -5);
+                else if (_hoveredZoneId == "media" && _media.HasSession)
                     _onMediaSkip(delta > 0);
                 return 0;
 
@@ -980,7 +1112,6 @@ internal sealed class GlassBarWindow : IDisposable
         float xDip = pt.X / _dpiScale;
         float yDip = pt.Y / _dpiScale;
 
-        // Include slightly raised magnified icons area when already hovering apps
         bool overDock = _dockCapsule.ContainsDip(xDip, yDip) ||
             (_mouseInAppsBand && xDip >= _dockCapsule.X && xDip <= _dockCapsule.X + _dockCapsule.WidthDip &&
              yDip >= _dockCapsule.Y - 16f && yDip <= _dockCapsule.Y + _dockCapsule.HeightDip);
@@ -1011,7 +1142,6 @@ internal sealed class GlassBarWindow : IDisposable
         float yDip = clientY / _dpiScale;
         _mouseClientXDip = xDip;
 
-        // Check whether cursor is inside the Apps band for macOS fisheye magnification
         bool inApps = false;
         if (_appSlots.Count > 0)
         {
@@ -1054,7 +1184,7 @@ internal sealed class GlassBarWindow : IDisposable
     {
         if (_magnifyTimerActive) return;
         _magnifyTimerActive = true;
-        HostWin32.SetTimer(Hwnd, MagnifyTimerId, 16, 0); // 60 FPS smooth easing while hovering/settling
+        HostWin32.SetTimer(Hwnd, MagnifyTimerId, 16, 0);
     }
 
     private void StepMagnificationAnimation()
@@ -1065,8 +1195,8 @@ internal sealed class GlassBarWindow : IDisposable
             return;
         }
 
-        float maxScale = MathF.Max(1.1f, _theme.Motion.HoverScale); // 1.48x macOS magnification
-        const float spreadDip = 104f; // Smooth bell wave reaching 1-2 neighbor icons
+        float maxScale = MathF.Max(1.1f, _theme.Motion.HoverScale);
+        const float spreadDip = 104f;
         const float easing = 0.28f;
 
         bool anyMoving = false;
@@ -1082,7 +1212,6 @@ internal sealed class GlassBarWindow : IDisposable
                 if (dist < spreadDip)
                 {
                     float t = 1f - dist / spreadDip;
-                    // Smooth raised-cosine bell curve (authentic macOS Dock magnification curve)
                     float curve = 0.5f - 0.5f * MathF.Cos(t * MathF.PI);
                     targetScale = 1.0f + (maxScale - 1.0f) * curve;
                 }
@@ -1147,64 +1276,20 @@ internal sealed class GlassBarWindow : IDisposable
                 if (_media.HasSession) _onMediaPlayPause();
                 else ShellActions.OpenWindowsSearch();
                 break;
-            case "chevron":
-                ShowContextMenu();
+            case "bgapps":
+                var (ax, ay) = DockTopAnchorForZone(_bgAppsRect);
+                _onShowBackgroundApps(this, ax, ay);
+                break;
+            case "network":
+                ShellActions.OpenWindowsQuickSettings();
+                break;
+            case "volume":
+                _onVolumeMuteToggle();
                 break;
             default:
                 if (zone.Value.TargetHwnd != 0)
                     WindowTracker.ActivateOrToggleMinimize(zone.Value.TargetHwnd);
                 break;
-        }
-    }
-
-    private void ShowContextMenu()
-    {
-        if (!HostWin32.GetCursorPos(out var pt))
-            return;
-
-        nint menu = HostWin32.CreatePopupMenu();
-        try
-        {
-            string themeLabel = _theme.IsDark
-                ? "Passer au verre Crystal Clair"
-                : "Passer au verre Crystal Sombre";
-
-            HostWin32.AppendMenuW(menu, HostWin32.MF_STRING, CmdToggleTheme, themeLabel);
-            HostWin32.AppendMenuW(menu, HostWin32.MF_STRING | (_settings.IsCompactMode ? HostWin32.MF_CHECKED : 0), CmdToggleCompact, "Mode Compact");
-            HostWin32.AppendMenuW(menu, HostWin32.MF_STRING | (_settings.FilterWindowsByMonitor ? HostWin32.MF_CHECKED : 0), CmdToggleFilterByMonitor, "Filtrer les apps par écran");
-            HostWin32.AppendMenuW(menu, HostWin32.MF_STRING | (_settings.HideNativeTaskbar ? HostWin32.MF_CHECKED : 0), CmdToggleNativeTaskbar, "Remplacer la barre Windows native");
-            HostWin32.AppendMenuW(menu, HostWin32.MF_SEPARATOR, 0, null);
-            HostWin32.AppendMenuW(menu, HostWin32.MF_STRING | (_settings.ShowClockWidget ? HostWin32.MF_CHECKED : 0), CmdToggleClockWidget, "Widget : Date & Heure");
-            HostWin32.AppendMenuW(menu, HostWin32.MF_STRING | (_settings.ShowGeminiWidget ? HostWin32.MF_CHECKED : 0), CmdToggleGeminiWidget, "Widget : Crédits / Usage Gemini");
-            HostWin32.AppendMenuW(menu, HostWin32.MF_STRING | (_settings.ShowMediaCardWidget ? HostWin32.MF_CHECKED : 0), CmdToggleMediaCard, "Widget : Lecteur Média / Calendrier");
-            HostWin32.AppendMenuW(menu, HostWin32.MF_STRING, CmdResetGeminiSession, "Réinitialiser la session Gemini (0%)");
-            HostWin32.AppendMenuW(menu, HostWin32.MF_SEPARATOR, 0, null);
-            HostWin32.AppendMenuW(menu, HostWin32.MF_STRING, CmdReloadMonitors, $"Recharger les écrans ({_monitor.FriendlyName})");
-            HostWin32.AppendMenuW(menu, HostWin32.MF_STRING, CmdQuit, "Quitter & restaurer la barre Windows (Ctrl+Alt+Shift+Q)");
-
-            HostWin32.SetForegroundWindow(Hwnd);
-            uint cmd = HostWin32.TrackPopupMenu(
-                menu,
-                HostWin32.TPM_RETURNCMD | HostWin32.TPM_RIGHTBUTTON,
-                pt.X, pt.Y, 0, Hwnd, 0);
-
-            switch (cmd)
-            {
-                case CmdToggleTheme: _onToggleTheme(); break;
-                case CmdToggleCompact: _onToggleCompact(); break;
-                case CmdToggleFilterByMonitor: _onToggleFilterByMonitor(); break;
-                case CmdToggleNativeTaskbar: _onToggleNativeTaskbar(); break;
-                case CmdToggleClockWidget: _onToggleWidget("clock"); break;
-                case CmdToggleGeminiWidget: _onToggleWidget("gemini"); break;
-                case CmdToggleMediaCard: _onToggleWidget("media"); break;
-                case CmdResetGeminiSession: _onResetGeminiSession(); break;
-                case CmdReloadMonitors: _onReloadMonitors(); break;
-                case CmdQuit: _onQuit(); break;
-            }
-        }
-        finally
-        {
-            HostWin32.DestroyMenu(menu);
         }
     }
 

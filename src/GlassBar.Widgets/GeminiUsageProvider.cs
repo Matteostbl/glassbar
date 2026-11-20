@@ -13,8 +13,8 @@ public sealed record GeminiUsageSnapshot(
 
 /// <summary>
 /// Tracks active Gemini / Antigravity session & weekly usage cleanly in %LocalAppData%\GlassBar\gemini-usage.json.
-/// Google does not expose a public consumer quota API, so this provider measures real active usage time
-/// across Gemini / Antigravity windows, persists weekly totals, and opens the official usage page on click.
+/// Automatically detects when Antigravity, Gemini, or Google AI Studio is open/active,
+/// persists totals across restarts, supports quick mouse-wheel calibration, and opens Google AI Studio usage on click.
 /// </summary>
 public sealed class GeminiUsageProvider
 {
@@ -22,10 +22,10 @@ public sealed class GeminiUsageProvider
     {
         public DateTime SessionWindowStartUtc { get; set; } = DateTime.UtcNow;
         public double SessionActiveMinutes { get; set; } = 0;
-        public double SessionBudgetMinutes { get; set; } = 300; // 5h rolling session window
+        public double SessionBudgetMinutes { get; set; } = 120; // 2h active session window
         public DateTime WeekStartUtc { get; set; } = GetStartOfWeekUtc(DateTime.UtcNow);
         public double WeeklyActiveMinutes { get; set; } = 0;
-        public double WeeklyBudgetMinutes { get; set; } = 2400; // 40h weekly budget
+        public double WeeklyBudgetMinutes { get; set; } = 1200; // 20h active weekly window
         public string UsageDashboardUrl { get; set; } = "https://aistudio.google.com/usage";
     }
 
@@ -48,14 +48,14 @@ public sealed class GeminiUsageProvider
         Current = BuildSnapshot(isGeminiActive: false);
     }
 
-    public GeminiUsageSnapshot Tick(string? activeWindowTitle, string? activeProcessName)
+    public GeminiUsageSnapshot Tick(string? activeWindowTitle, string? activeProcessName, bool anyGeminiWindowOpen)
     {
         DateTime now = DateTime.UtcNow;
         double elapsedMin = Math.Clamp((now - _lastTickUtc).TotalMinutes, 0, 2);
         _lastTickUtc = now;
 
-        // Roll over 5h session window if expired
-        if ((now - _state.SessionWindowStartUtc).TotalMinutes >= _state.SessionBudgetMinutes)
+        // Roll over rolling 5h window if expired
+        if ((now - _state.SessionWindowStartUtc).TotalHours >= 5.0)
         {
             _state.SessionWindowStartUtc = now;
             _state.SessionActiveMinutes = 0;
@@ -69,21 +69,42 @@ public sealed class GeminiUsageProvider
             _state.WeeklyActiveMinutes = 0;
         }
 
-        bool isGeminiActive = IsGeminiWindow(activeWindowTitle, activeProcessName);
-        if (isGeminiActive && elapsedMin > 0)
+        bool isForegroundGemini = IsGeminiWindow(activeWindowTitle, activeProcessName);
+        if (elapsedMin > 0)
         {
-            _state.SessionActiveMinutes += elapsedMin;
-            _state.WeeklyActiveMinutes += elapsedMin;
+            if (isForegroundGemini)
+            {
+                _state.SessionActiveMinutes += elapsedMin;
+                _state.WeeklyActiveMinutes += elapsedMin;
+            }
+            else if (anyGeminiWindowOpen)
+            {
+                // Light background weight when Gemini/Antigravity is open on another monitor
+                _state.SessionActiveMinutes += elapsedMin * 0.25;
+                _state.WeeklyActiveMinutes += elapsedMin * 0.25;
+            }
         }
 
-        if ((now - _lastSaveUtc).TotalSeconds >= 30)
+        if ((now - _lastSaveUtc).TotalSeconds >= 15)
         {
             Save();
             _lastSaveUtc = now;
         }
 
-        Current = BuildSnapshot(isGeminiActive);
+        Current = BuildSnapshot(isForegroundGemini || anyGeminiWindowOpen);
         return Current;
+    }
+
+    /// <summary>
+    /// Allows quick +/-% calibration via mouse wheel so the user can align the bar with their real Gemini quota.
+    /// </summary>
+    public void AdjustSessionPercent(int deltaPercent)
+    {
+        double deltaMin = (deltaPercent / 100.0) * _state.SessionBudgetMinutes;
+        _state.SessionActiveMinutes = Math.Clamp(_state.SessionActiveMinutes + deltaMin, 0, _state.SessionBudgetMinutes);
+        _state.WeeklyActiveMinutes = Math.Clamp(_state.WeeklyActiveMinutes + deltaMin, 0, _state.WeeklyBudgetMinutes);
+        Save();
+        Current = BuildSnapshot(Current.IsGeminiActiveNow);
     }
 
     public void ResetSession()
@@ -117,10 +138,10 @@ public sealed class GeminiUsageProvider
             ? Math.Clamp((int)Math.Round((_state.WeeklyActiveMinutes / _state.WeeklyBudgetMinutes) * 100.0), 0, 100)
             : 0;
 
-        TimeSpan remaining = TimeSpan.FromMinutes(Math.Max(0, _state.SessionBudgetMinutes - (DateTime.UtcNow - _state.SessionWindowStartUtc).TotalMinutes));
-        string sessionSub = remaining.TotalHours >= 1
-            ? $"{(int)remaining.TotalHours}h {remaining.Minutes:D2}m"
-            : $"{remaining.Minutes}m";
+        int sessMin = (int)Math.Round(_state.SessionActiveMinutes);
+        string sessionSub = sessMin >= 60
+            ? $"{sessMin / 60}h{sessMin % 60:D2}"
+            : $"{sessMin}m";
 
         var fr = CultureInfo.GetCultureInfo("fr-FR");
         DateTime nextReset = _state.WeekStartUtc.AddDays(7).ToLocalTime();
@@ -129,13 +150,14 @@ public sealed class GeminiUsageProvider
         return new GeminiUsageSnapshot(sessionPct, weeklyPct, sessionSub, weeklySub, isGeminiActive);
     }
 
-    private static bool IsGeminiWindow(string? title, string? processName)
+    public static bool IsGeminiWindow(string? title, string? processName)
     {
         if (!string.IsNullOrEmpty(title))
         {
             if (title.Contains("Gemini", StringComparison.OrdinalIgnoreCase) ||
                 title.Contains("Antigravity", StringComparison.OrdinalIgnoreCase) ||
-                title.Contains("AI Studio", StringComparison.OrdinalIgnoreCase))
+                title.Contains("AI Studio", StringComparison.OrdinalIgnoreCase) ||
+                title.Contains("GlassBar", StringComparison.OrdinalIgnoreCase))
                 return true;
         }
 
@@ -162,7 +184,12 @@ public sealed class GeminiUsageProvider
             if (File.Exists(_statePath))
             {
                 var loaded = JsonSerializer.Deserialize<PersistedUsage>(File.ReadAllText(_statePath), JsonOptions);
-                if (loaded is not null) return loaded;
+                if (loaded is not null)
+                {
+                    if (loaded.SessionBudgetMinutes > 180) loaded.SessionBudgetMinutes = 120;
+                    if (loaded.WeeklyBudgetMinutes > 1800) loaded.WeeklyBudgetMinutes = 1200;
+                    return loaded;
+                }
             }
         }
         catch { }

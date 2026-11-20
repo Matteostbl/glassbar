@@ -5,9 +5,14 @@ namespace GlassBar.Host;
 internal static class HostWin32
 {
     public const uint WM_DESTROY = 0x0002;
+    public const uint WM_ACTIVATE = 0x0006;
     public const uint WM_MOUSEACTIVATE = 0x0021;
     public const uint WM_DISPLAYCHANGE = 0x007E;
+    public const uint WM_KEYDOWN = 0x0100;
     public const uint WM_TIMER = 0x0113;
+
+    public const int WA_INACTIVE = 0;
+    public const int VK_ESCAPE = 0x1B;
     public const uint WM_MOUSEMOVE = 0x0200;
     public const uint WM_LBUTTONUP = 0x0202;
     public const uint WM_RBUTTONUP = 0x0205;

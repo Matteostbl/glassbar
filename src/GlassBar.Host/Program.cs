@@ -27,8 +27,12 @@ internal static class Program
     private static CompositionBrush? _sharedGlassBrush;
     private static WindowTracker? _windowTracker;
     private static NativeTaskbarController? _taskbarController;
+    private static BackgroundAppsScanner? _bgAppsScanner;
     private static GeminiUsageProvider? _geminiProvider;
     private static MediaSessionProvider? _mediaProvider;
+    private static CoreAudioProvider? _audioProvider;
+    private static NetworkStatusProvider? _networkProvider;
+    private static GlassPopupWindow? _activePopup;
     private static uint _taskbarCreatedMsg;
 
     private static GlassTheme _darkTheme = GlassTheme.CreateDarkDefault();
@@ -57,7 +61,6 @@ internal static class Program
                 0, WindowClassName, "GlassBarCoordinator", 0,
                 0, 0, 0, 0, 0, 0, HostWin32.GetModuleHandleW(null), 0);
 
-            // Global safety shortcuts: Ctrl+Alt+Shift+Q (quit) & Ctrl+Alt+Shift+R (emergency restore & quit)
             HostWin32.RegisterHotKey(_messageHwnd, ExitHotKeyId,
                 HostWin32.MOD_CONTROL | HostWin32.MOD_ALT | HostWin32.MOD_SHIFT, HostWin32.VK_Q);
             HostWin32.RegisterHotKey(_messageHwnd, RestoreHotKeyId,
@@ -70,7 +73,10 @@ internal static class Program
                 LaunchWatchdog(_taskbarController.WasOriginallyAutoHide, logPath);
             }
 
+            _bgAppsScanner = new BackgroundAppsScanner();
             _geminiProvider = new GeminiUsageProvider();
+            _audioProvider = new CoreAudioProvider();
+            _networkProvider = new NetworkStatusProvider();
             _mediaProvider = new MediaSessionProvider();
             _mediaProvider.MediaChanged += () =>
             {
@@ -88,7 +94,7 @@ internal static class Program
             _windowTracker.Start();
             PushWidgetSnapshots();
 
-            Log(logPath, $"GlassBar replaced taskbar on {WindowsByHwnd.Count} monitor(s).");
+            Log(logPath, $"GlassBar active on {WindowsByHwnd.Count} monitor(s) with per-monitor work-area protection.");
 
             while (HostWin32.GetMessageW(out var msg, 0, 0, 0) > 0)
             {
@@ -180,7 +186,8 @@ internal static class Program
 
     private static void RebuildMonitorBars()
     {
-        _taskbarController?.UnregisterAllAppBars();
+        CloseActivePopup();
+        _taskbarController?.ClearAllReservedWorkAreas();
 
         foreach (var bar in WindowsByHwnd.Values.ToList())
             bar.Dispose();
@@ -203,38 +210,38 @@ internal static class Program
                 _sharedGlassBrush,
                 _activeTheme,
                 Settings,
+                onShowThemedMenu: ShowThemedContextMenu,
+                onShowBackgroundApps: ShowBackgroundAppsFlyout,
                 onToggleTheme: ToggleTheme,
-                onToggleCompact: ToggleCompact,
-                onToggleFilterByMonitor: ToggleFilterByMonitor,
-                onToggleNativeTaskbar: ToggleNativeTaskbar,
-                onToggleWidget: ToggleWidget,
                 onOpenGeminiDashboard: () => _geminiProvider?.OpenDashboard(),
-                onResetGeminiSession: () =>
+                onAdjustGeminiPercent: delta =>
                 {
-                    _geminiProvider?.ResetSession();
+                    _geminiProvider?.AdjustSessionPercent(delta);
                     PushWidgetSnapshots();
                 },
-                onReloadMonitors: RebuildMonitorBars,
-                onQuit: () => HostWin32.PostQuitMessage(0),
                 onMediaPlayPause: () => _mediaProvider?.TogglePlayPause(),
                 onMediaSkip: next =>
                 {
                     if (next) _mediaProvider?.NextTrack();
                     else _mediaProvider?.PreviousTrack();
+                },
+                onVolumeScroll: delta =>
+                {
+                    _audioProvider?.AdjustVolume(delta);
+                    PushWidgetSnapshots();
+                },
+                onVolumeMuteToggle: () =>
+                {
+                    _audioProvider?.ToggleMute();
+                    PushWidgetSnapshots();
                 });
 
             WindowsByHwnd[bar.Hwnd] = bar;
 
-            // Reserve bottom work area on primary monitor via official SHAppBarMessage when replacing taskbar
-            if (Settings.HideNativeTaskbar && monitor.IsPrimary)
+            // Reserve bottom work area on EVERY monitor (Primary, Secondary, AND Vertical monitor!)
+            if (Settings.HideNativeTaskbar)
             {
-                _taskbarController?.RegisterBottomAppBar(
-                    bar.Hwnd,
-                    monitor.Bounds.Left,
-                    monitor.Bounds.Right,
-                    monitor.Bounds.Bottom,
-                    bar.ReservedBottomHeightPx,
-                    HostWin32.WM_APP_APPBAR_CALLBACK);
+                _taskbarController?.ReserveMonitorBottomWorkArea(monitor, bar.ReservedBottomHeightPx);
             }
         }
 
@@ -242,6 +249,80 @@ internal static class Program
             OnWindowsChanged();
 
         PushWidgetSnapshots();
+    }
+
+    private static void CloseActivePopup()
+    {
+        if (_activePopup is not null)
+        {
+            var popup = _activePopup;
+            _activePopup = null;
+            popup.Dispose();
+        }
+    }
+
+    private static void ShowBackgroundAppsFlyout(GlassBarWindow sourceBar, int anchorX, int anchorY)
+    {
+        if (_compositor is null || _d2d is null || _sharedGlassBrush is null || _bgAppsScanner is null)
+            return;
+
+        CloseActivePopup();
+
+        var visiblePids = (_windowTracker?.CurrentWindows ?? []).Select(w => w.ProcessId).ToHashSet();
+        var bgApps = _bgAppsScanner.ScanBackgroundApps(visiblePids);
+
+        _activePopup = GlassPopupWindow.ShowBackgroundApps(
+            WindowClassName,
+            sourceBar.Monitor,
+            anchorX,
+            anchorY,
+            _compositor,
+            _d2d,
+            _sharedGlassBrush,
+            _activeTheme,
+            bgApps,
+            onOpenSettingsMenu: () => ShowThemedContextMenu(sourceBar, anchorX, anchorY),
+            onClosed: () => _activePopup = null);
+    }
+
+    private static void ShowThemedContextMenu(GlassBarWindow sourceBar, int anchorX, int anchorY)
+    {
+        if (_compositor is null || _d2d is null || _sharedGlassBrush is null)
+            return;
+
+        CloseActivePopup();
+
+        var items = new List<GlassMenuEntry>
+        {
+            new(_activeTheme.IsDark ? "Passer au verre Crystal Clair" : "Passer au verre Crystal Sombre",
+                OnClick: ToggleTheme),
+            new("Mode Compact", IsChecked: Settings.IsCompactMode, OnClick: ToggleCompact),
+            new("Filtrer les apps par écran", IsChecked: Settings.FilterWindowsByMonitor, OnClick: ToggleFilterByMonitor),
+            new("Remplacer la barre Windows native", IsChecked: Settings.HideNativeTaskbar, OnClick: ToggleNativeTaskbar),
+            new(string.Empty, IsSeparator: true),
+            new("Widget : Usage Gemini", IsChecked: Settings.ShowGeminiWidget, OnClick: () => ToggleWidget("gemini")),
+            new("Widget : Lecteur Média / Calendrier", IsChecked: Settings.ShowMediaCardWidget, OnClick: () => ToggleWidget("media")),
+            new("Widget : Réseau & Son", IsChecked: Settings.ShowSystemClusterWidget, OnClick: () => ToggleWidget("system")),
+            new("Widget : Date & Heure", IsChecked: Settings.ShowClockWidget, OnClick: () => ToggleWidget("clock")),
+            new(string.Empty, IsSeparator: true),
+            new("Ouvrir le tableau de bord Gemini", OnClick: () => _geminiProvider?.OpenDashboard()),
+            new("Réinitialiser la session Gemini (0%)", OnClick: () => { _geminiProvider?.ResetSession(); PushWidgetSnapshots(); }),
+            new($"Recharger les écrans ({sourceBar.Monitor.FriendlyName})", OnClick: RebuildMonitorBars),
+            new(string.Empty, IsSeparator: true),
+            new("Quitter & restaurer Windows", IsDanger: true, Shortcut: "Ctrl+Alt+Shift+Q", OnClick: () => HostWin32.PostQuitMessage(0))
+        };
+
+        _activePopup = GlassPopupWindow.ShowMenu(
+            WindowClassName,
+            sourceBar.Monitor,
+            anchorX,
+            anchorY,
+            _compositor,
+            _d2d,
+            _sharedGlassBrush,
+            _activeTheme,
+            items,
+            onClosed: () => _activePopup = null);
     }
 
     private static void OnWindowsChanged()
@@ -254,14 +335,22 @@ internal static class Program
 
     private static void PushWidgetSnapshots()
     {
-        var activeWin = _windowTracker?.CurrentWindows.FirstOrDefault(w => w.IsActive);
-        var gemini = _geminiProvider?.Tick(activeWin?.Title, activeWin?.ProcessName)
-                     ?? new GeminiUsageSnapshot(0, 0, "5h 00m", "Lun", false);
+        var allWindows = _windowTracker?.CurrentWindows ?? [];
+        nint fgHwnd = NativeWin32.GetForegroundWindow();
+        var activeWin = allWindows.FirstOrDefault(w => w.Hwnd == fgHwnd) ?? allWindows.FirstOrDefault(w => w.IsActive);
+        bool anyGeminiOpen = allWindows.Any(w => GeminiUsageProvider.IsGeminiWindow(w.Title, w.ProcessName));
+
+        var gemini = _geminiProvider?.Tick(activeWin?.Title, activeWin?.ProcessName, anyGeminiOpen)
+                     ?? new GeminiUsageSnapshot(0, 0, "0m", "Lun", false);
         var media = _mediaProvider?.Current
                     ?? new MediaSnapshot(false, string.Empty, string.Empty, false, null, 0);
+        var audio = _audioProvider?.Sample()
+                    ?? new AudioSnapshot(0, true, false);
+        var network = _networkProvider?.Sample()
+                    ?? new NetworkSnapshot(NetworkKind.Offline, "Hors ligne", false);
 
         foreach (var bar in WindowsByHwnd.Values)
-            bar.UpdateWidgets(gemini, media);
+            bar.UpdateWidgets(gemini, media, audio, network);
     }
 
     private static void ToggleTheme()
@@ -311,6 +400,7 @@ internal static class Program
             case "clock": Settings.ShowClockWidget = !Settings.ShowClockWidget; break;
             case "gemini": Settings.ShowGeminiWidget = !Settings.ShowGeminiWidget; break;
             case "media": Settings.ShowMediaCardWidget = !Settings.ShowMediaCardWidget; break;
+            case "system": Settings.ShowSystemClusterWidget = !Settings.ShowSystemClusterWidget; break;
         }
 
         foreach (var bar in WindowsByHwnd.Values)
@@ -324,6 +414,9 @@ internal static class Program
             _taskbarController?.EnsureHidden();
             return 0;
         }
+
+        if (_activePopup is not null && hwnd == _activePopup.Hwnd)
+            return _activePopup.HandleMessage(msg, wParam, lParam);
 
         if (hwnd == _messageHwnd)
         {
@@ -357,11 +450,12 @@ internal static class Program
 
     private static void Shutdown()
     {
+        CloseActivePopup();
         _geminiProvider?.Save();
         _windowTracker?.Dispose();
         _mediaProvider?.Dispose();
-
-        // Always restore the native Windows 11 taskbar cleanly!
+        _audioProvider?.Dispose();
+        _bgAppsScanner?.Dispose();
         _taskbarController?.Dispose();
 
         foreach (var bar in WindowsByHwnd.Values.ToList())

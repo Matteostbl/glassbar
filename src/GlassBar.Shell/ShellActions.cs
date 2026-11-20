@@ -1,9 +1,12 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 
 namespace GlassBar.Shell;
 
 public static class ShellActions
 {
+    private const ushort VK_A = 0x41;
+
     public static void OpenStartMenu()
     {
         var inputs = new NativeWin32.INPUT[2];
@@ -20,6 +23,29 @@ public static class ShellActions
         inputs[2] = CreateKeyInput(NativeWin32.VK_S, keyUp: true);
         inputs[3] = CreateKeyInput(NativeWin32.VK_LWIN, keyUp: true);
         NativeWin32.SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<NativeWin32.INPUT>());
+    }
+
+    public static void OpenWindowsQuickSettings()
+    {
+        var inputs = new NativeWin32.INPUT[4];
+        inputs[0] = CreateKeyInput(NativeWin32.VK_LWIN, keyUp: false);
+        inputs[1] = CreateKeyInput(VK_A, keyUp: false);
+        inputs[2] = CreateKeyInput(VK_A, keyUp: true);
+        inputs[3] = CreateKeyInput(NativeWin32.VK_LWIN, keyUp: true);
+        NativeWin32.SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<NativeWin32.INPUT>());
+    }
+
+    public static void OpenSettingsUri(string uri)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = uri,
+                UseShellExecute = true
+            });
+        }
+        catch { }
     }
 
     private static NativeWin32.INPUT CreateKeyInput(ushort vk, bool keyUp) => new()
