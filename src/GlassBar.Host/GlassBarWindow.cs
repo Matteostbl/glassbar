@@ -38,7 +38,9 @@ internal sealed class GlassBarWindow : IDisposable
     private readonly GlassBarSettings _settings;
 
     private readonly Action<GlassBarWindow, int, int> _onShowThemedMenu;
+    private readonly Action<GlassBarWindow, TrackedWindow, int, int> _onShowAppContextMenu;
     private readonly Action<GlassBarWindow, int, int> _onShowBackgroundApps;
+    private readonly Action<GlassBarWindow, int, int> _onShowAudioFlyout;
     private readonly Action _onToggleTheme;
     private readonly Action _onOpenGeminiDashboard;
     private readonly Action<int> _onAdjustGeminiPercent;
@@ -138,7 +140,9 @@ internal sealed class GlassBarWindow : IDisposable
         GlassTheme theme,
         GlassBarSettings settings,
         Action<GlassBarWindow, int, int> onShowThemedMenu,
+        Action<GlassBarWindow, TrackedWindow, int, int> onShowAppContextMenu,
         Action<GlassBarWindow, int, int> onShowBackgroundApps,
+        Action<GlassBarWindow, int, int> onShowAudioFlyout,
         Action onToggleTheme,
         Action onOpenGeminiDashboard,
         Action<int> onAdjustGeminiPercent,
@@ -153,7 +157,9 @@ internal sealed class GlassBarWindow : IDisposable
         _theme = theme;
         _settings = settings;
         _onShowThemedMenu = onShowThemedMenu;
+        _onShowAppContextMenu = onShowAppContextMenu;
         _onShowBackgroundApps = onShowBackgroundApps;
+        _onShowAudioFlyout = onShowAudioFlyout;
         _onToggleTheme = onToggleTheme;
         _onOpenGeminiDashboard = onOpenGeminiDashboard;
         _onAdjustGeminiPercent = onAdjustGeminiPercent;
@@ -1082,11 +1088,11 @@ internal sealed class GlassBarWindow : IDisposable
                 return 0;
 
             case HostWin32.WM_RBUTTONUP:
-                if (HostWin32.GetCursorPos(out var pt))
-                {
-                    int anchorY = _winScreenY + (int)MathF.Round(_dockCapsule.Y * _dpiScale);
-                    _onShowThemedMenu(this, pt.X, anchorY);
-                }
+                HandleRightClick((short)(lParam & 0xFFFF), (short)((lParam >> 16) & 0xFFFF));
+                return 0;
+
+            case HostWin32.WM_MBUTTONUP:
+                HandleMiddleClick((short)(lParam & 0xFFFF), (short)((lParam >> 16) & 0xFFFF));
                 return 0;
 
             case HostWin32.WM_MOUSEWHEEL:
@@ -1296,12 +1302,48 @@ internal sealed class GlassBarWindow : IDisposable
                 ShellActions.OpenWindowsQuickSettings();
                 break;
             case "volume":
-                _onVolumeMuteToggle();
+                var (vx, vy) = DockTopAnchorForZone(_volumeSubRect);
+                _onShowAudioFlyout(this, vx, vy);
                 break;
             default:
                 if (zone.Value.TargetHwnd != 0)
                     WindowTracker.ActivateOrToggleMinimize(zone.Value.TargetHwnd);
                 break;
+        }
+    }
+
+    private void HandleRightClick(int clientX, int clientY)
+    {
+        int anchorY = _winScreenY + (int)MathF.Round(_dockCapsule.Y * _dpiScale);
+        int anchorX = _winScreenX + clientX;
+
+        HitZone? zone = FindZoneAtClientDip(clientX / _dpiScale, clientY / _dpiScale);
+        if (zone is not null && zone.Value.TargetHwnd != 0)
+        {
+            var win = _visibleWindows.FirstOrDefault(w => w.Hwnd == zone.Value.TargetHwnd);
+            if (win is not null)
+            {
+                _onShowAppContextMenu(this, win, anchorX, anchorY);
+                return;
+            }
+        }
+
+        _onShowThemedMenu(this, anchorX, anchorY);
+    }
+
+    private void HandleMiddleClick(int clientX, int clientY)
+    {
+        HitZone? zone = FindZoneAtClientDip(clientX / _dpiScale, clientY / _dpiScale);
+        if (zone is null) return;
+
+        if (zone.Value.Id == "volume")
+        {
+            _onVolumeMuteToggle();
+        }
+        else if (zone.Value.TargetHwnd != 0)
+        {
+            // Power-user shortcut: middle-click any app icon on the taskbar to close it gracefully!
+            WindowTracker.CloseWindow(zone.Value.TargetHwnd);
         }
     }
 

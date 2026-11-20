@@ -14,8 +14,10 @@ internal static class HostWin32
     public const int WA_INACTIVE = 0;
     public const int VK_ESCAPE = 0x1B;
     public const uint WM_MOUSEMOVE = 0x0200;
+    public const uint WM_LBUTTONDOWN = 0x0201;
     public const uint WM_LBUTTONUP = 0x0202;
     public const uint WM_RBUTTONUP = 0x0205;
+    public const uint WM_MBUTTONUP = 0x0208;
     public const uint WM_MOUSEWHEEL = 0x020A;
     public const uint WM_MOUSELEAVE = 0x02A3;
     public const uint WM_DPICHANGED = 0x02E0;
@@ -162,6 +164,12 @@ internal static class HostWin32
 
     [DllImport("user32.dll")]
     public static extern bool SetForegroundWindow(nint hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern nint SetCapture(nint hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern bool ReleaseCapture();
 
     [DllImport("user32.dll")]
     public static extern bool PostMessageW(nint hWnd, uint Msg, nint wParam, nint lParam);

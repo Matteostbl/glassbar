@@ -211,7 +211,9 @@ internal static class Program
                 _activeTheme,
                 Settings,
                 onShowThemedMenu: ShowThemedContextMenu,
+                onShowAppContextMenu: ShowAppContextMenu,
                 onShowBackgroundApps: ShowBackgroundAppsFlyout,
+                onShowAudioFlyout: ShowAudioFlyout,
                 onToggleTheme: ToggleTheme,
                 onOpenGeminiDashboard: () => _geminiProvider?.OpenDashboard(),
                 onAdjustGeminiPercent: delta =>
@@ -259,6 +261,72 @@ internal static class Program
             _activePopup = null;
             popup.Dispose();
         }
+    }
+
+    private static void ShowAppContextMenu(GlassBarWindow sourceBar, GlassBar.Core.Models.TrackedWindow app, int anchorX, int anchorY)
+    {
+        if (_compositor is null || _d2d is null || _sharedGlassBrush is null)
+            return;
+
+        CloseActivePopup();
+
+        string header = string.IsNullOrWhiteSpace(app.ProcessName) ? app.Title : app.ProcessName;
+        if (header.Length > 28) header = header[..27] + "…";
+
+        var items = new List<GlassMenuEntry>
+        {
+            new(app.IsMinimized ? "Restaurer la fenêtre" : (app.IsActive ? "Réduire la fenêtre" : "Afficher au premier plan"),
+                OnClick: () => WindowTracker.ActivateOrToggleMinimize(app.Hwnd)),
+            new("Fermer la fenêtre", IsDanger: true, Shortcut: "Clic molette",
+                OnClick: () => WindowTracker.CloseWindow(app.Hwnd)),
+            new(string.Empty, IsSeparator: true),
+            new("⚙  Options GlassBar",
+                OnClick: () => ShowThemedContextMenu(sourceBar, anchorX, anchorY))
+        };
+
+        _activePopup = GlassPopupWindow.ShowMenu(
+            WindowClassName,
+            sourceBar.Monitor,
+            anchorX,
+            anchorY,
+            _compositor,
+            _d2d,
+            _sharedGlassBrush,
+            _activeTheme,
+            items,
+            onClosed: () => _activePopup = null,
+            headerTitle: header);
+    }
+
+    private static void ShowAudioFlyout(GlassBarWindow sourceBar, int anchorX, int anchorY)
+    {
+        if (_compositor is null || _d2d is null || _sharedGlassBrush is null || _audioProvider is null)
+            return;
+
+        CloseActivePopup();
+
+        var snap = _audioProvider.Sample();
+        _activePopup = GlassPopupWindow.ShowAudioControl(
+            WindowClassName,
+            sourceBar.Monitor,
+            anchorX,
+            anchorY,
+            _compositor,
+            _d2d,
+            _sharedGlassBrush,
+            _activeTheme,
+            snap,
+            onSetVolume: pct =>
+            {
+                _audioProvider.SetVolume(pct);
+                PushWidgetSnapshots();
+            },
+            onToggleMute: () =>
+            {
+                _audioProvider.ToggleMute();
+                PushWidgetSnapshots();
+            },
+            onClosed: () => _activePopup = null);
     }
 
     private static void ShowBackgroundAppsFlyout(GlassBarWindow sourceBar, int anchorX, int anchorY)
@@ -361,6 +429,8 @@ internal static class Program
 
         foreach (var bar in WindowsByHwnd.Values)
             bar.UpdateWidgets(gemini, media, audio, network);
+
+        _activePopup?.UpdateAudioSnapshot(audio);
     }
 
     private static void ToggleTheme()

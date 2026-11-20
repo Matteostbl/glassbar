@@ -241,6 +241,15 @@ public sealed class WindowTracker : IDisposable
         }
     }
 
+    public static void CloseWindow(nint hwnd)
+    {
+        if (!NativeWin32.IsWindow(hwnd))
+            return;
+
+        // Graceful standard Windows close (prompts to save unsaved work just like clicking X)
+        NativeWin32.PostMessageW(hwnd, NativeWin32.WM_CLOSE, 0, 0);
+    }
+
     public void Dispose()
     {
         if (_disposed) return;

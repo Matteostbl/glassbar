@@ -24,6 +24,7 @@ public static class NativeWin32
     public const uint GW_OWNER = 4;
     public const uint DWMWA_CLOAKED = 14;
 
+    public const uint WM_CLOSE = 0x0010;
     public const uint WM_GETICON = 0x007F;
     public const nint ICON_SMALL = 0;
     public const nint ICON_BIG = 1;
@@ -201,6 +202,9 @@ public static class NativeWin32
 
     [DllImport("user32.dll")]
     public static extern uint GetWindowThreadProcessId(nint hWnd, out uint lpdwProcessId);
+
+    [DllImport("user32.dll")]
+    public static extern bool PostMessageW(nint hWnd, uint Msg, nint wParam, nint lParam);
 
     [DllImport("user32.dll")]
     public static extern nint SendMessageTimeoutW(
