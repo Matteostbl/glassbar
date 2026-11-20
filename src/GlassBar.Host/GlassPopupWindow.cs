@@ -596,7 +596,7 @@ internal sealed class GlassPopupWindow : IDisposable
         dc.DrawRoundedRectangle(fRr, tileRim, 0.8f);
 
         _itemFont.TextAlignment = TextAlignment.Center;
-        dc.DrawText("⚙  Options GlassBar", _itemFont, new Vortice.Mathematics.Rect(_footerBtnRect.X, _footerBtnRect.Y, _footerBtnRect.Width, _footerBtnRect.Height), primaryBrush);
+        dc.DrawText("⚙  Réglages GlassBar…", _itemFont, new Vortice.Mathematics.Rect(_footerBtnRect.X, _footerBtnRect.Y, _footerBtnRect.Width, _footerBtnRect.Height), primaryBrush);
     }
 
     public nint HandleMessage(uint msg, nint wParam, nint lParam)

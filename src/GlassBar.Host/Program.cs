@@ -20,7 +20,7 @@ internal static class Program
 
     private static readonly Dictionary<nint, GlassBarWindow> WindowsByHwnd = [];
     private static readonly MonitorManager MonitorManager = new();
-    private static readonly GlassBarSettings Settings = new();
+    private static GlassBarSettings Settings = new();
 
     private static HostWin32.WndProcDelegate? _wndProcDelegate;
     private static nint _dispatcherController;
@@ -39,6 +39,7 @@ internal static class Program
     private static MonitorBrightnessProvider? _brightnessProvider;
     private static NetworkStatusProvider? _networkProvider;
     private static GlassPopupWindow? _activePopup;
+    private static GlassSettingsWindow? _settingsWindow;
     private static uint _taskbarCreatedMsg;
 
     private static GlassTheme _darkTheme = GlassTheme.CreateDarkDefault();
@@ -53,6 +54,7 @@ internal static class Program
         try
         {
             MonitorManager.EnablePerMonitorDpiV2();
+            Settings = GlassBarSettings.Load();
             LoadThemes();
 
             _dispatcherController = CompositionInterop.EnsureDispatcherQueueController();
@@ -174,7 +176,120 @@ internal static class Program
         string themesDir = Path.Combine(AppContext.BaseDirectory, "themes");
         _darkTheme = GlassTheme.LoadFromFileOrDefault(Path.Combine(themesDir, "liquid-glass-dark.json"), fallbackLight: false);
         _lightTheme = GlassTheme.LoadFromFileOrDefault(Path.Combine(themesDir, "liquid-glass-light.json"), fallbackLight: true);
-        _activeTheme = Settings.ActiveThemeId == _lightTheme.Id ? _lightTheme : _darkTheme;
+        _activeTheme = BuildEffectiveTheme();
+    }
+
+    private static GlassTheme BuildEffectiveTheme()
+    {
+        GlassTheme baseTheme = Settings.ActiveThemeId == _lightTheme.Id ? _lightTheme : _darkTheme;
+        byte tintAlpha = (byte)Math.Clamp(MathF.Round((Settings.TintOpacityPercent / 100f) * 255f), 0, 255);
+        string tintRgb = baseTheme.IsDark ? "121724" : "F2F6FC";
+
+        return new GlassTheme
+        {
+            Name = baseTheme.Name,
+            Id = baseTheme.Id,
+            IsDark = baseTheme.IsDark,
+            Glass = new GlassMaterialTokens
+            {
+                BlurRadius = Settings.BlurRadius,
+                Saturation = Settings.Saturation,
+                TintColor = $"#{tintAlpha:X2}{tintRgb}",
+                InnerSheenTopColor = baseTheme.Glass.InnerSheenTopColor,
+                InnerSheenBottomColor = baseTheme.Glass.InnerSheenBottomColor,
+                RimHighlightTopColor = baseTheme.Glass.RimHighlightTopColor,
+                RimHighlightBottomColor = baseTheme.Glass.RimHighlightBottomColor,
+                RimThickness = baseTheme.Glass.RimThickness,
+                ShadowOpacity = baseTheme.Glass.ShadowOpacity,
+                ShadowBlurRadius = baseTheme.Glass.ShadowBlurRadius,
+                ShadowOffsetY = baseTheme.Glass.ShadowOffsetY
+            },
+            Typography = baseTheme.Typography,
+            Layout = new LayoutTokens
+            {
+                CapsuleHeight = Settings.CapsuleHeight,
+                CompactCapsuleHeight = Math.Max(40f, Settings.CapsuleHeight - 10f),
+                CornerRadius = Settings.CornerRadius,
+                BottomMargin = baseTheme.Layout.BottomMargin,
+                SideMargin = baseTheme.Layout.SideMargin,
+                CapsuleGap = baseTheme.Layout.CapsuleGap,
+                HorizontalPadding = baseTheme.Layout.HorizontalPadding,
+                IconSize = Settings.IconSize,
+                IconSlotWidth = Math.Max(36f, Settings.IconSize + 14f),
+                IconSlotGap = baseTheme.Layout.IconSlotGap
+            },
+            Motion = new MotionTokens
+            {
+                HoverScale = Settings.HoverScale,
+                SpringDampingRatio = baseTheme.Motion.SpringDampingRatio,
+                SpringPeriodMs = baseTheme.Motion.SpringPeriodMs
+            }
+        };
+    }
+
+    private static void ApplyLiveAppearanceChange()
+    {
+        if (_compositor is null) return;
+        _activeTheme = BuildEffectiveTheme();
+
+        string logPath = Path.Combine(AppContext.BaseDirectory, "glassbar.log");
+        var oldBrush = _sharedGlassBrush;
+        _sharedGlassBrush = CreateGlassBrush(_compositor, _activeTheme, logPath);
+
+        foreach (var bar in WindowsByHwnd.Values)
+            bar.UpdateTheme(_activeTheme, _sharedGlassBrush);
+
+        _settingsWindow?.UpdateTheme(_activeTheme, _sharedGlassBrush);
+        oldBrush?.Dispose();
+    }
+
+    private static void OpenSettingsWindow(GlassBarWindow sourceBar)
+    {
+        if (_compositor is null || _d2d is null || _sharedGlassBrush is null ||
+            _pinnedStore is null || _pinnedIcons is null || _calendarProvider is null)
+            return;
+
+        CloseActivePopup();
+
+        if (_settingsWindow is not null)
+        {
+            HostWin32.SetForegroundWindow(_settingsWindow.Hwnd);
+            return;
+        }
+
+        _settingsWindow = new GlassSettingsWindow(
+            WindowClassName,
+            sourceBar.Monitor,
+            _compositor,
+            _d2d,
+            _sharedGlassBrush,
+            _activeTheme,
+            Settings,
+            _pinnedStore,
+            _pinnedIcons,
+            _calendarProvider,
+            onAppearanceChanged: ApplyLiveAppearanceChange,
+            onLayoutOrMonitorsChanged: RebuildMonitorBars,
+            onToggleNativeTaskbar: ToggleNativeTaskbar,
+            onPinnedAppsChanged: RefreshDockAppsOnAllBars,
+            onResetGemini: () => { _geminiProvider?.ResetSession(); PushWidgetSnapshots(); },
+            onPasteCalendarIcs: PasteCalendarFromClipboard,
+            onQuit: () => HostWin32.PostQuitMessage(0),
+            onClosed: () => _settingsWindow = null);
+    }
+
+    private static void PasteCalendarFromClipboard()
+    {
+        if (_calendarProvider is null) return;
+        string? clip = HostWin32.ReadClipboardText();
+        if (!string.IsNullOrWhiteSpace(clip))
+        {
+            _ = Task.Run(async () =>
+            {
+                var res = await _calendarProvider.AddCalendarUrlAsync(clip);
+                Log(Path.Combine(AppContext.BaseDirectory, "glassbar.log"), $"Calendar sync: {res.Message}");
+            });
+        }
     }
 
     private static CompositionBrush CreateGlassBrush(Compositor compositor, GlassTheme theme, string logPath)
@@ -369,7 +484,7 @@ internal static class Program
         items.Add(new("Désépingler du dock", IsDanger: true, OnClick: () => { _pinnedStore.Unpin(app.ExecutablePath); RefreshDockAppsOnAllBars(); }));
         items.Add(new(string.Empty, IsSeparator: true));
         items.Add(new("+ Épingler une application…", OnClick: () => ShowPinAppMenu(sourceBar, anchorX, anchorY)));
-        items.Add(new("⚙  Options GlassBar", OnClick: () => ShowThemedContextMenu(sourceBar, anchorX, anchorY)));
+        items.Add(new("⚙  Réglages GlassBar…", OnClick: () => OpenSettingsWindow(sourceBar)));
 
         _activePopup = GlassPopupWindow.ShowMenu(
             WindowClassName, sourceBar.Monitor, anchorX, anchorY,
@@ -543,7 +658,7 @@ internal static class Program
             WindowClassName, sourceBar.Monitor, anchorX, anchorY,
             _compositor, _d2d, _sharedGlassBrush, _activeTheme,
             bgApps,
-            onOpenSettingsMenu: () => ShowThemedContextMenu(sourceBar, anchorX, anchorY),
+            onOpenSettingsMenu: () => OpenSettingsWindow(sourceBar),
             onClosed: () => _activePopup = null);
     }
 
@@ -556,6 +671,7 @@ internal static class Program
 
         var items = new List<GlassMenuEntry>
         {
+            new("⚙  Réglages GlassBar…", OnClick: () => OpenSettingsWindow(sourceBar)),
             new("+ Épingler une application…", OnClick: () => ShowPinAppMenu(sourceBar, anchorX, anchorY)),
             new(string.Empty, IsSeparator: true),
             new(_activeTheme.IsDark ? "Passer au verre iOS Clair" : "Passer au verre macOS Sombre",
@@ -563,15 +679,7 @@ internal static class Program
             new("Mode Compact", IsChecked: Settings.IsCompactMode, OnClick: ToggleCompact),
             new("Remplacer la barre Windows native", IsChecked: Settings.HideNativeTaskbar, OnClick: ToggleNativeTaskbar),
             new(string.Empty, IsSeparator: true),
-            new("Widget : Usage Gemini", IsChecked: Settings.ShowGeminiWidget, OnClick: () => ToggleWidget("gemini")),
-            new("Widget : Lecteur Média / Calendrier", IsChecked: Settings.ShowMediaCardWidget, OnClick: () => ToggleWidget("media")),
-            new("Widget : Réseau · Luminosité · Son", IsChecked: Settings.ShowSystemClusterWidget, OnClick: () => ToggleWidget("system")),
-            new("Widget : Date & Heure", IsChecked: Settings.ShowClockWidget, OnClick: () => ToggleWidget("clock")),
-            new(string.Empty, IsSeparator: true),
-            new("Ouvrir le tableau de bord Gemini", OnClick: () => _geminiProvider?.OpenDashboard()),
-            new("Réinitialiser la session Gemini (0%)", OnClick: () => { _geminiProvider?.ResetSession(); PushWidgetSnapshots(); }),
             new($"Recharger les écrans ({sourceBar.Monitor.FriendlyName})", OnClick: RebuildMonitorBars),
-            new(string.Empty, IsSeparator: true),
             new("Quitter & restaurer Windows", IsDanger: true, Shortcut: "Ctrl+Alt+Shift+Q", OnClick: () => HostWin32.PostQuitMessage(0))
         };
 
@@ -623,36 +731,31 @@ internal static class Program
 
     private static void ToggleTheme()
     {
-        if (_compositor is null) return;
-        _activeTheme = _activeTheme.IsDark ? _lightTheme : _darkTheme;
-        Settings.ActiveThemeId = _activeTheme.Id;
-
-        string logPath = Path.Combine(AppContext.BaseDirectory, "glassbar.log");
-        var oldBrush = _sharedGlassBrush;
-        _sharedGlassBrush = CreateGlassBrush(_compositor, _activeTheme, logPath);
-
-        foreach (var bar in WindowsByHwnd.Values)
-            bar.UpdateTheme(_activeTheme, _sharedGlassBrush);
-
-        oldBrush?.Dispose();
+        Settings.ActiveThemeId = _activeTheme.IsDark ? _lightTheme.Id : _darkTheme.Id;
+        Settings.Save();
+        ApplyLiveAppearanceChange();
     }
 
     private static void ToggleCompact()
     {
         if (_sharedGlassBrush is null) return;
         Settings.IsCompactMode = !Settings.IsCompactMode;
+        Settings.Save();
         RebuildMonitorBars();
+        _settingsWindow?.RefreshUi();
     }
 
     private static void ToggleNativeTaskbar()
     {
         Settings.HideNativeTaskbar = !Settings.HideNativeTaskbar;
+        Settings.Save();
         if (Settings.HideNativeTaskbar)
             _taskbarController?.HideNativeTaskbar();
         else
             _taskbarController?.RestoreNativeTaskbar();
 
         RebuildMonitorBars();
+        _settingsWindow?.RefreshUi();
     }
 
     private static void ToggleWidget(string widgetKey)
@@ -680,6 +783,9 @@ internal static class Program
         if (_activePopup is not null && hwnd == _activePopup.Hwnd)
             return _activePopup.HandleMessage(msg, wParam, lParam);
 
+        if (_settingsWindow is not null && hwnd == _settingsWindow.Hwnd)
+            return _settingsWindow.HandleMessage(msg, wParam, lParam);
+
         if (hwnd == _messageHwnd)
         {
             switch (msg)
@@ -699,6 +805,7 @@ internal static class Program
                 case HostWin32.WM_APP_MEDIA_CHANGED:
                 case HostWin32.WM_APP_CALENDAR_CHANGED:
                     PushWidgetSnapshots();
+                    _settingsWindow?.RefreshUi();
                     return 0;
 
                 case HostWin32.WM_DISPLAYCHANGE:
@@ -721,6 +828,9 @@ internal static class Program
     private static void Shutdown()
     {
         CloseActivePopup();
+        _settingsWindow?.Dispose();
+        _settingsWindow = null;
+        Settings.Save();
         _geminiProvider?.Save();
         _windowTracker?.Dispose();
         _mediaProvider?.Dispose();

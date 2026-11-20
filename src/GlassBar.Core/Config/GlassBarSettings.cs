@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace GlassBar.Core.Config;
 
 public sealed class GlassBarSettings
@@ -9,10 +11,91 @@ public sealed class GlassBarSettings
     public bool EnableAnimations { get; set; } = true;
     public bool PerformanceMode { get; set; } = false;
     public bool HideNativeTaskbar { get; set; } = true;
+    public bool StartWithWindows { get; set; } = false;
 
-    // Modular widgets (all placed on the right of the apps)
+    // Live customizable Liquid Glass overrides
+    public float BlurRadius { get; set; } = 26.0f;
+    public float Saturation { get; set; } = 1.85f;
+    public float TintOpacityPercent { get; set; } = 16.0f; // 0..60%
+    public float CapsuleHeight { get; set; } = 56.0f;      // 44..68
+    public float CornerRadius { get; set; } = 20.0f;       // 10..28
+    public float IconSize { get; set; } = 28.0f;           // 22..36
+    public float HoverScale { get; set; } = 1.42f;         // 1.10..1.65
+
+    // Modular widgets
     public bool ShowClockWidget { get; set; } = true;
     public bool ShowGeminiWidget { get; set; } = true;
     public bool ShowMediaCardWidget { get; set; } = true;
-    public bool ShowSystemClusterWidget { get; set; } = true; // Network + Volume + Background Apps
+    public bool ShowSystemClusterWidget { get; set; } = true;
+
+    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+
+    public static string SettingsDirectory
+    {
+        get
+        {
+            string dir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "GlassBar");
+            Directory.CreateDirectory(dir);
+            return dir;
+        }
+    }
+
+    public static string SettingsFilePath => Path.Combine(SettingsDirectory, "settings.json");
+
+    public static GlassBarSettings Load()
+    {
+        try
+        {
+            if (File.Exists(SettingsFilePath))
+            {
+                var loaded = JsonSerializer.Deserialize<GlassBarSettings>(File.ReadAllText(SettingsFilePath), JsonOptions);
+                if (loaded is not null)
+                {
+                    loaded.ClampRanges();
+                    return loaded;
+                }
+            }
+        }
+        catch { }
+
+        var defaults = new GlassBarSettings();
+        defaults.Save();
+        return defaults;
+    }
+
+    public void ClampRanges()
+    {
+        BlurRadius = Math.Clamp(BlurRadius, 2f, 44f);
+        Saturation = Math.Clamp(Saturation, 1.0f, 2.0f);
+        TintOpacityPercent = Math.Clamp(TintOpacityPercent, 0f, 65f);
+        CapsuleHeight = Math.Clamp(CapsuleHeight, 44f, 68f);
+        CornerRadius = Math.Clamp(CornerRadius, 10f, 28f);
+        IconSize = Math.Clamp(IconSize, 22f, 36f);
+        HoverScale = Math.Clamp(HoverScale, 1.05f, 1.65f);
+    }
+
+    public void ResetAppearanceDefaults()
+    {
+        BlurRadius = 26.0f;
+        Saturation = 1.85f;
+        TintOpacityPercent = 16.0f;
+        CapsuleHeight = 56.0f;
+        CornerRadius = 20.0f;
+        IconSize = 28.0f;
+        HoverScale = 1.42f;
+        IsCompactMode = false;
+        PerformanceMode = false;
+    }
+
+    public void Save()
+    {
+        try
+        {
+            ClampRanges();
+            File.WriteAllText(SettingsFilePath, JsonSerializer.Serialize(this, JsonOptions));
+        }
+        catch { }
+    }
 }
