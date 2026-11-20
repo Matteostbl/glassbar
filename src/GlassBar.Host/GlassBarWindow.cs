@@ -380,19 +380,29 @@ internal sealed class GlassBarWindow : IDisposable
 
         float cursor = padX;
 
-        // 1. Start Squircle
+        // 1. Start Squircle (far left)
         _startRect = new RectangleF(cursor, tilePadY, startW, tileH);
         _zones.Add(new HitZone("start", cursor, tilePadY, startW, tileH));
         cursor += startW + gap;
 
-        // 2. ALL WIDGETS GROUPED ON THE LEFT OF THE APPS
-        if (_showClock)
+        // 2. ALL APPLICATIONS ON THE LEFT (with macOS hover magnification!)
+        for (int i = 0; i < appCount; i++)
         {
-            _clockRect = new RectangleF(cursor, tilePadY, clockW, tileH);
-            _zones.Add(new HitZone("clock", cursor, tilePadY, clockW, tileH));
-            cursor += clockW + gap;
+            var r = new RectangleF(cursor, tilePadY, appSlotW, tileH);
+            _appSlots.Add((r, _visibleWindows[i]));
+            _zones.Add(new HitZone($"app_{i}", r.X, r.Y, r.Width, r.Height, _visibleWindows[i].Hwnd));
+            cursor += appSlotW + gap;
         }
 
+        // Subtle glass divider separating Left Apps from Right Widgets
+        _hasDivider = anyWidget && appCount > 0;
+        if (_hasDivider)
+        {
+            _dividerX = cursor + 2f;
+            cursor += dividerSpace;
+        }
+
+        // 3. ALL WIDGETS & DATE/CLOCK ON THE RIGHT
         if (_showGemini)
         {
             _geminiRect = new RectangleF(cursor, tilePadY, geminiW, tileH);
@@ -407,26 +417,21 @@ internal sealed class GlassBarWindow : IDisposable
             cursor += mediaW + gap;
         }
 
-        // Subtle glass divider separating Left Widgets from Apps
-        _hasDivider = anyWidget && appCount > 0;
-        if (_hasDivider)
-        {
-            _dividerX = cursor + 2f;
-            cursor += dividerSpace;
-        }
-
-        // 3. ALL APPLICATIONS (with macOS hover magnification!)
-        for (int i = 0; i < appCount; i++)
-        {
-            var r = new RectangleF(cursor, tilePadY, appSlotW, tileH);
-            _appSlots.Add((r, _visibleWindows[i]));
-            _zones.Add(new HitZone($"app_{i}", r.X, r.Y, r.Width, r.Height, _visibleWindows[i].Hwnd));
-            cursor += appSlotW + gap;
-        }
-
-        // 4. Quick Menu Chevron (^) at far right
+        // Quick Menu Chevron (^) right before Date & Clock
         _chevronRect = new RectangleF(cursor, tilePadY, chevronW, tileH);
         _zones.Add(new HitZone("chevron", cursor, tilePadY, chevronW, tileH));
+        cursor += chevronW + gap;
+
+        // Date & Clock anchored cleanly at the far right
+        if (_showClock)
+        {
+            _clockRect = new RectangleF(cursor, tilePadY, clockW, tileH);
+            _zones.Add(new HitZone("clock", cursor, tilePadY, clockW, tileH));
+        }
+
+        float exactRight = _showClock ? _clockRect.Right : _chevronRect.Right;
+        totalDockW = exactRight + padX;
+        dockX = (_barWidthDip - totalDockW) * 0.5f;
 
         _dockCapsule.SetBounds(dockX, dockY, totalDockW, dockH, radius, _dpiScale, animatePosition: animateDock);
         RedrawDock();
