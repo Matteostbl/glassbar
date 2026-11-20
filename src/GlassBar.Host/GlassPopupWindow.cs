@@ -293,8 +293,8 @@ internal sealed class GlassPopupWindow : IDisposable
         var secondary = Direct2DContext.ToColor4(RgbaColor.ParseHex(_theme.Typography.SecondaryTextColor));
         var accent = Direct2DContext.ToColor4(RgbaColor.ParseHex(_theme.Typography.AccentColor));
         var danger = new Color4(0.98f, 0.38f, 0.36f, 1f);
-        var hoverBg = dark ? new Color4(1f, 1f, 1f, 0.13f) : new Color4(1f, 1f, 1f, 0.52f);
-        var sepColor = dark ? new Color4(1f, 1f, 1f, 0.12f) : new Color4(0f, 0f, 0f, 0.10f);
+        var hoverBg = dark ? new Color4(1f, 1f, 1f, 0.09f) : new Color4(1f, 1f, 1f, 0.48f);
+        var sepColor = dark ? new Color4(1f, 1f, 1f, 0.08f) : new Color4(0f, 0f, 0f, 0.09f);
 
         bool isPillCard = _mode is GlassPopupMode.AudioControl or GlassPopupMode.BrightnessControl;
         float radius = isPillCard ? 21.5f : 15.5f;
@@ -551,8 +551,8 @@ internal sealed class GlassPopupWindow : IDisposable
         using var secondaryBrush = dc.CreateSolidColorBrush(secondary);
         using var accentBrush = dc.CreateSolidColorBrush(accent);
         using var hoverBrush = dc.CreateSolidColorBrush(hoverBg);
-        using var tileBg = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.06f) : new Color4(1f, 1f, 1f, 0.35f));
-        using var tileRim = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.16f) : new Color4(0f, 0f, 0f, 0.10f));
+        using var tileBg = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.05f) : new Color4(1f, 1f, 1f, 0.30f));
+        using var tileRim = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.10f) : new Color4(0f, 0f, 0f, 0.09f));
         using var sepBrush = dc.CreateSolidColorBrush(sepColor);
 
         _headerFont.TextAlignment = TextAlignment.Leading;

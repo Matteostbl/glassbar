@@ -352,8 +352,8 @@ internal sealed class GlassBarWindow : IDisposable
         bool compact = _settings.IsCompactMode;
         float dockH = compact ? _theme.Layout.CompactCapsuleHeight : _theme.Layout.CapsuleHeight;
         float radius = MathF.Min(_theme.Layout.CornerRadius, dockH * 0.5f);
-        float padX = compact ? 8f : _theme.Layout.HorizontalPadding;
-        float tilePadY = compact ? 5f : 7f;
+        float padX = compact ? 7f : _theme.Layout.HorizontalPadding;
+        float tilePadY = compact ? 4.5f : 6f;
         float tileH = dockH - tilePadY * 2f;
         float gap = compact ? 5f : _theme.Layout.CapsuleGap;
         float maxDockW = _barWidthDip - MathF.Max(_theme.Layout.SideMargin, ShadowPadSideDip) * 2f;
@@ -482,25 +482,25 @@ internal sealed class GlassBarWindow : IDisposable
 
         _dockCapsule.Redraw((dc, w, h) =>
         {
-            float tileRadius = _settings.IsCompactMode ? 12f : 15f;
+            float tileRadius = _settings.IsCompactMode ? 11f : 13.5f;
 
             // 1. Start / Launchpad Frosted Squircle
             DrawStartTile(dc, _startRect, tileRadius, dark, primary, accent);
 
-            // 2. macOS Frameless App Running Dots (NO boxes around app icons — pure macOS/iOS glass dock!)
+            // 2. macOS Frameless App Running Dots
             for (int i = 0; i < _appSlots.Count; i++)
             {
                 var (rect, app) = _appSlots[i];
                 DrawMacOsRunningDot(dc, rect, app, dark, primary, accent);
             }
 
-            // macOS Dock glass divider
+            // Subtle uniform glass divider
             if (_hasDivider)
             {
                 using var divBrush = dc.CreateSolidColorBrush(dark
-                    ? new Color4(1f, 1f, 1f, 0.22f)
-                    : new Color4(0f, 0f, 0f, 0.16f));
-                dc.DrawLine(new Vector2(_dividerX, 13f), new Vector2(_dividerX, h - 13f), divBrush, 1.0f);
+                    ? new Color4(1f, 1f, 1f, 0.12f)
+                    : new Color4(0f, 0f, 0f, 0.11f));
+                dc.DrawLine(new Vector2(_dividerX, 13f), new Vector2(_dividerX, h - 13f), divBrush, 0.9f);
             }
 
             // 3. Right iOS-style Frosted Glass Widget Pills
@@ -537,7 +537,7 @@ internal sealed class GlassBarWindow : IDisposable
 
             dc.Clear(new Color4(0, 0, 0, 0));
 
-            float baseIcon = _settings.IsCompactMode ? 26f : _theme.Layout.IconSize;
+            float baseIcon = _settings.IsCompactMode ? 22f : _theme.Layout.IconSize;
             float dockX = _dockCapsule.X;
             float dockY = _dockCapsule.Y;
             float maxScale = MathF.Max(1.1f, _theme.Motion.HoverScale);
@@ -553,9 +553,9 @@ internal sealed class GlassBarWindow : IDisposable
 
                 float progress = Math.Clamp((scale - 1.0f) / (maxScale - 1.0f), 0f, 1f);
                 float drawSize = baseIcon * scale;
-                float liftY = progress * 16f;
+                float liftY = progress * 13f;
                 float cx = dockX + rect.X + rect.Width * 0.5f;
-                float cy = dockY + rect.Y + rect.Height * 0.5f - 2.0f - liftY;
+                float cy = dockY + rect.Y + rect.Height * 0.5f - 1.8f - liftY;
                 float ix = cx - drawSize * 0.5f;
                 float iy = cy - drawSize * 0.5f;
 
@@ -595,11 +595,11 @@ internal sealed class GlassBarWindow : IDisposable
 
                 var tipRect = new RectangleF(tipX, tipY, tipW, tipH);
                 using var tipBg = dc.CreateSolidColorBrush(_theme.IsDark
-                    ? new Color4(0.10f, 0.13f, 0.19f, 0.74f)
-                    : new Color4(0.98f, 0.99f, 1f, 0.86f));
+                    ? new Color4(0.08f, 0.10f, 0.15f, 0.72f)
+                    : new Color4(0.98f, 0.99f, 1f, 0.84f));
                 using var tipBorder = dc.CreateSolidColorBrush(_theme.IsDark
-                    ? new Color4(1f, 1f, 1f, 0.34f)
-                    : new Color4(0f, 0f, 0f, 0.14f));
+                    ? new Color4(1f, 1f, 1f, 0.16f)
+                    : new Color4(0f, 0f, 0f, 0.12f));
                 using var tipTxt = dc.CreateSolidColorBrush(Direct2DContext.ToColor4(RgbaColor.ParseHex(_theme.Typography.PrimaryTextColor)));
 
                 var rr = new RoundedRectangle(tipRect, tipH * 0.5f, tipH * 0.5f);
@@ -617,24 +617,24 @@ internal sealed class GlassBarWindow : IDisposable
     }
 
     /// <summary>
-    /// Airy iOS / macOS Frosted Glass-on-Glass inner pill (sheer translucent white tint + crisp specular rim).
+    /// Uniform, understated frosted glass-on-glass inner pill (minimal white edge, cohesive across every widget).
     /// </summary>
     private void DrawGlassTile(ID2D1DeviceContext dc, RectangleF rect, float radius, bool dark, bool hovered, bool emphasize = false)
     {
         Color4 fill = dark
-            ? hovered ? new Color4(1f, 1f, 1f, 0.20f) : (emphasize ? new Color4(1f, 1f, 1f, 0.11f) : new Color4(1f, 1f, 1f, 0.08f))
-            : hovered ? new Color4(1f, 1f, 1f, 0.62f) : new Color4(1f, 1f, 1f, 0.36f);
+            ? hovered ? new Color4(1f, 1f, 1f, 0.11f) : new Color4(1f, 1f, 1f, 0.055f)
+            : hovered ? new Color4(1f, 1f, 1f, 0.48f) : new Color4(1f, 1f, 1f, 0.28f);
 
         using (var bgBrush = dc.CreateSolidColorBrush(fill))
             dc.FillRoundedRectangle(new RoundedRectangle(rect, radius, radius), bgBrush);
 
-        float topAlpha = dark ? (hovered ? 0.50f : 0.32f) : (hovered ? 0.88f : 0.64f);
-        float botAlpha = dark ? (hovered ? 0.20f : 0.12f) : (hovered ? 0.38f : 0.22f);
+        float topAlpha = dark ? (hovered ? 0.24f : 0.13f) : (hovered ? 0.60f : 0.40f);
+        float botAlpha = dark ? (hovered ? 0.10f : 0.05f) : (hovered ? 0.24f : 0.14f);
 
         GradientStop[] rimStops =
         [
             new GradientStop(0.00f, new Color4(1f, 1f, 1f, topAlpha)),
-            new GradientStop(0.45f, new Color4(1f, 1f, 1f, topAlpha * 0.28f)),
+            new GradientStop(0.50f, new Color4(1f, 1f, 1f, topAlpha * 0.35f)),
             new GradientStop(1.00f, new Color4(1f, 1f, 1f, botAlpha))
         ];
 
@@ -643,8 +643,8 @@ internal sealed class GlassBarWindow : IDisposable
             new LinearGradientBrushProperties(new Vector2(rect.X, rect.Y), new Vector2(rect.Right, rect.Bottom)),
             stopCol);
 
-        var insetRect = new RectangleF(rect.X + 0.5f, rect.Y + 0.5f, rect.Width - 1f, rect.Height - 1f);
-        dc.DrawRoundedRectangle(new RoundedRectangle(insetRect, radius, radius), rimBrush, 0.9f);
+        var insetRect = new RectangleF(rect.X + 0.45f, rect.Y + 0.45f, rect.Width - 0.9f, rect.Height - 0.9f);
+        dc.DrawRoundedRectangle(new RoundedRectangle(insetRect, radius, radius), rimBrush, 0.78f);
     }
 
     private void DrawStartTile(ID2D1DeviceContext dc, RectangleF r, float radius, bool dark, Color4 primary, Color4 accent)
@@ -692,10 +692,16 @@ internal sealed class GlassBarWindow : IDisposable
         bool hovered = _hoveredZoneId == "gemini";
         DrawGlassTile(dc, r, radius, dark, hovered, emphasize: true);
 
+        // Uniform subtle frosted glass icon badge (matches Calendar/Media left tile — no bright white box!)
         float badgeSize = r.Height - 10f;
         var badgeRect = new RectangleF(r.X + 5f, r.Y + 5f, badgeSize, badgeSize);
-        using (var badgeBg = dc.CreateSolidColorBrush(dark ? new Color4(0.96f, 0.98f, 1f, 0.94f) : new Color4(0.10f, 0.12f, 0.18f, 0.92f)))
-            dc.FillRoundedRectangle(new RoundedRectangle(badgeRect, 10f, 10f), badgeBg);
+        using (var badgeBg = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.08f) : new Color4(1f, 1f, 1f, 0.52f)))
+        using (var badgeRim = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.12f) : new Color4(0f, 0f, 0f, 0.08f)))
+        {
+            var brr = new RoundedRectangle(badgeRect, 9.5f, 9.5f);
+            dc.FillRoundedRectangle(brr, badgeBg);
+            dc.DrawRoundedRectangle(brr, badgeRim, 0.75f);
+        }
 
         float cx = badgeRect.X + badgeRect.Width * 0.5f;
         float cy = badgeRect.Y + badgeRect.Height * 0.5f;
@@ -822,8 +828,13 @@ internal sealed class GlassBarWindow : IDisposable
         }
         else
         {
-            using (var calBg = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.12f) : new Color4(1f, 1f, 1f, 0.68f)))
-                dc.FillRoundedRectangle(new RoundedRectangle(leftTile, 10f, 10f), calBg);
+            using (var calBg = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.08f) : new Color4(1f, 1f, 1f, 0.52f)))
+            using (var calRim = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.12f) : new Color4(0f, 0f, 0f, 0.08f)))
+            {
+                var crr = new RoundedRectangle(leftTile, 9.5f, 9.5f);
+                dc.FillRoundedRectangle(crr, calBg);
+                dc.DrawRoundedRectangle(crr, calRim, 0.75f);
+            }
 
             var fr = CultureInfo.GetCultureInfo("fr-FR");
             DateTime now = DateTime.Now;
@@ -886,9 +897,9 @@ internal sealed class GlassBarWindow : IDisposable
         bool volHover = _hoveredZoneId == "volume";
         DrawGlassTile(dc, r, radius, dark, netHover || brightHover || volHover, emphasize: true);
 
-        var subHoverFill = dark ? new Color4(1f, 1f, 1f, 0.16f) : new Color4(1f, 1f, 1f, 0.55f);
+        var subHoverFill = dark ? new Color4(1f, 1f, 1f, 0.10f) : new Color4(1f, 1f, 1f, 0.45f);
         var danger = new Color4(1.00f, 0.36f, 0.34f, 1f);
-        var divCol = dark ? new Color4(1f, 1f, 1f, 0.18f) : new Color4(0f, 0f, 0f, 0.12f);
+        var divCol = dark ? new Color4(1f, 1f, 1f, 0.10f) : new Color4(0f, 0f, 0f, 0.09f);
 
         // 1. Network sub-zone
         if (netHover)
@@ -1049,21 +1060,19 @@ internal sealed class GlassBarWindow : IDisposable
             return;
         }
 
-        float leftX = r.X + 10f;
+        float leftX = r.X + 11f;
         float leftW = r.Width * 0.52f;
         _microBold9.TextAlignment = TextAlignment.Leading;
-        dc.DrawText(dayName, _microBold9, new Vortice.Mathematics.Rect(leftX, r.Y + 8f, leftW, 13f), redBrush);
+        dc.DrawText(dayName, _microBold9, new Vortice.Mathematics.Rect(leftX, r.Y + 6.5f, leftW, 13f), redBrush);
 
         _bold13.TextAlignment = TextAlignment.Leading;
-        dc.DrawText(dateStr, _bold13, new Vortice.Mathematics.Rect(leftX, r.Y + 21f, leftW, 18f), primaryBrush);
+        dc.DrawText(dateStr, _bold13, new Vortice.Mathematics.Rect(leftX, r.Y + 19.5f, leftW, 18f), primaryBrush);
 
+        // Clean vertically centered clock — no "Sombre"/"Clair" label underneath!
         float rightW = r.Width * 0.44f;
-        float rightX = r.Right - rightW - 10f;
+        float rightX = r.Right - rightW - 11f;
         _bold16.TextAlignment = TextAlignment.Trailing;
-        dc.DrawText(timeStr, _bold16, new Vortice.Mathematics.Rect(rightX, r.Y + 5f, rightW, 21f), primaryBrush);
-
-        _regular10.TextAlignment = TextAlignment.Trailing;
-        dc.DrawText(dark ? "Sombre" : "Clair", _regular10, new Vortice.Mathematics.Rect(rightX, r.Y + 25f, rightW, 14f), secondaryBrush);
+        dc.DrawText(timeStr, _bold16, new Vortice.Mathematics.Rect(rightX, r.Y, rightW, r.Height), primaryBrush);
     }
 
     private static string Truncate(string text, int maxChars) =>
