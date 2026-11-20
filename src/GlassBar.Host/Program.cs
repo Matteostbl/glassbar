@@ -468,28 +468,41 @@ internal static class Program
         if (app.IsRunning && app.RunningHwnd != 0)
         {
             items.Add(new(app.IsMinimized ? "Restaurer la fenêtre" : (app.IsActive ? "Réduire la fenêtre" : "Afficher au premier plan"),
-                OnClick: () => WindowTracker.ActivateOrToggleMinimize(app.RunningHwnd)));
+                OnClick: () => WindowTracker.ActivateOrToggleMinimize(app.RunningHwnd),
+                Icon: GlassMenuIcon.Window));
             items.Add(new("Fermer la fenêtre", IsDanger: true, Shortcut: "Clic molette",
-                OnClick: () => WindowTracker.CloseWindow(app.RunningHwnd)));
+                OnClick: () => WindowTracker.CloseWindow(app.RunningHwnd),
+                Icon: GlassMenuIcon.Close));
         }
         else
         {
             items.Add(new($"Lancer {header}",
-                OnClick: () => PinnedAppIconService.Launch(app.ExecutablePath, app.Arguments)));
+                OnClick: () => PinnedAppIconService.Launch(app.ExecutablePath, app.Arguments),
+                Icon: GlassMenuIcon.Launch));
         }
 
         items.Add(new(string.Empty, IsSeparator: true));
-        items.Add(new("← Déplacer à gauche", OnClick: () => { _pinnedStore.Move(app.ExecutablePath, -1); RefreshDockAppsOnAllBars(); }));
-        items.Add(new("Déplacer à droite →", OnClick: () => { _pinnedStore.Move(app.ExecutablePath, +1); RefreshDockAppsOnAllBars(); }));
-        items.Add(new("Désépingler du dock", IsDanger: true, OnClick: () => { _pinnedStore.Unpin(app.ExecutablePath); RefreshDockAppsOnAllBars(); }));
+        items.Add(new("Déplacer à gauche",
+            OnClick: () => { _pinnedStore.Move(app.ExecutablePath, -1); RefreshDockAppsOnAllBars(); },
+            Icon: GlassMenuIcon.MoveLeft));
+        items.Add(new("Déplacer à droite",
+            OnClick: () => { _pinnedStore.Move(app.ExecutablePath, +1); RefreshDockAppsOnAllBars(); },
+            Icon: GlassMenuIcon.MoveRight));
+        items.Add(new("Désépingler du dock", IsDanger: true,
+            OnClick: () => { _pinnedStore.Unpin(app.ExecutablePath); RefreshDockAppsOnAllBars(); },
+            Icon: GlassMenuIcon.Unpin));
         items.Add(new(string.Empty, IsSeparator: true));
-        items.Add(new("+ Épingler une application…", OnClick: () => ShowPinAppMenu(sourceBar, anchorX, anchorY)));
-        items.Add(new("⚙  Réglages GlassBar…", OnClick: () => OpenSettingsWindow(sourceBar)));
+        items.Add(new("Épingler une application…",
+            OnClick: () => ShowPinAppMenu(sourceBar, anchorX, anchorY),
+            Icon: GlassMenuIcon.Pin));
+        items.Add(new("Réglages GlassBar…",
+            OnClick: () => OpenSettingsWindow(sourceBar),
+            Icon: GlassMenuIcon.Settings));
 
         _activePopup = GlassPopupWindow.ShowMenu(
             WindowClassName, sourceBar.Monitor, anchorX, anchorY,
             _compositor, _d2d, _sharedGlassBrush, _activeTheme,
-            items, onClosed: () => _activePopup = null, headerTitle: header);
+            items, onClosed: () => _activePopup = null, headerTitle: header, headerIconHandle: app.IconHandle);
     }
 
     private static void ShowPinAppMenu(GlassBarWindow sourceBar, int anchorX, int anchorY)
@@ -514,17 +527,17 @@ internal static class Program
         {
             string friendly = PinnedAppIconService.GetFriendlyAppName(win.ExecutablePath, win.ProcessName);
             string exe = win.ExecutablePath;
-            items.Add(new($"+ {friendly}", Shortcut: "Ouverte", OnClick: () =>
+            items.Add(new(friendly, Shortcut: "Ouverte", OnClick: () =>
             {
                 _pinnedStore.Pin(new PinnedAppEntry(friendly, exe));
                 RefreshDockAppsOnAllBars();
-            }));
+            }, Icon: GlassMenuIcon.Pin));
         }
 
         if (candidates.Count > 0)
             items.Add(new(string.Empty, IsSeparator: true));
 
-        items.Add(new("📂 Parcourir un fichier (.exe / .lnk)…", OnClick: () =>
+        items.Add(new("Parcourir un fichier (.exe / .lnk)…", OnClick: () =>
         {
             var picked = PinnedAppIconService.BrowseForApplication(sourceBar.Hwnd);
             if (picked is not null)
@@ -532,7 +545,7 @@ internal static class Program
                 _pinnedStore.Pin(picked);
                 RefreshDockAppsOnAllBars();
             }
-        }));
+        }, Icon: GlassMenuIcon.Folder));
 
         _activePopup = GlassPopupWindow.ShowMenu(
             WindowClassName, sourceBar.Monitor, anchorX, anchorY,
@@ -582,18 +595,20 @@ internal static class Program
             {
                 string title = ev.Title.Length > 24 ? ev.Title[..23] + "…" : ev.Title;
                 items.Add(new(title, Shortcut: ev.FormatSubtitle(now),
-                    OnClick: () => ShellActions.OpenSettingsUri("https://calendar.google.com")));
+                    OnClick: () => ShellActions.OpenSettingsUri("https://calendar.google.com"),
+                    Icon: GlassMenuIcon.Calendar));
             }
             items.Add(new(string.Empty, IsSeparator: true));
         }
         else if (snap.HasConfiguredCalendars)
         {
             items.Add(new("Aucun événement dans les 14 jours",
-                OnClick: () => ShellActions.OpenSettingsUri("https://calendar.google.com")));
+                OnClick: () => ShellActions.OpenSettingsUri("https://calendar.google.com"),
+                Icon: GlassMenuIcon.Calendar));
             items.Add(new(string.Empty, IsSeparator: true));
         }
 
-        items.Add(new("📋 Coller un lien Google Calendar (.ics)", OnClick: () =>
+        items.Add(new("Coller un lien Google Calendar (.ics)", OnClick: () =>
         {
             string? clip = HostWin32.ReadClipboardText();
             if (!string.IsNullOrWhiteSpace(clip))
@@ -604,16 +619,20 @@ internal static class Program
                     Log(Path.Combine(AppContext.BaseDirectory, "glassbar.log"), $"Calendar sync: {res.Message}");
                 });
             }
-        }));
+        }, Icon: GlassMenuIcon.Paste));
 
-        items.Add(new("🌐 Ouvrir Google Calendar (copier le lien iCal)",
-            OnClick: () => ShellActions.OpenSettingsUri("https://calendar.google.com/calendar/u/0/r/settings")));
+        items.Add(new("Ouvrir Google Calendar (lien iCal)",
+            OnClick: () => ShellActions.OpenSettingsUri("https://calendar.google.com/calendar/u/0/r/settings"),
+            Icon: GlassMenuIcon.Globe));
 
         if (snap.HasConfiguredCalendars)
         {
-            items.Add(new("🔄 Actualiser les calendriers", OnClick: () => _ = _calendarProvider.RefreshAsync()));
+            items.Add(new("Actualiser les calendriers",
+                OnClick: () => _ = _calendarProvider.RefreshAsync(),
+                Icon: GlassMenuIcon.Refresh));
             items.Add(new($"Déconnecter les calendriers ({snap.CalendarCount})", IsDanger: true,
-                OnClick: () => _calendarProvider.RemoveAllCalendars()));
+                OnClick: () => _calendarProvider.RemoveAllCalendars(),
+                Icon: GlassMenuIcon.Unpin));
         }
 
         string header = snap.HasConfiguredCalendars
@@ -635,13 +654,15 @@ internal static class Program
 
         nint hMon = sourceBar.Monitor.Handle;
         int current = _brightnessProvider.GetBrightness(hMon);
+        string monLabel = sourceBar.Monitor.IsPrimary ? "Écran principal · DDC/CI" : $"{sourceBar.Monitor.FriendlyName} · DDC/CI";
 
         _activePopup = GlassPopupWindow.ShowBrightnessControl(
             WindowClassName, sourceBar.Monitor, anchorX, anchorY,
             _compositor, _d2d, _sharedGlassBrush, _activeTheme,
             current,
             onSetBrightness: pct => _brightnessProvider.SetBrightness(hMon, pct),
-            onClosed: () => _activePopup = null);
+            onClosed: () => _activePopup = null,
+            monitorSubtitle: monLabel);
     }
 
     private static void ShowBackgroundAppsFlyout(GlassBarWindow sourceBar, int anchorX, int anchorY)
@@ -671,22 +692,22 @@ internal static class Program
 
         var items = new List<GlassMenuEntry>
         {
-            new("⚙  Réglages GlassBar…", OnClick: () => OpenSettingsWindow(sourceBar)),
-            new("+ Épingler une application…", OnClick: () => ShowPinAppMenu(sourceBar, anchorX, anchorY)),
+            new("Réglages GlassBar…", OnClick: () => OpenSettingsWindow(sourceBar), Icon: GlassMenuIcon.Settings),
+            new("Épingler une application…", OnClick: () => ShowPinAppMenu(sourceBar, anchorX, anchorY), Icon: GlassMenuIcon.Pin),
             new(string.Empty, IsSeparator: true),
             new(_activeTheme.IsDark ? "Passer au verre iOS Clair" : "Passer au verre macOS Sombre",
-                OnClick: ToggleTheme),
-            new("Mode Compact", IsChecked: Settings.IsCompactMode, OnClick: ToggleCompact),
-            new("Remplacer la barre Windows native", IsChecked: Settings.HideNativeTaskbar, OnClick: ToggleNativeTaskbar),
+                OnClick: ToggleTheme, Icon: GlassMenuIcon.Theme),
+            new("Mode Compact", IsChecked: Settings.IsCompactMode, OnClick: ToggleCompact, Icon: GlassMenuIcon.Compact),
+            new("Remplacer la barre Windows", IsChecked: Settings.HideNativeTaskbar, OnClick: ToggleNativeTaskbar, Icon: GlassMenuIcon.Taskbar),
             new(string.Empty, IsSeparator: true),
-            new($"Recharger les écrans ({sourceBar.Monitor.FriendlyName})", OnClick: RebuildMonitorBars),
-            new("Quitter & restaurer Windows", IsDanger: true, Shortcut: "Ctrl+Alt+Shift+Q", OnClick: () => HostWin32.PostQuitMessage(0))
+            new($"Recharger les écrans ({sourceBar.Monitor.FriendlyName})", OnClick: RebuildMonitorBars, Icon: GlassMenuIcon.Monitor),
+            new("Quitter & restaurer Windows", IsDanger: true, Shortcut: "Ctrl+Alt+Shift+Q", OnClick: () => HostWin32.PostQuitMessage(0), Icon: GlassMenuIcon.Power)
         };
 
         _activePopup = GlassPopupWindow.ShowMenu(
             WindowClassName, sourceBar.Monitor, anchorX, anchorY,
             _compositor, _d2d, _sharedGlassBrush, _activeTheme,
-            items, onClosed: () => _activePopup = null);
+            items, onClosed: () => _activePopup = null, headerTitle: "GlassBar");
     }
 
     private static void UpdateFullscreenVisibility()

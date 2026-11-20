@@ -193,8 +193,8 @@ internal sealed class GlassSettingsWindow : IDisposable
         _windowCard.Redraw((dc, w, h) =>
         {
             // Airy translucent macOS System Settings glass base (lets blurred desktop glow behind!)
-            Color4 mainGlass = dark ? new Color4(0.07f, 0.09f, 0.14f, 0.28f) : new Color4(0.95f, 0.97f, 1f, 0.42f);
-            Color4 sidebarGlass = dark ? new Color4(1f, 1f, 1f, 0.045f) : new Color4(1f, 1f, 1f, 0.32f);
+            Color4 mainGlass = dark ? new Color4(0.07f, 0.09f, 0.14f, 0.22f) : new Color4(0.95f, 0.97f, 1f, 0.36f);
+            Color4 sidebarGlass = dark ? new Color4(1f, 1f, 1f, 0.045f) : new Color4(1f, 1f, 1f, 0.30f);
             Color4 hairline = dark ? new Color4(1f, 1f, 1f, 0.10f) : new Color4(0f, 0f, 0f, 0.08f);
 
             using (var bg = dc.CreateSolidColorBrush(mainGlass))

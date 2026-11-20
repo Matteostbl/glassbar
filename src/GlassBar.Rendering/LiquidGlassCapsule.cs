@@ -267,8 +267,9 @@ public sealed class LiquidGlassCapsule : IDisposable
 
             dc.Clear(new Color4(0, 0, 0, 0));
 
-            DrawLiquidGlassSurfaceEffects(dc, _widthDip, _heightDip, _cornerRadiusDip);
+            DrawLiquidGlassSheen(dc, _widthDip, _heightDip, _cornerRadiusDip);
             drawForegroundDip(dc, _widthDip, _heightDip);
+            DrawLiquidGlassRimAndBevel(dc, _widthDip, _heightDip, _cornerRadiusDip);
         }
         finally
         {
@@ -276,7 +277,7 @@ public sealed class LiquidGlassCapsule : IDisposable
         }
     }
 
-    private void DrawLiquidGlassSurfaceEffects(ID2D1DeviceContext dc, float w, float h, float r)
+    private void DrawLiquidGlassSheen(ID2D1DeviceContext dc, float w, float h, float r)
     {
         var sheenTop = Direct2DContext.ToColor4(RgbaColor.ParseHex(_theme.Glass.InnerSheenTopColor));
         var sheenMid = new Color4(sheenTop.R, sheenTop.G, sheenTop.B, sheenTop.A * 0.14f);
@@ -291,13 +292,14 @@ public sealed class LiquidGlassCapsule : IDisposable
             new GradientStop(1.00f, sheenBottom)
         ];
 
-        using (var sheenStopCol = dc.CreateGradientStopCollection(sheenStops))
-        using (var sheenBrush = dc.CreateLinearGradientBrush(
-            new LinearGradientBrushProperties(new Vector2(0, 0), new Vector2(0, h)), sheenStopCol))
-        {
-            dc.FillRoundedRectangle(new RoundedRectangle(new Rect(0.5f, 0.5f, w - 1f, h - 1f), r, r), sheenBrush);
-        }
+        using var sheenStopCol = dc.CreateGradientStopCollection(sheenStops);
+        using var sheenBrush = dc.CreateLinearGradientBrush(
+            new LinearGradientBrushProperties(new Vector2(0, 0), new Vector2(0, h)), sheenStopCol);
+        dc.FillRoundedRectangle(new RoundedRectangle(new Rect(0.5f, 0.5f, w - 1f, h - 1f), r, r), sheenBrush);
+    }
 
+    private void DrawLiquidGlassRimAndBevel(ID2D1DeviceContext dc, float w, float h, float r)
+    {
         // 2. Luminous Liquid Glass specular rim border (directional top-left to bottom-right light catch)
         var rimTop = Direct2DContext.ToColor4(RgbaColor.ParseHex(_theme.Glass.RimHighlightTopColor));
         var rimMid = new Color4(rimTop.R, rimTop.G, rimTop.B, rimTop.A * 0.28f);
