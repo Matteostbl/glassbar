@@ -41,6 +41,7 @@ internal sealed class GlassBarWindow : IDisposable
     private readonly Action<GlassBarWindow, int, int> _onShowBackgroundApps;
     private readonly Action<GlassBarWindow, int, int> _onShowAudioFlyout;
     private readonly Action<GlassBarWindow, int, int> _onShowBrightnessFlyout;
+    private readonly Action<GlassBarWindow, int, int> _onShowCalendarFlyout;
     private readonly Action _onToggleTheme;
     private readonly Action _onOpenGeminiDashboard;
     private readonly Action<int> _onAdjustGeminiPercent;
@@ -64,6 +65,7 @@ internal sealed class GlassBarWindow : IDisposable
     private IReadOnlyList<DockAppItem> _dockApps = [];
     private GeminiUsageSnapshot _gemini = new(0, 0, "0m", "Lun", false);
     private MediaSnapshot _media = new(false, string.Empty, string.Empty, false, null, 0);
+    private CalendarSnapshot _calendar = new(false, 0, null, [], null);
     private AudioSnapshot _audio = new(75, false, true);
     private NetworkSnapshot _network = new(NetworkKind.Ethernet, "Ethernet", true);
 
@@ -143,6 +145,7 @@ internal sealed class GlassBarWindow : IDisposable
         Action<GlassBarWindow, int, int> onShowBackgroundApps,
         Action<GlassBarWindow, int, int> onShowAudioFlyout,
         Action<GlassBarWindow, int, int> onShowBrightnessFlyout,
+        Action<GlassBarWindow, int, int> onShowCalendarFlyout,
         Action onToggleTheme,
         Action onOpenGeminiDashboard,
         Action<int> onAdjustGeminiPercent,
@@ -162,6 +165,7 @@ internal sealed class GlassBarWindow : IDisposable
         _onShowBackgroundApps = onShowBackgroundApps;
         _onShowAudioFlyout = onShowAudioFlyout;
         _onShowBrightnessFlyout = onShowBrightnessFlyout;
+        _onShowCalendarFlyout = onShowCalendarFlyout;
         _onToggleTheme = onToggleTheme;
         _onOpenGeminiDashboard = onOpenGeminiDashboard;
         _onAdjustGeminiPercent = onAdjustGeminiPercent;
@@ -330,10 +334,11 @@ internal sealed class GlassBarWindow : IDisposable
         LayoutAndRender(animateDock: _settings.EnableAnimations);
     }
 
-    public void UpdateWidgets(GeminiUsageSnapshot gemini, MediaSnapshot media, AudioSnapshot audio, NetworkSnapshot network)
+    public void UpdateWidgets(GeminiUsageSnapshot gemini, MediaSnapshot media, CalendarSnapshot calendar, AudioSnapshot audio, NetworkSnapshot network)
     {
         _gemini = gemini;
         _media = media;
+        _calendar = calendar;
         _audio = audio;
         _network = network;
         RedrawDock();
@@ -800,14 +805,14 @@ internal sealed class GlassBarWindow : IDisposable
 
         float thumbSize = r.Height - 10f;
         var leftTile = new RectangleF(r.X + 5f, r.Y + 5f, thumbSize, thumbSize);
-        bool hasMedia = _media.HasSession;
+        bool showLiveMedia = _media.HasSession && _media.IsPlaying;
 
-        if (hasMedia)
+        if (showLiveMedia)
         {
             using ID2D1Bitmap? cover = _d2d.CreateBitmapFromBytes(dc, _media.ThumbnailBytes);
             if (cover is not null)
             {
-                using var clipGeo = _d2d.D2DFactory.CreateRoundedRectangleGeometry(new RoundedRectangle(leftTile, 10f, 10f));
+                using var clipGeo = _d2d.D2DFactory.CreateRoundedRectangleGeometry(new RoundedRectangle(leftTile, 9.5f, 9.5f));
                 var lp = new LayerParameters1
                 {
                     ContentBounds = new Vortice.RawRectF(leftTile.X, leftTile.Y, leftTile.Right, leftTile.Bottom),
@@ -823,11 +828,11 @@ internal sealed class GlassBarWindow : IDisposable
             }
             else
             {
-                using var bg = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.16f));
-                dc.FillRoundedRectangle(new RoundedRectangle(leftTile, 10f, 10f), bg);
+                using var bg = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.12f));
+                dc.FillRoundedRectangle(new RoundedRectangle(leftTile, 9.5f, 9.5f), bg);
                 using var noteBrush = dc.CreateSolidColorBrush(primary);
                 _bold13.TextAlignment = TextAlignment.Center;
-                dc.DrawText(_media.IsPlaying ? "♫" : "❚❚", _bold13, new Vortice.Mathematics.Rect(leftTile.X, leftTile.Y, leftTile.Width, leftTile.Height), noteBrush);
+                dc.DrawText("♫", _bold13, new Vortice.Mathematics.Rect(leftTile.X, leftTile.Y, leftTile.Width, leftTile.Height), noteBrush);
             }
         }
         else
@@ -841,9 +846,9 @@ internal sealed class GlassBarWindow : IDisposable
             }
 
             var fr = CultureInfo.GetCultureInfo("fr-FR");
-            DateTime now = DateTime.Now;
-            string shortDay = now.ToString("ddd", fr).TrimEnd('.').ToUpperInvariant();
-            string dayNum = now.ToString("dd", fr);
+            DateTime tileDate = _calendar.NextEvent?.StartLocal ?? DateTime.Now;
+            string shortDay = tileDate.ToString("ddd", fr).TrimEnd('.').ToUpperInvariant();
+            string dayNum = tileDate.ToString("dd", fr);
 
             using var redBrush = dc.CreateSolidColorBrush(new Color4(1.00f, 0.35f, 0.32f, 1f));
             using var whiteBrush = dc.CreateSolidColorBrush(primary);
@@ -860,17 +865,37 @@ internal sealed class GlassBarWindow : IDisposable
         float line1Y = r.Y + 7f;
         float line2Y = r.Y + r.Height * 0.50f;
 
-        Color4 accentBarColor = hasMedia
-            ? (_media.IsPlaying ? new Color4(0.22f, 0.88f, 0.48f, 1f) : new Color4(0.98f, 0.66f, 0.18f, 1f))
-            : new Color4(0.98f, 0.66f, 0.18f, 1f);
+        Color4 accentBarColor;
+        string title;
+        string subtitle;
+
+        if (showLiveMedia)
+        {
+            accentBarColor = new Color4(0.22f, 0.88f, 0.48f, 1f);
+            title = Truncate(_media.Title, 18);
+            subtitle = $"▶ {Truncate(string.IsNullOrEmpty(_media.Artist) ? "Lecture en cours" : _media.Artist, 17)}";
+        }
+        else if (_calendar.NextEvent is not null)
+        {
+            accentBarColor = Direct2DContext.ToColor4(RgbaColor.ParseHex(_calendar.NextEvent.AccentColorHex));
+            title = Truncate(_calendar.NextEvent.Title, 18);
+            subtitle = Truncate(_calendar.NextEvent.FormatSubtitle(DateTime.Now), 20);
+        }
+        else if (_calendar.HasConfiguredCalendars)
+        {
+            accentBarColor = new Color4(0.22f, 0.88f, 0.48f, 1f);
+            title = "Agenda à jour";
+            subtitle = "Aucun événement proche";
+        }
+        else
+        {
+            accentBarColor = new Color4(0.98f, 0.66f, 0.18f, 1f);
+            title = "Google Calendar";
+            subtitle = "Cliquer pour lier";
+        }
 
         using (var barBrush = dc.CreateSolidColorBrush(accentBarColor))
             dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(textX, line1Y + 2f, 2.5f, 12.5f), 1.25f, 1.25f), barBrush);
-
-        string title = hasMedia ? Truncate(_media.Title, 18) : "Rechercher";
-        string subtitle = hasMedia
-            ? $"{(_media.IsPlaying ? "▶" : "❚❚")} {Truncate(string.IsNullOrEmpty(_media.Artist) ? "Lecture en cours" : _media.Artist, 17)}"
-            : "Aucun média actif";
 
         using var pBrush = dc.CreateSolidColorBrush(primary);
         using var sBrush = dc.CreateSolidColorBrush(secondary);
@@ -934,13 +959,14 @@ internal sealed class GlassBarWindow : IDisposable
     {
         bool hovered = _hoveredZoneId == "network";
         bool connected = _network.IsConnected;
-        DrawCircularQuickToggle(dc, r, dark, hovered, activeBlue: connected, alertRed: !connected);
+        // Neutral frosted glass circle by default (matches ^, Brightness, Sound) — soft red only when offline
+        DrawCircularQuickToggle(dc, r, dark, hovered, activeBlue: false, alertRed: !connected);
 
         float ncx = r.X + r.Width * 0.5f;
         float ncy = r.Y + r.Height * 0.5f;
         Color4 iconCol = !connected
             ? new Color4(1.00f, 0.42f, 0.40f, 1f)
-            : new Color4(0.22f, 0.70f, 1.00f, 1f);
+            : (hovered ? accent : primary);
 
         using var netBrush = dc.CreateSolidColorBrush(iconCol);
         if (_network.Kind == NetworkKind.Ethernet)
@@ -1326,8 +1352,15 @@ internal sealed class GlassBarWindow : IDisposable
                 _onOpenGeminiDashboard();
                 break;
             case "media":
-                if (_media.HasSession) _onMediaPlayPause();
-                else ShellActions.OpenWindowsSearch();
+                if (_media.HasSession && _media.IsPlaying)
+                {
+                    _onMediaPlayPause();
+                }
+                else
+                {
+                    var (mx, my) = DockTopAnchorForZone(_mediaRect);
+                    _onShowCalendarFlyout(this, mx, my);
+                }
                 break;
             case "bgapps":
                 var (ax, ay) = DockTopAnchorForZone(_bgAppsRect);

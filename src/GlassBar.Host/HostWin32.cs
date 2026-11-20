@@ -32,6 +32,7 @@ internal static class HostWin32
     public const uint VK_Q = 0x51;
     public const uint VK_R = 0x52;
     public const uint WM_APP_APPBAR_CALLBACK = 0x8002;
+    public const uint WM_APP_CALENDAR_CHANGED = 0x8003;
 
     public const uint SWP_NOACTIVATE = 0x0010;
     public const uint SWP_SHOWWINDOW = 0x0040;
@@ -170,6 +171,46 @@ internal static class HostWin32
 
     [DllImport("user32.dll")]
     public static extern bool ReleaseCapture();
+
+    [DllImport("user32.dll")]
+    public static extern bool OpenClipboard(nint hWndNewOwner);
+
+    [DllImport("user32.dll")]
+    public static extern bool CloseClipboard();
+
+    [DllImport("user32.dll")]
+    public static extern nint GetClipboardData(uint uFormat);
+
+    [DllImport("kernel32.dll")]
+    public static extern nint GlobalLock(nint hMem);
+
+    [DllImport("kernel32.dll")]
+    public static extern bool GlobalUnlock(nint hMem);
+
+    public static string? ReadClipboardText()
+    {
+        const uint CF_UNICODETEXT = 13;
+        if (!OpenClipboard(0)) return null;
+        try
+        {
+            nint handle = GetClipboardData(CF_UNICODETEXT);
+            if (handle == 0) return null;
+            nint ptr = GlobalLock(handle);
+            if (ptr == 0) return null;
+            try
+            {
+                return Marshal.PtrToStringUni(ptr);
+            }
+            finally
+            {
+                GlobalUnlock(handle);
+            }
+        }
+        finally
+        {
+            CloseClipboard();
+        }
+    }
 
     [DllImport("user32.dll")]
     public static extern bool PostMessageW(nint hWnd, uint Msg, nint wParam, nint lParam);

@@ -14,6 +14,7 @@ internal static class Program
 {
     private const string WindowClassName = "GlassBarLiquidGlassHostWindow";
     private const nuint WidgetTimerId = 2001;
+    private const nuint CalendarTimerId = 2002;
     private const int ExitHotKeyId = 9001;
     private const int RestoreHotKeyId = 9002;
 
@@ -33,6 +34,7 @@ internal static class Program
     private static BackgroundAppsScanner? _bgAppsScanner;
     private static GeminiUsageProvider? _geminiProvider;
     private static MediaSessionProvider? _mediaProvider;
+    private static GoogleCalendarProvider? _calendarProvider;
     private static CoreAudioProvider? _audioProvider;
     private static MonitorBrightnessProvider? _brightnessProvider;
     private static NetworkStatusProvider? _networkProvider;
@@ -92,7 +94,16 @@ internal static class Program
             };
             _ = _mediaProvider.InitializeAsync();
 
+            _calendarProvider = new GoogleCalendarProvider();
+            _calendarProvider.CalendarChanged += () =>
+            {
+                if (_messageHwnd != 0)
+                    HostWin32.PostMessageW(_messageHwnd, HostWin32.WM_APP_CALENDAR_CHANGED, 0, 0);
+            };
+            _ = _calendarProvider.RefreshAsync();
+
             HostWin32.SetTimer(_messageHwnd, WidgetTimerId, 1000, 0);
+            HostWin32.SetTimer(_messageHwnd, CalendarTimerId, 300_000, 0); // Sync Google Calendars every 5 min
 
             _windowTracker = new WindowTracker();
             _windowTracker.WindowsChanged += OnWindowsChanged;
@@ -229,6 +240,7 @@ internal static class Program
                 onShowBackgroundApps: ShowBackgroundAppsFlyout,
                 onShowAudioFlyout: ShowAudioFlyout,
                 onShowBrightnessFlyout: ShowBrightnessFlyout,
+                onShowCalendarFlyout: ShowCalendarFlyout,
                 onToggleTheme: ToggleTheme,
                 onOpenGeminiDashboard: () => _geminiProvider?.OpenDashboard(),
                 onAdjustGeminiPercent: delta =>
@@ -438,6 +450,67 @@ internal static class Program
             onClosed: () => _activePopup = null);
     }
 
+    private static void ShowCalendarFlyout(GlassBarWindow sourceBar, int anchorX, int anchorY)
+    {
+        if (_compositor is null || _d2d is null || _sharedGlassBrush is null || _calendarProvider is null)
+            return;
+
+        CloseActivePopup();
+
+        var snap = _calendarProvider.Current;
+        var now = DateTime.Now;
+        var items = new List<GlassMenuEntry>();
+
+        if (snap.UpcomingEvents.Count > 0)
+        {
+            foreach (var ev in snap.UpcomingEvents.Take(6))
+            {
+                string title = ev.Title.Length > 24 ? ev.Title[..23] + "…" : ev.Title;
+                items.Add(new(title, Shortcut: ev.FormatSubtitle(now),
+                    OnClick: () => ShellActions.OpenSettingsUri("https://calendar.google.com")));
+            }
+            items.Add(new(string.Empty, IsSeparator: true));
+        }
+        else if (snap.HasConfiguredCalendars)
+        {
+            items.Add(new("Aucun événement dans les 14 jours",
+                OnClick: () => ShellActions.OpenSettingsUri("https://calendar.google.com")));
+            items.Add(new(string.Empty, IsSeparator: true));
+        }
+
+        items.Add(new("📋 Coller un lien Google Calendar (.ics)", OnClick: () =>
+        {
+            string? clip = HostWin32.ReadClipboardText();
+            if (!string.IsNullOrWhiteSpace(clip))
+            {
+                _ = Task.Run(async () =>
+                {
+                    var res = await _calendarProvider.AddCalendarUrlAsync(clip);
+                    Log(Path.Combine(AppContext.BaseDirectory, "glassbar.log"), $"Calendar sync: {res.Message}");
+                });
+            }
+        }));
+
+        items.Add(new("🌐 Ouvrir Google Calendar (copier le lien iCal)",
+            OnClick: () => ShellActions.OpenSettingsUri("https://calendar.google.com/calendar/u/0/r/settings")));
+
+        if (snap.HasConfiguredCalendars)
+        {
+            items.Add(new("🔄 Actualiser les calendriers", OnClick: () => _ = _calendarProvider.RefreshAsync()));
+            items.Add(new($"Déconnecter les calendriers ({snap.CalendarCount})", IsDanger: true,
+                OnClick: () => _calendarProvider.RemoveAllCalendars()));
+        }
+
+        string header = snap.HasConfiguredCalendars
+            ? $"Google Calendar ({snap.CalendarCount} agenda{(snap.CalendarCount > 1 ? "s" : "")})"
+            : "Synchroniser Google Calendar";
+
+        _activePopup = GlassPopupWindow.ShowMenu(
+            WindowClassName, sourceBar.Monitor, anchorX, anchorY,
+            _compositor, _d2d, _sharedGlassBrush, _activeTheme,
+            items, onClosed: () => _activePopup = null, headerTitle: header);
+    }
+
     private static void ShowBrightnessFlyout(GlassBarWindow sourceBar, int anchorX, int anchorY)
     {
         if (_compositor is null || _d2d is null || _sharedGlassBrush is null || _brightnessProvider is null)
@@ -535,13 +608,15 @@ internal static class Program
                      ?? new GeminiUsageSnapshot(0, 0, "0m", "Lun", false);
         var media = _mediaProvider?.Current
                     ?? new MediaSnapshot(false, string.Empty, string.Empty, false, null, 0);
+        var calendar = _calendarProvider?.Current
+                    ?? new CalendarSnapshot(false, 0, null, [], null);
         var audio = _audioProvider?.Sample()
                     ?? new AudioSnapshot(0, true, false);
         var network = _networkProvider?.Sample()
                     ?? new NetworkSnapshot(NetworkKind.Offline, "Hors ligne", false);
 
         foreach (var bar in WindowsByHwnd.Values)
-            bar.UpdateWidgets(gemini, media, audio, network);
+            bar.UpdateWidgets(gemini, media, calendar, audio, network);
 
         _activePopup?.UpdateAudioSnapshot(audio);
     }
@@ -616,7 +691,13 @@ internal static class Program
                     PushWidgetSnapshots();
                     return 0;
 
+                case HostWin32.WM_TIMER when (nuint)wParam == CalendarTimerId:
+                    if (_calendarProvider is not null)
+                        _ = _calendarProvider.RefreshAsync();
+                    return 0;
+
                 case HostWin32.WM_APP_MEDIA_CHANGED:
+                case HostWin32.WM_APP_CALENDAR_CHANGED:
                     PushWidgetSnapshots();
                     return 0;
 
@@ -643,6 +724,7 @@ internal static class Program
         _geminiProvider?.Save();
         _windowTracker?.Dispose();
         _mediaProvider?.Dispose();
+        _calendarProvider?.Dispose();
         _audioProvider?.Dispose();
         _brightnessProvider?.Dispose();
         _bgAppsScanner?.Dispose();
@@ -656,6 +738,7 @@ internal static class Program
         if (_messageHwnd != 0)
         {
             HostWin32.KillTimer(_messageHwnd, WidgetTimerId);
+            HostWin32.KillTimer(_messageHwnd, CalendarTimerId);
             HostWin32.UnregisterHotKey(_messageHwnd, ExitHotKeyId);
             HostWin32.UnregisterHotKey(_messageHwnd, RestoreHotKeyId);
             HostWin32.DestroyWindow(_messageHwnd);
