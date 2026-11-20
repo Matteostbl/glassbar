@@ -5,23 +5,22 @@ namespace GlassBar.Shell;
 
 /// <summary>
 /// Safely hides and restores the native Windows 11 taskbar (Shell_TrayWnd & all Shell_SecondaryTrayWnd)
-/// without patching explorer.exe or writing undocumented registry keys.
-/// Reliably reserves & enforces the bottom work area on EVERY connected monitor (Primary, Secondary, AND Vertical!)
-/// so maximized windows always stop cleanly above GlassBar.
+/// without patching explorer.exe or toggling ABS_AUTOHIDE (which causes Explorer to flash the taskbar
+/// and bounce maximized windows).
+/// Uses SW_HIDE + WS_EX_LAYERED(alpha=0) for zero-flicker hiding, and SPI_SETWORKAREA (silent) per monitor
+/// so maximized windows sit rock-solid above GlassBar on all 3 monitors without ever moving or jumping.
 /// </summary>
 public sealed class NativeTaskbarController : IDisposable
 {
-    private const uint ABM_NEW = 0x00000000;
-    private const uint ABM_REMOVE = 0x00000001;
-    private const uint ABM_QUERYPOS = 0x00000002;
-    private const uint ABM_SETPOS = 0x00000003;
     private const uint ABM_GETSTATE = 0x00000004;
     private const uint ABM_SETSTATE = 0x0000000A;
-
-    private const uint ABE_BOTTOM = 3;
     private const uint ABS_AUTOHIDE = 0x0000001;
+
     private const int SW_HIDE = 0;
     private const int SW_SHOW = 5;
+
+    private const uint WS_EX_LAYERED = 0x00080000;
+    private const uint LWA_ALPHA = 0x00000002;
 
     private const uint SPI_SETWORKAREA = 0x002F;
     private const uint SPIF_SENDCHANGE = 0x0002;
@@ -56,6 +55,9 @@ public sealed class NativeTaskbarController : IDisposable
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool SystemParametersInfoW(uint uiAction, uint uiParam, ref NativeWin32.RECT pvParam, uint fWinIni);
 
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SetLayeredWindowAttributes(nint hwnd, uint crKey, byte bAlpha, uint dwFlags);
+
     [DllImport("user32.dll")]
     private static extern bool IsZoomed(nint hWnd);
 
@@ -67,7 +69,6 @@ public sealed class NativeTaskbarController : IDisposable
 
     private readonly record struct MonitorReservation(MonitorDescriptor Monitor, nint BarHwnd, int ReservedHeightPx);
 
-    private readonly HashSet<nint> _registeredAppBars = [];
     private readonly List<MonitorReservation> _reservations = [];
     private bool _capturedInitialState;
     private bool _wasOriginallyAutoHide;
@@ -105,6 +106,12 @@ public sealed class NativeTaskbarController : IDisposable
 
     public static void ShowAllNativeTaskbars(bool restoreAutoHideState, bool originallyAutoHide)
     {
+        foreach (nint hwnd in EnumerateNativeTaskbarWindows())
+            RestoreSingleTaskbarWindow(hwnd);
+
+        if (restoreAutoHideState)
+            SetNativeAutoHideState(originallyAutoHide);
+
         var monitorMgr = new MonitorManager();
         foreach (var mon in monitorMgr.GetMonitors())
         {
@@ -117,12 +124,6 @@ public sealed class NativeTaskbarController : IDisposable
             };
             SystemParametersInfoW(SPI_SETWORKAREA, 0, ref full, SPIF_SENDCHANGE);
         }
-
-        if (restoreAutoHideState)
-            SetNativeAutoHideState(originallyAutoHide);
-
-        foreach (nint hwnd in EnumerateNativeTaskbarWindows())
-            NativeWin32.ShowWindow(hwnd, SW_SHOW);
     }
 
     public void HideNativeTaskbar()
@@ -133,10 +134,13 @@ public sealed class NativeTaskbarController : IDisposable
             _capturedInitialState = true;
         }
 
-        SetNativeAutoHideState(true);
+        // IMPORTANT: Keep ABS_AUTOHIDE OFF so Explorer never slides the native taskbar back up on mouse hover
+        // and never triggers work-area resets that bounce maximized windows!
+        if (_wasOriginallyAutoHide)
+            SetNativeAutoHideState(false);
 
         foreach (nint hwnd in EnumerateNativeTaskbarWindows())
-            NativeWin32.ShowWindow(hwnd, SW_HIDE);
+            HideSingleTaskbarWindow(hwnd);
 
         _isHidden = true;
     }
@@ -147,42 +151,65 @@ public sealed class NativeTaskbarController : IDisposable
         foreach (nint hwnd in EnumerateNativeTaskbarWindows())
         {
             if (NativeWin32.IsWindowVisible(hwnd))
-                NativeWin32.ShowWindow(hwnd, SW_HIDE);
+                HideSingleTaskbarWindow(hwnd);
         }
+    }
+
+    private static void HideSingleTaskbarWindow(nint hwnd)
+    {
+        // Zero alpha + SW_HIDE guarantees zero 1-frame flicker even if Windows attempts to show Shell_TrayWnd
+        nint ex = NativeWin32.GetWindowLongPtr(hwnd, NativeWin32.GWL_EXSTYLE);
+        if ((ex & (nint)WS_EX_LAYERED) == 0)
+            NativeWin32.SetWindowLongPtr(hwnd, NativeWin32.GWL_EXSTYLE, ex | (nint)WS_EX_LAYERED);
+
+        SetLayeredWindowAttributes(hwnd, 0, 0, LWA_ALPHA);
+        NativeWin32.ShowWindow(hwnd, SW_HIDE);
+    }
+
+    private static void RestoreSingleTaskbarWindow(nint hwnd)
+    {
+        nint ex = NativeWin32.GetWindowLongPtr(hwnd, NativeWin32.GWL_EXSTYLE);
+        if ((ex & (nint)WS_EX_LAYERED) != 0)
+        {
+            SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
+            NativeWin32.SetWindowLongPtr(hwnd, NativeWin32.GWL_EXSTYLE, ex & ~(nint)WS_EX_LAYERED);
+        }
+        NativeWin32.ShowWindow(hwnd, SW_SHOW);
     }
 
     /// <summary>
     /// Reserves the bottom work area on EVERY connected monitor (Primary, Secondary, AND Vertical monitor!)
-    /// via SPI_SETWORKAREA with fWinIni=0 (so Explorer does not overwrite rcWork back to 0 when ABS_AUTOHIDE is active),
-    /// and immediately clamps any already-maximized windows cleanly above GlassBar.
+    /// and clamps any already-maximized windows ONCE at startup so they sit cleanly above GlassBar.
     /// </summary>
     public void RegisterMonitorReservation(MonitorDescriptor monitor, nint barHwnd, int reservedHeightPx, uint callbackMsg)
     {
         if (barHwnd == 0) return;
 
         _reservations.Add(new MonitorReservation(monitor, barHwnd, reservedHeightPx));
-        ApplyWorkAreaSilent(monitor, reservedHeightPx, clampMaximizedWindows: true);
+        ApplyWorkAreaSilent(monitor, reservedHeightPx, clampMaximizedWindowsOnce: true);
     }
 
-    public void EnforceWorkAreas(bool clampMaximizedWindows = false)
+    /// <summary>
+    /// Silently re-applies rcWork ONLY if Windows reset it (never nudges or bounces open windows).
+    /// </summary>
+    public void EnforceWorkAreas()
     {
         if (!_isHidden || _reservations.Count == 0)
             return;
 
         foreach (var res in _reservations)
         {
-            ApplyWorkAreaSilent(res.Monitor, res.ReservedHeightPx, clampMaximizedWindows);
+            ApplyWorkAreaSilent(res.Monitor, res.ReservedHeightPx, clampMaximizedWindowsOnce: false);
         }
     }
 
-    private static void ApplyWorkAreaSilent(MonitorDescriptor monitor, int reservedHeightPx, bool clampMaximizedWindows)
+    private static void ApplyWorkAreaSilent(MonitorDescriptor monitor, int reservedHeightPx, bool clampMaximizedWindowsOnce)
     {
         var mi = new NativeWin32.MONITORINFOEXW { cbSize = (uint)Marshal.SizeOf<NativeWin32.MONITORINFOEXW>() };
         if (!NativeWin32.GetMonitorInfoW(monitor.Handle, ref mi))
             return;
 
         int desiredBottom = Math.Max(monitor.Bounds.Top + 200, monitor.Bounds.Bottom - reservedHeightPx);
-        bool changed = false;
 
         if (Math.Abs(mi.rcWork.Bottom - desiredBottom) > 2 ||
             mi.rcWork.Left != monitor.Bounds.Left ||
@@ -196,19 +223,13 @@ public sealed class NativeTaskbarController : IDisposable
                 Bottom = desiredBottom
             };
 
-            // fWinIni = 0 is critical on Windows 11: persists rcWork across all monitors without Explorer resetting it!
             SystemParametersInfoW(SPI_SETWORKAREA, 0, ref workRect, 0);
-            changed = true;
         }
 
-        if (changed || clampMaximizedWindows)
+        if (clampMaximizedWindowsOnce)
             ClampMaximizedWindowsOnMonitor(monitor, desiredBottom);
     }
 
-    /// <summary>
-    /// Ensures already-maximized windows on a monitor immediately respect the new work area bottom
-    /// instead of remaining stuck underneath GlassBar until manually unmaximized.
-    /// </summary>
     private static void ClampMaximizedWindowsOnMonitor(MonitorDescriptor monitor, int workBottom)
     {
         uint ownPid = (uint)Environment.ProcessId;
@@ -226,9 +247,8 @@ public sealed class NativeTaskbarController : IDisposable
             if (NativeWin32.MonitorFromWindow(hwnd, NativeWin32.MONITOR_DEFAULTTONEAREST) != monitor.Handle)
                 return true;
 
-            if (GetWindowRect(hwnd, out var rect) && rect.Bottom > workBottom + 12)
+            if (GetWindowRect(hwnd, out var rect) && rect.Bottom > workBottom + 16)
             {
-                // Preserve maximized window's thin invisible resize border (typically 7-8px on Win11)
                 int borderX = Math.Clamp(monitor.Bounds.Left - rect.Left, 0, 12);
                 int borderTop = Math.Clamp(monitor.Bounds.Top - rect.Top, 0, 12);
                 SetWindowPos(
@@ -245,8 +265,6 @@ public sealed class NativeTaskbarController : IDisposable
 
     public void ClearAllReservedWorkAreas()
     {
-        UnregisterAllAppBars();
-
         foreach (var res in _reservations)
         {
             var full = new NativeWin32.RECT
@@ -263,25 +281,14 @@ public sealed class NativeTaskbarController : IDisposable
 
     public void RestoreNativeTaskbar()
     {
-        ClearAllReservedWorkAreas();
+        foreach (nint hwnd in EnumerateNativeTaskbarWindows())
+            RestoreSingleTaskbarWindow(hwnd);
 
         if (_capturedInitialState)
             SetNativeAutoHideState(_wasOriginallyAutoHide);
 
-        foreach (nint hwnd in EnumerateNativeTaskbarWindows())
-            NativeWin32.ShowWindow(hwnd, SW_SHOW);
-
+        ClearAllReservedWorkAreas();
         _isHidden = false;
-    }
-
-    public void UnregisterAllAppBars()
-    {
-        foreach (nint hwnd in _registeredAppBars.ToList())
-        {
-            var abd = new APPBARDATA { cbSize = (uint)Marshal.SizeOf<APPBARDATA>(), hWnd = hwnd };
-            SHAppBarMessage(ABM_REMOVE, ref abd);
-        }
-        _registeredAppBars.Clear();
     }
 
     private static List<nint> EnumerateNativeTaskbarWindows()
@@ -306,7 +313,7 @@ public sealed class NativeTaskbarController : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        if (_isHidden || _registeredAppBars.Count > 0 || _reservations.Count > 0)
+        if (_isHidden || _reservations.Count > 0)
             RestoreNativeTaskbar();
     }
 }

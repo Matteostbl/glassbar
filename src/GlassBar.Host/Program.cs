@@ -337,7 +337,6 @@ internal static class Program
     private static void OnWindowsChanged()
     {
         if (_windowTracker is null) return;
-        _taskbarController?.EnforceWorkAreas(clampMaximizedWindows: true);
         UpdateFullscreenVisibility();
         var windows = _windowTracker.CurrentWindows;
         foreach (var bar in WindowsByHwnd.Values)
@@ -435,7 +434,7 @@ internal static class Program
             {
                 case HostWin32.WM_TIMER when (nuint)wParam == WidgetTimerId:
                     _taskbarController?.EnsureHidden();
-                    _taskbarController?.EnforceWorkAreas(clampMaximizedWindows: false);
+                    _taskbarController?.EnforceWorkAreas();
                     UpdateFullscreenVisibility();
                     PushWidgetSnapshots();
                     return 0;
