@@ -1,41 +1,41 @@
 {
-  "name": "Liquid Glass Crystal Light",
+  "name": "iOS Liquid Glass Light",
   "id": "liquid-glass-light",
   "isDark": false,
   "glass": {
-    "blurRadius": 9.0,
-    "saturation": 1.55,
-    "tintColor": "#58EAF0F8",
-    "innerSheenTopColor": "#28FFFFFF",
-    "innerSheenBottomColor": "#0AFFFFFF",
-    "rimHighlightTopColor": "#88FFFFFF",
-    "rimHighlightBottomColor": "#2EFFFFFF",
-    "rimThickness": 1.0,
-    "shadowOpacity": 0.22,
-    "shadowBlurRadius": 24.0,
-    "shadowOffsetY": 7.0
+    "blurRadius": 28.0,
+    "saturation": 1.95,
+    "tintColor": "#44F4F8FF",
+    "innerSheenTopColor": "#36FFFFFF",
+    "innerSheenBottomColor": "#12FFFFFF",
+    "rimHighlightTopColor": "#CCFFFFFF",
+    "rimHighlightBottomColor": "#58FFFFFF",
+    "rimThickness": 1.1,
+    "shadowOpacity": 0.24,
+    "shadowBlurRadius": 32.0,
+    "shadowOffsetY": 10.0
   },
   "typography": {
     "fontFamily": "Segoe UI Variable Display",
-    "primaryTextColor": "#F00E131D",
-    "secondaryTextColor": "#B42B3548",
-    "accentColor": "#FF0284C7"
+    "primaryTextColor": "#F20D121C",
+    "secondaryTextColor": "#BC263044",
+    "accentColor": "#FF0A84FF"
   },
   "layout": {
-    "capsuleHeight": 58.0,
-    "compactCapsuleHeight": 46.0,
-    "cornerRadius": 19.0,
-    "bottomMargin": 10.0,
+    "capsuleHeight": 62.0,
+    "compactCapsuleHeight": 48.0,
+    "cornerRadius": 22.0,
+    "bottomMargin": 12.0,
     "sideMargin": 16.0,
-    "capsuleGap": 6.0,
-    "horizontalPadding": 8.0,
-    "iconSize": 28.0,
+    "capsuleGap": 7.0,
+    "horizontalPadding": 11.0,
+    "iconSize": 34.0,
     "iconSlotWidth": 46.0,
-    "iconSlotGap": 5.0
+    "iconSlotGap": 4.0
   },
   "motion": {
-    "hoverScale": 1.48,
-    "springDampingRatio": 0.65,
-    "springPeriodMs": 50
+    "hoverScale": 1.52,
+    "springDampingRatio": 0.62,
+    "springPeriodMs": 48
   }
 }

@@ -81,6 +81,7 @@ public sealed class WindowTracker : IDisposable
                 Hwnd = hwnd,
                 Title = title,
                 ProcessName = processName,
+                ExecutablePath = exePath,
                 ProcessId = pid,
                 MonitorHandle = monitor,
                 IsActive = hwnd == foreground,

@@ -323,14 +323,35 @@ public sealed class LiquidGlassCapsule : IDisposable
             dc.DrawRoundedRectangle(rimRect, rimBrush, _theme.Glass.RimThickness);
         }
 
-        // 3. Delicate top specular edge glint (subtle, never harsh)
-        float glintMargin = MathF.Min(r * 0.9f, w * 0.25f);
+        // 3. Inner secondary optical bevel (gives genuine curved glass wall depth like iOS/macOS Liquid Glass!)
+        float innerInset = inset + 1.4f;
+        if (w > innerInset * 2f + 10f && h > innerInset * 2f + 10f)
+        {
+            GradientStop[] bevelStops =
+            [
+                new GradientStop(0.00f, new Color4(1f, 1f, 1f, _theme.IsDark ? 0.16f : 0.40f)),
+                new GradientStop(0.45f, new Color4(1f, 1f, 1f, 0.02f)),
+                new GradientStop(1.00f, new Color4(1f, 1f, 1f, _theme.IsDark ? 0.08f : 0.22f))
+            ];
+            using var bevelCol = dc.CreateGradientStopCollection(bevelStops);
+            using var bevelBrush = dc.CreateLinearGradientBrush(
+                new LinearGradientBrushProperties(new Vector2(0, 0), new Vector2(0, h)),
+                bevelCol);
+            var bevelRect = new RoundedRectangle(
+                new Rect(innerInset, innerInset, w - innerInset * 2f, h - innerInset * 2f),
+                MathF.Max(1f, r - innerInset),
+                MathF.Max(1f, r - innerInset));
+            dc.DrawRoundedRectangle(bevelRect, bevelBrush, 0.75f);
+        }
+
+        // 4. Delicate top specular edge glint
+        float glintMargin = MathF.Min(r * 0.85f, w * 0.22f);
         if (w - glintMargin * 2f > 16f)
         {
             GradientStop[] glintStops =
             [
                 new GradientStop(0.0f, new Color4(1f, 1f, 1f, 0f)),
-                new GradientStop(0.5f, new Color4(1f, 1f, 1f, _theme.IsDark ? 0.16f : 0.42f)),
+                new GradientStop(0.5f, new Color4(1f, 1f, 1f, _theme.IsDark ? 0.28f : 0.58f)),
                 new GradientStop(1.0f, new Color4(1f, 1f, 1f, 0f))
             ];
 
@@ -338,7 +359,7 @@ public sealed class LiquidGlassCapsule : IDisposable
             using var glintBrush = dc.CreateLinearGradientBrush(
                 new LinearGradientBrushProperties(new Vector2(glintMargin, 1.0f), new Vector2(w - glintMargin, 1.0f)),
                 glintStopCol);
-            dc.DrawLine(new Vector2(glintMargin, 1.0f), new Vector2(w - glintMargin, 1.0f), glintBrush, 0.75f);
+            dc.DrawLine(new Vector2(glintMargin, 1.0f), new Vector2(w - glintMargin, 1.0f), glintBrush, 0.85f);
         }
     }
 

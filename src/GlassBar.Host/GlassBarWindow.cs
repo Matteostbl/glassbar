@@ -19,15 +19,14 @@ using WinSize = Windows.Foundation.Size;
 namespace GlassBar.Host;
 
 /// <summary>
-/// Unified floating Liquid Glass dock window per monitor:
-/// [Start] [Apps with macOS Magnification] | [Gemini Usage] [Media] [^ Background Apps] [Network + Volume] [Date & Clock]
-/// Replaces the native Windows 11 taskbar safely across all monitors (including vertical monitors).
+/// macOS / iOS Liquid Glassmorphism floating dock window per monitor:
+/// [Start] [Fixed Pinned Apps — frameless icons with macOS wave magnification] | [Gemini] [Media] [^] [Net · Sun · Vol] [Date & Clock]
 /// </summary>
 internal sealed class GlassBarWindow : IDisposable
 {
-    private const float ShadowPadTopDip = 48f;
-    private const float ShadowPadBottomDip = 26f;
-    private const float ShadowPadSideDip = 22f;
+    private const float ShadowPadTopDip = 52f;
+    private const float ShadowPadBottomDip = 28f;
+    private const float ShadowPadSideDip = 24f;
 
     private const nuint HitTestTimerId = 1001;
     private const nuint MagnifyTimerId = 1002;
@@ -38,7 +37,7 @@ internal sealed class GlassBarWindow : IDisposable
     private readonly GlassBarSettings _settings;
 
     private readonly Action<GlassBarWindow, int, int> _onShowThemedMenu;
-    private readonly Action<GlassBarWindow, TrackedWindow, int, int> _onShowAppContextMenu;
+    private readonly Action<GlassBarWindow, DockAppItem, int, int> _onShowAppContextMenu;
     private readonly Action<GlassBarWindow, int, int> _onShowBackgroundApps;
     private readonly Action<GlassBarWindow, int, int> _onShowAudioFlyout;
     private readonly Action<GlassBarWindow, int, int> _onShowBrightnessFlyout;
@@ -62,7 +61,7 @@ internal sealed class GlassBarWindow : IDisposable
     private int _overlayHpx;
 
     private GlassTheme _theme;
-    private IReadOnlyList<TrackedWindow> _visibleWindows = [];
+    private IReadOnlyList<DockAppItem> _dockApps = [];
     private GeminiUsageSnapshot _gemini = new(0, 0, "0m", "Lun", false);
     private MediaSnapshot _media = new(false, string.Empty, string.Empty, false, null, 0);
     private AudioSnapshot _audio = new(75, false, true);
@@ -75,6 +74,7 @@ internal sealed class GlassBarWindow : IDisposable
     private int _winScreenY;
     private bool _isClickThrough = true;
     private bool _trackingMouseLeave;
+    private bool _hiddenForFullscreen;
     private bool _disposed;
 
     // macOS magnification animation state
@@ -83,14 +83,13 @@ internal sealed class GlassBarWindow : IDisposable
     private bool _mouseInAppsBand;
     private bool _magnifyTimerActive;
 
-    // Interactive hit zones (in dock-local DIP coordinates)
-    private readonly record struct HitZone(string Id, float X, float Y, float W, float H, nint TargetHwnd = 0);
+    private readonly record struct HitZone(string Id, float X, float Y, float W, float H, int AppIndex = -1);
     private readonly List<HitZone> _zones = [];
     private string? _hoveredZoneId;
 
     // Layout rects (dock-local DIPs)
     private RectangleF _startRect;
-    private readonly List<(RectangleF Rect, TrackedWindow Window)> _appSlots = [];
+    private readonly List<(RectangleF Rect, DockAppItem App)> _appSlots = [];
     private float _dividerX;
     private bool _hasDivider;
     private RectangleF _geminiRect;
@@ -125,8 +124,6 @@ internal sealed class GlassBarWindow : IDisposable
         }
     }
 
-    private bool _hiddenForFullscreen;
-
     public void SetHiddenForFullscreen(bool hidden)
     {
         if (_hiddenForFullscreen == hidden) return;
@@ -143,7 +140,7 @@ internal sealed class GlassBarWindow : IDisposable
         GlassTheme theme,
         GlassBarSettings settings,
         Action<GlassBarWindow, int, int> onShowThemedMenu,
-        Action<GlassBarWindow, TrackedWindow, int, int> onShowAppContextMenu,
+        Action<GlassBarWindow, DockAppItem, int, int> onShowAppContextMenu,
         Action<GlassBarWindow, int, int> onShowBackgroundApps,
         Action<GlassBarWindow, int, int> onShowAudioFlyout,
         Action<GlassBarWindow, int, int> onShowBrightnessFlyout,
@@ -328,12 +325,9 @@ internal sealed class GlassBarWindow : IDisposable
         EnsureOverlaySurface(winW, winH);
     }
 
-    public void UpdateWindows(IReadOnlyList<TrackedWindow> allWindows)
+    public void UpdateDockApps(IReadOnlyList<DockAppItem> dockApps)
     {
-        _visibleWindows = _settings.FilterWindowsByMonitor
-            ? allWindows.Where(w => w.MonitorHandle == _monitor.Handle).ToList()
-            : allWindows;
-
+        _dockApps = dockApps;
         LayoutAndRender(animateDock: _settings.EnableAnimations);
     }
 
@@ -358,22 +352,23 @@ internal sealed class GlassBarWindow : IDisposable
         bool compact = _settings.IsCompactMode;
         float dockH = compact ? _theme.Layout.CompactCapsuleHeight : _theme.Layout.CapsuleHeight;
         float radius = MathF.Min(_theme.Layout.CornerRadius, dockH * 0.5f);
-        float padX = compact ? 6f : _theme.Layout.HorizontalPadding;
-        float tilePadY = compact ? 4f : 5.5f;
+        float padX = compact ? 8f : _theme.Layout.HorizontalPadding;
+        float tilePadY = compact ? 5f : 7f;
         float tileH = dockH - tilePadY * 2f;
-        float gap = compact ? 4.5f : _theme.Layout.CapsuleGap;
+        float gap = compact ? 5f : _theme.Layout.CapsuleGap;
         float maxDockW = _barWidthDip - MathF.Max(_theme.Layout.SideMargin, ShadowPadSideDip) * 2f;
 
         bool isNarrow = _barWidthDip < 1200f || _monitor.IsPortrait;
 
         float startW = tileH;
-        float geminiW = compact ? 186f : 212f;
-        float mediaW = compact ? 172f : 198f;
+        float geminiW = compact ? 186f : 210f;
+        float mediaW = compact ? 172f : 196f;
         float bgAppsW = compact ? 28f : 34f;
-        float systemW = isNarrow ? 98f : (compact ? 114f : 128f);
-        float clockW = isNarrow ? 92f : (compact ? 134f : 150f);
-        float dividerSpace = 10f;
-        float appSlotW = tileH;
+        float systemW = isNarrow ? 96f : (compact ? 112f : 126f);
+        float clockW = isNarrow ? 92f : (compact ? 132f : 148f);
+        float dividerSpace = 14f;
+        float appSlotW = compact ? 38f : _theme.Layout.IconSlotWidth;
+        float appGap = compact ? 3f : _theme.Layout.IconSlotGap;
 
         _showGemini = _settings.ShowGeminiWidget && !isNarrow;
         _showMedia = _settings.ShowMediaCardWidget && !isNarrow;
@@ -389,10 +384,9 @@ internal sealed class GlassBarWindow : IDisposable
         if (anyRightItem) fixedWidth += dividerSpace;
 
         float remainingForApps = MathF.Max(appSlotW, maxDockW - fixedWidth - gap);
-        int maxApps = Math.Max(1, (int)((remainingForApps + gap) / (appSlotW + gap)));
-        int appCount = Math.Min(_visibleWindows.Count, maxApps);
+        int maxApps = Math.Max(1, (int)((remainingForApps + appGap) / (appSlotW + appGap)));
+        int appCount = Math.Min(_dockApps.Count, maxApps);
 
-        // Preserve existing magnification scales when window list refreshes
         var nextScales = new float[appCount];
         for (int i = 0; i < appCount; i++)
             nextScales[i] = i < _appScales.Length ? _appScales[i] : 1.0f;
@@ -403,21 +397,21 @@ internal sealed class GlassBarWindow : IDisposable
 
         float cursor = padX;
 
-        // 1. Start Squircle (far left)
+        // 1. Start / Launchpad Frosted Pill (far left)
         _startRect = new RectangleF(cursor, tilePadY, startW, tileH);
         _zones.Add(new HitZone("start", cursor, tilePadY, startW, tileH));
-        cursor += startW + gap;
+        cursor += startW + gap + 2f;
 
-        // 2. ALL APPLICATIONS ON THE LEFT (with macOS wave magnification!)
+        // 2. FIXED PINNED APPS (frameless macOS Dock icons floating directly on the glass!)
         for (int i = 0; i < appCount; i++)
         {
             var r = new RectangleF(cursor, tilePadY, appSlotW, tileH);
-            _appSlots.Add((r, _visibleWindows[i]));
-            _zones.Add(new HitZone($"app_{i}", r.X, r.Y, r.Width, r.Height, _visibleWindows[i].Hwnd));
-            cursor += appSlotW + gap;
+            _appSlots.Add((r, _dockApps[i]));
+            _zones.Add(new HitZone($"app_{i}", r.X, r.Y, r.Width, r.Height, AppIndex: i));
+            cursor += appSlotW + (i < appCount - 1 ? appGap : gap);
         }
 
-        // Subtle glass divider separating Left Apps from Right Widgets
+        // Authentic macOS Dock vertical glass divider separating Apps from Right Widgets
         _hasDivider = anyRightItem && appCount > 0;
         if (_hasDivider)
         {
@@ -425,7 +419,7 @@ internal sealed class GlassBarWindow : IDisposable
             cursor += dividerSpace;
         }
 
-        // 3. ALL WIDGETS ON THE RIGHT
+        // 3. RIGHT FROSTED GLASS WIDGETS
         if (_showGemini)
         {
             _geminiRect = new RectangleF(cursor, tilePadY, geminiW, tileH);
@@ -445,7 +439,7 @@ internal sealed class GlassBarWindow : IDisposable
         _zones.Add(new HitZone("bgapps", cursor, tilePadY, bgAppsW, tileH));
         cursor += bgAppsW + gap;
 
-        // Network + Brightness + Volume System Controls Tile
+        // Network + Brightness + Volume Control Pill
         if (_showSystem)
         {
             _systemRect = new RectangleF(cursor, tilePadY, systemW, tileH);
@@ -488,29 +482,28 @@ internal sealed class GlassBarWindow : IDisposable
 
         _dockCapsule.Redraw((dc, w, h) =>
         {
-            float tileRadius = _settings.IsCompactMode ? 11f : 13f;
+            float tileRadius = _settings.IsCompactMode ? 12f : 15f;
 
-            // 1. Start Squircle
+            // 1. Start / Launchpad Frosted Squircle
             DrawStartTile(dc, _startRect, tileRadius, dark, primary, accent);
 
-            // 2. App squircle frames & active dots
+            // 2. macOS Frameless App Running Dots (NO boxes around app icons — pure macOS/iOS glass dock!)
             for (int i = 0; i < _appSlots.Count; i++)
             {
-                var (rect, win) = _appSlots[i];
-                bool hovered = _hoveredZoneId == $"app_{i}";
-                DrawAppTileBackdrop(dc, rect, tileRadius, win, hovered, dark, accent);
+                var (rect, app) = _appSlots[i];
+                DrawMacOsRunningDot(dc, rect, app, dark, primary, accent);
             }
 
-            // Glass vertical separator
+            // macOS Dock glass divider
             if (_hasDivider)
             {
                 using var divBrush = dc.CreateSolidColorBrush(dark
-                    ? new Color4(1f, 1f, 1f, 0.14f)
-                    : new Color4(0f, 0f, 0f, 0.14f));
-                dc.DrawLine(new Vector2(_dividerX, 12f), new Vector2(_dividerX, h - 12f), divBrush, 1.0f);
+                    ? new Color4(1f, 1f, 1f, 0.22f)
+                    : new Color4(0f, 0f, 0f, 0.16f));
+                dc.DrawLine(new Vector2(_dividerX, 13f), new Vector2(_dividerX, h - 13f), divBrush, 1.0f);
             }
 
-            // 3. Right Widgets
+            // 3. Right iOS-style Frosted Glass Widget Pills
             if (_showGemini)
                 DrawGeminiUsageCard(dc, _geminiRect, tileRadius, dark, primary, secondary);
 
@@ -544,7 +537,7 @@ internal sealed class GlassBarWindow : IDisposable
 
             dc.Clear(new Color4(0, 0, 0, 0));
 
-            float baseIcon = _settings.IsCompactMode ? 22f : _theme.Layout.IconSize;
+            float baseIcon = _settings.IsCompactMode ? 26f : _theme.Layout.IconSize;
             float dockX = _dockCapsule.X;
             float dockY = _dockCapsule.Y;
             float maxScale = MathF.Max(1.1f, _theme.Motion.HoverScale);
@@ -553,29 +546,27 @@ internal sealed class GlassBarWindow : IDisposable
 
             for (int i = 0; i < _appSlots.Count; i++)
             {
-                var (rect, win) = _appSlots[i];
+                var (rect, app) = _appSlots[i];
                 float scale = i < _appScales.Length ? _appScales[i] : 1.0f;
                 bool isHovered = _hoveredZoneId == $"app_{i}";
                 if (isHovered) hoveredIndex = i;
 
                 float progress = Math.Clamp((scale - 1.0f) / (maxScale - 1.0f), 0f, 1f);
                 float drawSize = baseIcon * scale;
-                float liftY = progress * 14f;
+                float liftY = progress * 16f;
                 float cx = dockX + rect.X + rect.Width * 0.5f;
-                float cy = dockY + rect.Y + rect.Height * 0.5f - 1.2f - liftY;
+                float cy = dockY + rect.Y + rect.Height * 0.5f - 2.0f - liftY;
                 float ix = cx - drawSize * 0.5f;
                 float iy = cy - drawSize * 0.5f;
 
-                if (progress > 0.05f)
-                {
-                    using var shadowBrush = dc.CreateSolidColorBrush(new Color4(0f, 0f, 0f, 0.28f * progress));
-                    dc.FillEllipse(new Ellipse(new Vector2(cx, dockY + rect.Bottom - 8f), drawSize * 0.34f, 3.2f), shadowBrush);
-                }
+                // Soft ambient icon grounding shadow on the glass (authentic macOS Dock depth!)
+                using (var shadowBrush = dc.CreateSolidColorBrush(new Color4(0f, 0f, 0f, 0.18f + 0.16f * progress)))
+                    dc.FillEllipse(new Ellipse(new Vector2(cx, dockY + rect.Bottom - 7f), drawSize * 0.34f, 3.0f), shadowBrush);
 
-                using ID2D1Bitmap? bmp = _d2d.CreateBitmapFromHIcon(dc, win.IconHandle);
+                using ID2D1Bitmap? bmp = _d2d.CreateBitmapFromHIcon(dc, app.IconHandle);
                 if (bmp is not null)
                 {
-                    float opacity = win.IsMinimized && !isHovered ? 0.68f : 1.0f;
+                    float opacity = app.IsMinimized && !isHovered ? 0.78f : 1.0f;
                     dc.DrawBitmap(
                         bmp,
                         new Vortice.RawRectF(ix, iy, ix + drawSize, iy + drawSize),
@@ -587,33 +578,33 @@ internal sealed class GlassBarWindow : IDisposable
                 else
                 {
                     using var fb = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.22f));
-                    dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(ix, iy, drawSize, drawSize), 8f, 8f), fb);
+                    dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(ix, iy, drawSize, drawSize), 9f, 9f), fb);
                 }
             }
 
-            // Floating frosted tooltip pill above hovered app
+            // Frosted macOS Dock floating label pill right above the hovered app icon
             if (hoveredIndex >= 0 && hoveredIndex < _appSlots.Count)
             {
-                var (rect, win) = _appSlots[hoveredIndex];
-                string tipText = Truncate(string.IsNullOrWhiteSpace(win.ProcessName) ? win.Title : win.ProcessName, 24);
-                float tipW = Math.Clamp(tipText.Length * 7.2f + 20f, 54f, 190f);
-                float tipH = 22f;
+                var (rect, app) = _appSlots[hoveredIndex];
+                string tipText = Truncate(app.Name, 24);
+                float tipW = Math.Clamp(tipText.Length * 7.2f + 22f, 56f, 195f);
+                float tipH = 24f;
                 float cx = dockX + rect.X + rect.Width * 0.5f;
                 float tipX = Math.Clamp(cx - tipW * 0.5f, 8f, _barWidthDip - tipW - 8f);
-                float tipY = dockY - 34f;
+                float tipY = dockY - 38f;
 
                 var tipRect = new RectangleF(tipX, tipY, tipW, tipH);
                 using var tipBg = dc.CreateSolidColorBrush(_theme.IsDark
-                    ? new Color4(0.06f, 0.08f, 0.13f, 0.86f)
-                    : new Color4(0.97f, 0.98f, 1f, 0.92f));
+                    ? new Color4(0.10f, 0.13f, 0.19f, 0.74f)
+                    : new Color4(0.98f, 0.99f, 1f, 0.86f));
                 using var tipBorder = dc.CreateSolidColorBrush(_theme.IsDark
-                    ? new Color4(1f, 1f, 1f, 0.22f)
+                    ? new Color4(1f, 1f, 1f, 0.34f)
                     : new Color4(0f, 0f, 0f, 0.14f));
                 using var tipTxt = dc.CreateSolidColorBrush(Direct2DContext.ToColor4(RgbaColor.ParseHex(_theme.Typography.PrimaryTextColor)));
 
                 var rr = new RoundedRectangle(tipRect, tipH * 0.5f, tipH * 0.5f);
                 dc.FillRoundedRectangle(rr, tipBg);
-                dc.DrawRoundedRectangle(rr, tipBorder, 0.85f);
+                dc.DrawRoundedRectangle(rr, tipBorder, 0.9f);
 
                 _bold11.TextAlignment = TextAlignment.Center;
                 dc.DrawText(tipText, _bold11, new Vortice.Mathematics.Rect(tipX, tipY, tipW, tipH), tipTxt);
@@ -625,22 +616,25 @@ internal sealed class GlassBarWindow : IDisposable
         }
     }
 
+    /// <summary>
+    /// Airy iOS / macOS Frosted Glass-on-Glass inner pill (sheer translucent white tint + crisp specular rim).
+    /// </summary>
     private void DrawGlassTile(ID2D1DeviceContext dc, RectangleF rect, float radius, bool dark, bool hovered, bool emphasize = false)
     {
         Color4 fill = dark
-            ? hovered ? new Color4(1f, 1f, 1f, 0.11f) : (emphasize ? new Color4(0.05f, 0.07f, 0.11f, 0.36f) : new Color4(0.05f, 0.07f, 0.11f, 0.24f))
-            : hovered ? new Color4(1f, 1f, 1f, 0.48f) : new Color4(1f, 1f, 1f, 0.24f);
+            ? hovered ? new Color4(1f, 1f, 1f, 0.20f) : (emphasize ? new Color4(1f, 1f, 1f, 0.11f) : new Color4(1f, 1f, 1f, 0.08f))
+            : hovered ? new Color4(1f, 1f, 1f, 0.62f) : new Color4(1f, 1f, 1f, 0.36f);
 
         using (var bgBrush = dc.CreateSolidColorBrush(fill))
             dc.FillRoundedRectangle(new RoundedRectangle(rect, radius, radius), bgBrush);
 
-        float topAlpha = dark ? (hovered ? 0.36f : 0.21f) : (hovered ? 0.72f : 0.48f);
-        float botAlpha = dark ? (hovered ? 0.14f : 0.07f) : (hovered ? 0.28f : 0.16f);
+        float topAlpha = dark ? (hovered ? 0.50f : 0.32f) : (hovered ? 0.88f : 0.64f);
+        float botAlpha = dark ? (hovered ? 0.20f : 0.12f) : (hovered ? 0.38f : 0.22f);
 
         GradientStop[] rimStops =
         [
             new GradientStop(0.00f, new Color4(1f, 1f, 1f, topAlpha)),
-            new GradientStop(0.45f, new Color4(1f, 1f, 1f, topAlpha * 0.26f)),
+            new GradientStop(0.45f, new Color4(1f, 1f, 1f, topAlpha * 0.28f)),
             new GradientStop(1.00f, new Color4(1f, 1f, 1f, botAlpha))
         ];
 
@@ -650,7 +644,7 @@ internal sealed class GlassBarWindow : IDisposable
             stopCol);
 
         var insetRect = new RectangleF(rect.X + 0.5f, rect.Y + 0.5f, rect.Width - 1f, rect.Height - 1f);
-        dc.DrawRoundedRectangle(new RoundedRectangle(insetRect, radius, radius), rimBrush, 0.85f);
+        dc.DrawRoundedRectangle(new RoundedRectangle(insetRect, radius, radius), rimBrush, 0.9f);
     }
 
     private void DrawStartTile(ID2D1DeviceContext dc, RectangleF r, float radius, bool dark, Color4 primary, Color4 accent)
@@ -658,39 +652,36 @@ internal sealed class GlassBarWindow : IDisposable
         bool hovered = _hoveredZoneId == "start";
         DrawGlassTile(dc, r, radius, dark, hovered, emphasize: true);
 
-        float inset = 5f;
-        var inner = new RectangleF(r.X + inset, r.Y + inset, r.Width - inset * 2f, r.Height - inset * 2f);
-        using (var innerBg = dc.CreateSolidColorBrush(dark ? new Color4(0.08f, 0.09f, 0.12f, 0.68f) : new Color4(1f, 1f, 1f, 0.50f)))
-            dc.FillRoundedRectangle(new RoundedRectangle(inner, 8f, 8f), innerBg);
-
-        float glyphSize = r.Width * 0.40f;
-        float gap = 2.4f;
+        float glyphSize = r.Width * 0.42f;
+        float gap = 2.6f;
         float pane = (glyphSize - gap) * 0.5f;
         float gx = r.X + (r.Width - glyphSize) * 0.5f;
         float gy = r.Y + (r.Height - glyphSize) * 0.5f;
 
         Color4 topPane = hovered ? accent : primary;
-        Color4 botPane = hovered ? accent : new Color4(primary.R, primary.G, primary.B, primary.A * 0.78f);
+        Color4 botPane = hovered ? accent : new Color4(primary.R, primary.G, primary.B, primary.A * 0.80f);
 
         using var bTop = dc.CreateSolidColorBrush(topPane);
         using var bBot = dc.CreateSolidColorBrush(botPane);
-        dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(gx, gy, pane, pane), 1.8f, 1.8f), bTop);
-        dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(gx + pane + gap, gy, pane, pane), 1.8f, 1.8f), bTop);
-        dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(gx, gy + pane + gap, pane, pane), 1.8f, 1.8f), bBot);
-        dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(gx + pane + gap, gy + pane + gap, pane, pane), 1.8f, 1.8f), bBot);
+        dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(gx, gy, pane, pane), 2.2f, 2.2f), bTop);
+        dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(gx + pane + gap, gy, pane, pane), 2.2f, 2.2f), bTop);
+        dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(gx, gy + pane + gap, pane, pane), 2.2f, 2.2f), bBot);
+        dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(gx + pane + gap, gy + pane + gap, pane, pane), 2.2f, 2.2f), bBot);
     }
 
-    private void DrawAppTileBackdrop(ID2D1DeviceContext dc, RectangleF r, float radius, TrackedWindow win, bool hovered, bool dark, Color4 accent)
+    private static void DrawMacOsRunningDot(ID2D1DeviceContext dc, RectangleF r, DockAppItem app, bool dark, Color4 primary, Color4 accent)
     {
-        DrawGlassTile(dc, r, radius, dark, hovered, emphasize: win.IsActive);
+        if (!app.IsRunning)
+            return;
 
-        float dotW = win.IsActive ? 12f : 4f;
-        float dotH = 3.0f;
+        float dotW = app.IsActive ? 10.5f : 4.2f;
+        float dotH = 3.8f;
         float dx = r.X + (r.Width - dotW) * 0.5f;
-        float dy = r.Bottom - 4.8f;
-        var dotColor = win.IsActive
+        float dy = r.Bottom - 2.4f;
+
+        Color4 dotColor = app.IsActive
             ? accent
-            : new Color4(0.22f, 0.74f, 0.98f, win.IsMinimized ? 0.42f : 0.90f);
+            : (dark ? new Color4(1f, 1f, 1f, 0.84f) : new Color4(0.10f, 0.14f, 0.22f, 0.72f));
 
         using var dotBrush = dc.CreateSolidColorBrush(dotColor);
         dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(dx, dy, dotW, dotH), dotH * 0.5f, dotH * 0.5f), dotBrush);
@@ -703,8 +694,8 @@ internal sealed class GlassBarWindow : IDisposable
 
         float badgeSize = r.Height - 10f;
         var badgeRect = new RectangleF(r.X + 5f, r.Y + 5f, badgeSize, badgeSize);
-        using (var badgeBg = dc.CreateSolidColorBrush(dark ? new Color4(0.96f, 0.97f, 1f, 0.95f) : new Color4(0.08f, 0.10f, 0.16f, 0.94f)))
-            dc.FillRoundedRectangle(new RoundedRectangle(badgeRect, 9f, 9f), badgeBg);
+        using (var badgeBg = dc.CreateSolidColorBrush(dark ? new Color4(0.96f, 0.98f, 1f, 0.94f) : new Color4(0.10f, 0.12f, 0.18f, 0.92f)))
+            dc.FillRoundedRectangle(new RoundedRectangle(badgeRect, 10f, 10f), badgeBg);
 
         float cx = badgeRect.X + badgeRect.Width * 0.5f;
         float cy = badgeRect.Y + badgeRect.Height * 0.5f;
@@ -763,7 +754,7 @@ internal sealed class GlassBarWindow : IDisposable
         float subW = 38f;
         float barX = x + labelW + 2f;
         float barW = MathF.Max(22f, w - labelW - subW - pctW - 8f);
-        float barH = 4.0f;
+        float barH = 4.2f;
         float barY = y + (h - barH) * 0.5f;
 
         using var pBrush = dc.CreateSolidColorBrush(primary);
@@ -772,14 +763,14 @@ internal sealed class GlassBarWindow : IDisposable
         _bold11.TextAlignment = TextAlignment.Leading;
         dc.DrawText(label, _bold11, new Vortice.Mathematics.Rect(x, y, labelW, h), pBrush);
 
-        using (var trackBrush = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.14f) : new Color4(0f, 0f, 0f, 0.13f)))
+        using (var trackBrush = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.18f) : new Color4(0f, 0f, 0f, 0.14f)))
             dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(barX, barY, barW, barH), barH * 0.5f, barH * 0.5f), trackBrush);
 
         Color4 fillCol = percent >= 88
             ? new Color4(0.96f, 0.30f, 0.34f, 1f)
             : percent >= 70
                 ? new Color4(0.98f, 0.72f, 0.18f, 1f)
-                : new Color4(0.20f, 0.86f, 0.45f, 1f);
+                : new Color4(0.22f, 0.88f, 0.48f, 1f);
 
         float fillW = MathF.Max(barH, barW * Math.Clamp(percent / 100f, 0.04f, 1f));
         using (var fillBrush = dc.CreateSolidColorBrush(fillCol))
@@ -806,7 +797,7 @@ internal sealed class GlassBarWindow : IDisposable
             using ID2D1Bitmap? cover = _d2d.CreateBitmapFromBytes(dc, _media.ThumbnailBytes);
             if (cover is not null)
             {
-                using var clipGeo = _d2d.D2DFactory.CreateRoundedRectangleGeometry(new RoundedRectangle(leftTile, 8.5f, 8.5f));
+                using var clipGeo = _d2d.D2DFactory.CreateRoundedRectangleGeometry(new RoundedRectangle(leftTile, 10f, 10f));
                 var lp = new LayerParameters1
                 {
                     ContentBounds = new Vortice.RawRectF(leftTile.X, leftTile.Y, leftTile.Right, leftTile.Bottom),
@@ -822,8 +813,8 @@ internal sealed class GlassBarWindow : IDisposable
             }
             else
             {
-                using var bg = dc.CreateSolidColorBrush(new Color4(0.16f, 0.18f, 0.25f, 0.85f));
-                dc.FillRoundedRectangle(new RoundedRectangle(leftTile, 8.5f, 8.5f), bg);
+                using var bg = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.16f));
+                dc.FillRoundedRectangle(new RoundedRectangle(leftTile, 10f, 10f), bg);
                 using var noteBrush = dc.CreateSolidColorBrush(primary);
                 _bold13.TextAlignment = TextAlignment.Center;
                 dc.DrawText(_media.IsPlaying ? "♫" : "❚❚", _bold13, new Vortice.Mathematics.Rect(leftTile.X, leftTile.Y, leftTile.Width, leftTile.Height), noteBrush);
@@ -831,15 +822,15 @@ internal sealed class GlassBarWindow : IDisposable
         }
         else
         {
-            using (var calBg = dc.CreateSolidColorBrush(dark ? new Color4(0.14f, 0.16f, 0.21f, 0.72f) : new Color4(1f, 1f, 1f, 0.65f)))
-                dc.FillRoundedRectangle(new RoundedRectangle(leftTile, 8.5f, 8.5f), calBg);
+            using (var calBg = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.12f) : new Color4(1f, 1f, 1f, 0.68f)))
+                dc.FillRoundedRectangle(new RoundedRectangle(leftTile, 10f, 10f), calBg);
 
             var fr = CultureInfo.GetCultureInfo("fr-FR");
             DateTime now = DateTime.Now;
             string shortDay = now.ToString("ddd", fr).TrimEnd('.').ToUpperInvariant();
             string dayNum = now.ToString("dd", fr);
 
-            using var redBrush = dc.CreateSolidColorBrush(new Color4(0.96f, 0.32f, 0.28f, 1f));
+            using var redBrush = dc.CreateSolidColorBrush(new Color4(1.00f, 0.35f, 0.32f, 1f));
             using var whiteBrush = dc.CreateSolidColorBrush(primary);
 
             _microBold9.TextAlignment = TextAlignment.Center;
@@ -855,8 +846,8 @@ internal sealed class GlassBarWindow : IDisposable
         float line2Y = r.Y + r.Height * 0.50f;
 
         Color4 accentBarColor = hasMedia
-            ? (_media.IsPlaying ? new Color4(0.20f, 0.86f, 0.45f, 1f) : new Color4(0.96f, 0.62f, 0.14f, 1f))
-            : new Color4(0.96f, 0.62f, 0.14f, 1f);
+            ? (_media.IsPlaying ? new Color4(0.22f, 0.88f, 0.48f, 1f) : new Color4(0.98f, 0.66f, 0.18f, 1f))
+            : new Color4(0.98f, 0.66f, 0.18f, 1f);
 
         using (var barBrush = dc.CreateSolidColorBrush(accentBarColor))
             dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(textX, line1Y + 2f, 2.5f, 12.5f), 1.25f, 1.25f), barBrush);
@@ -888,9 +879,6 @@ internal sealed class GlassBarWindow : IDisposable
         dc.DrawLine(new Vector2(cx, cy - 2.5f), new Vector2(cx + 4.5f, cy + 2f), brush, 1.6f);
     }
 
-    /// <summary>
-    /// Sleek Network (Ethernet / Wi-Fi) + Brightness (DDC/CI Sun) + Sound Volume system squircle right next to Date & Clock.
-    /// </summary>
     private void DrawSystemNetworkAudioTile(ID2D1DeviceContext dc, RectangleF r, float radius, bool dark, Color4 primary, Color4 secondary, Color4 accent)
     {
         bool netHover = _hoveredZoneId == "network";
@@ -898,15 +886,15 @@ internal sealed class GlassBarWindow : IDisposable
         bool volHover = _hoveredZoneId == "volume";
         DrawGlassTile(dc, r, radius, dark, netHover || brightHover || volHover, emphasize: true);
 
-        var subHoverFill = dark ? new Color4(1f, 1f, 1f, 0.12f) : new Color4(1f, 1f, 1f, 0.45f);
-        var danger = new Color4(0.96f, 0.34f, 0.32f, 1f);
-        var divCol = dark ? new Color4(1f, 1f, 1f, 0.12f) : new Color4(0f, 0f, 0f, 0.10f);
+        var subHoverFill = dark ? new Color4(1f, 1f, 1f, 0.16f) : new Color4(1f, 1f, 1f, 0.55f);
+        var danger = new Color4(1.00f, 0.36f, 0.34f, 1f);
+        var divCol = dark ? new Color4(1f, 1f, 1f, 0.18f) : new Color4(0f, 0f, 0f, 0.12f);
 
         // 1. Network sub-zone
         if (netHover)
         {
             using var hb = dc.CreateSolidColorBrush(subHoverFill);
-            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(_networkSubRect.X + 3f, _networkSubRect.Y + 4f, _networkSubRect.Width - 4f, _networkSubRect.Height - 8f), 9f, 9f), hb);
+            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(_networkSubRect.X + 3f, _networkSubRect.Y + 4f, _networkSubRect.Width - 4f, _networkSubRect.Height - 8f), 10f, 10f), hb);
         }
 
         float ncx = _networkSubRect.X + _networkSubRect.Width * 0.5f + 0.5f;
@@ -937,11 +925,11 @@ internal sealed class GlassBarWindow : IDisposable
         using (var div = dc.CreateSolidColorBrush(divCol))
             dc.DrawLine(new Vector2(_brightnessSubRect.X, r.Y + 11f), new Vector2(_brightnessSubRect.X, r.Bottom - 11f), div, 0.85f);
 
-        // 2. Brightness sub-zone (8-ray Sun glyph -> click for Apple-style Brightness bar, scroll for instant DDC/CI)
+        // 2. Brightness sub-zone (Sun)
         if (brightHover)
         {
             using var hb = dc.CreateSolidColorBrush(subHoverFill);
-            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(_brightnessSubRect.X + 2f, _brightnessSubRect.Y + 4f, _brightnessSubRect.Width - 4f, _brightnessSubRect.Height - 8f), 9f, 9f), hb);
+            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(_brightnessSubRect.X + 2f, _brightnessSubRect.Y + 4f, _brightnessSubRect.Width - 4f, _brightnessSubRect.Height - 8f), 10f, 10f), hb);
         }
 
         float bcx = _brightnessSubRect.X + _brightnessSubRect.Width * 0.5f;
@@ -967,7 +955,7 @@ internal sealed class GlassBarWindow : IDisposable
         if (volHover)
         {
             using var hb = dc.CreateSolidColorBrush(subHoverFill);
-            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(_volumeSubRect.X + 2f, _volumeSubRect.Y + 4f, _volumeSubRect.Width - 5f, _volumeSubRect.Height - 8f), 9f, 9f), hb);
+            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(_volumeSubRect.X + 2f, _volumeSubRect.Y + 4f, _volumeSubRect.Width - 5f, _volumeSubRect.Height - 8f), 10f, 10f), hb);
         }
 
         bool narrow = _volumeSubRect.Width < 46f;
@@ -977,7 +965,6 @@ internal sealed class GlassBarWindow : IDisposable
 
         using (var volBrush = dc.CreateSolidColorBrush(volCol))
         {
-            // Speaker cone polygon
             using (var cone = _d2d.D2DFactory.CreatePathGeometry())
             {
                 using (var sink = cone.Open())
@@ -1048,7 +1035,7 @@ internal sealed class GlassBarWindow : IDisposable
         string dateStr = fr.TextInfo.ToTitleCase(now.ToString("d MMM", fr));
         string timeStr = now.ToString("HH:mm", fr);
 
-        using var redBrush = dc.CreateSolidColorBrush(new Color4(0.96f, 0.32f, 0.28f, 1f));
+        using var redBrush = dc.CreateSolidColorBrush(new Color4(1.00f, 0.35f, 0.32f, 1f));
         using var primaryBrush = dc.CreateSolidColorBrush(primary);
         using var secondaryBrush = dc.CreateSolidColorBrush(secondary);
 
@@ -1164,8 +1151,6 @@ internal sealed class GlassBarWindow : IDisposable
         float xDip = pt.X / _dpiScale;
         float yDip = pt.Y / _dpiScale;
 
-        // Strictly limit non-click-through input capture to the exact visible glass pill bounds!
-        // Never capture clicks in the transparent top headroom above the dock so app buttons right above GlassBar remain 100% clickable.
         bool overDock = _dockCapsule.ContainsDip(xDip, yDip);
 
         if (overDock && _isClickThrough)
@@ -1181,7 +1166,6 @@ internal sealed class GlassBarWindow : IDisposable
     {
         _isClickThrough = clickThrough;
         nint exStyle = NativeWin32.GetWindowLongPtr(Hwnd, NativeWin32.GWL_EXSTYLE);
-        // CRITICAL Win32 rule: WS_EX_TRANSPARENT only passes clicks through to other processes when WS_EX_LAYERED is also set!
         nint clickThroughMask = (nint)(NativeWin32.WS_EX_LAYERED | NativeWin32.WS_EX_TRANSPARENT);
         if (clickThrough)
             exStyle |= clickThroughMask;
@@ -1202,7 +1186,7 @@ internal sealed class GlassBarWindow : IDisposable
             float appsLeft = _dockCapsule.X + _appSlots[0].Rect.X - 6f;
             float appsRight = _dockCapsule.X + _appSlots[^1].Rect.Right + 6f;
             inApps = xDip >= appsLeft && xDip <= appsRight &&
-                     yDip >= _dockCapsule.Y - 16f && yDip <= _dockCapsule.Y + _dockCapsule.HeightDip;
+                     yDip >= _dockCapsule.Y && yDip <= _dockCapsule.Y + _dockCapsule.HeightDip;
         }
         _mouseInAppsBand = inApps;
 
@@ -1250,7 +1234,7 @@ internal sealed class GlassBarWindow : IDisposable
         }
 
         float maxScale = MathF.Max(1.1f, _theme.Motion.HoverScale);
-        const float spreadDip = 104f;
+        const float spreadDip = 108f;
         const float easing = 0.28f;
 
         bool anyMoving = false;
@@ -1303,8 +1287,7 @@ internal sealed class GlassBarWindow : IDisposable
         float localY = clientYDip - _dockCapsule.Y;
         foreach (var z in _zones)
         {
-            float extraTop = z.Id.StartsWith("app_", StringComparison.Ordinal) && _mouseInAppsBand ? 14f : 0f;
-            if (localX >= z.X && localX <= z.X + z.W && localY >= z.Y - extraTop && localY <= z.Y + z.H)
+            if (localX >= z.X && localX <= z.X + z.W && localY >= z.Y && localY <= z.Y + z.H)
                 return z;
         }
         return null;
@@ -1346,8 +1329,14 @@ internal sealed class GlassBarWindow : IDisposable
                 _onShowAudioFlyout(this, vx, vy);
                 break;
             default:
-                if (zone.Value.TargetHwnd != 0)
-                    WindowTracker.ActivateOrToggleMinimize(zone.Value.TargetHwnd);
+                if (zone.Value.AppIndex >= 0 && zone.Value.AppIndex < _appSlots.Count)
+                {
+                    DockAppItem app = _appSlots[zone.Value.AppIndex].App;
+                    if (app.IsRunning && app.RunningHwnd != 0)
+                        WindowTracker.ActivateOrToggleMinimize(app.RunningHwnd);
+                    else
+                        PinnedAppIconService.Launch(app.ExecutablePath, app.Arguments);
+                }
                 break;
         }
     }
@@ -1358,14 +1347,10 @@ internal sealed class GlassBarWindow : IDisposable
         int anchorX = _winScreenX + clientX;
 
         HitZone? zone = FindZoneAtClientDip(clientX / _dpiScale, clientY / _dpiScale);
-        if (zone is not null && zone.Value.TargetHwnd != 0)
+        if (zone is not null && zone.Value.AppIndex >= 0 && zone.Value.AppIndex < _appSlots.Count)
         {
-            var win = _visibleWindows.FirstOrDefault(w => w.Hwnd == zone.Value.TargetHwnd);
-            if (win is not null)
-            {
-                _onShowAppContextMenu(this, win, anchorX, anchorY);
-                return;
-            }
+            _onShowAppContextMenu(this, _appSlots[zone.Value.AppIndex].App, anchorX, anchorY);
+            return;
         }
 
         _onShowThemedMenu(this, anchorX, anchorY);
@@ -1380,10 +1365,11 @@ internal sealed class GlassBarWindow : IDisposable
         {
             _onVolumeMuteToggle();
         }
-        else if (zone.Value.TargetHwnd != 0)
+        else if (zone.Value.AppIndex >= 0 && zone.Value.AppIndex < _appSlots.Count)
         {
-            // Power-user shortcut: middle-click any app icon on the taskbar to close it gracefully!
-            WindowTracker.CloseWindow(zone.Value.TargetHwnd);
+            DockAppItem app = _appSlots[zone.Value.AppIndex].App;
+            if (app.IsRunning && app.RunningHwnd != 0)
+                WindowTracker.CloseWindow(app.RunningHwnd);
         }
     }
 

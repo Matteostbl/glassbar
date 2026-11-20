@@ -1,0 +1,165 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using GlassBar.Core.Config;
+using GlassBar.Core.Models;
+
+namespace GlassBar.Shell;
+
+/// <summary>
+/// Manages launching pinned apps, extracting crisp high-res icons by executable path,
+/// seeding sensible default pinned apps from the machine, and picking .exe/.lnk via native Win32 dialog.
+/// </summary>
+public sealed class PinnedAppIconService : IDisposable
+{
+    private readonly Dictionary<string, nint> _iconCache = new(StringComparer.OrdinalIgnoreCase);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct OPENFILENAMEW
+    {
+        public int lStructSize;
+        public nint hwndOwner;
+        public nint hInstance;
+        public string lpstrFilter;
+        public nint lpstrCustomFilter;
+        public int nMaxCustFilter;
+        public int nFilterIndex;
+        public nint lpstrFile;
+        public int nMaxFile;
+        public nint lpstrFileTitle;
+        public int nMaxFileTitle;
+        public string? lpstrInitialDir;
+        public string? lpstrTitle;
+        public int Flags;
+        public short nFileOffset;
+        public short nFileExtension;
+        public string? lpstrDefExt;
+        public nint lCustData;
+        public nint lpfnHook;
+        public string? lpTemplateName;
+        public nint pvReserved;
+        public int dwReserved;
+        public int FlagsEx;
+    }
+
+    [DllImport("comdlg32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool GetOpenFileNameW(ref OPENFILENAMEW lpofn);
+
+    public nint GetIconForPath(string exePath)
+    {
+        if (string.IsNullOrWhiteSpace(exePath)) return 0;
+        if (_iconCache.TryGetValue(exePath, out nint cached)) return cached;
+
+        var shfi = new NativeWin32.SHFILEINFOW();
+        nint res = NativeWin32.SHGetFileInfoW(
+            exePath, 0, ref shfi, (uint)Marshal.SizeOf<NativeWin32.SHFILEINFOW>(),
+            NativeWin32.SHGFI_ICON | NativeWin32.SHGFI_LARGEICON);
+
+        if (res != 0 && shfi.hIcon != 0)
+        {
+            _iconCache[exePath] = shfi.hIcon;
+            return shfi.hIcon;
+        }
+
+        return 0;
+    }
+
+    public static void Launch(string exePath, string? arguments = null)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = exePath,
+                Arguments = arguments ?? string.Empty,
+                UseShellExecute = true
+            });
+        }
+        catch { }
+    }
+
+    public static List<PinnedAppEntry> DiscoverInitialPins(IReadOnlyList<TrackedWindow> currentlyOpen)
+    {
+        var list = new List<PinnedAppEntry>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void TryAdd(string name, string path)
+        {
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
+            if (seen.Add(path))
+                list.Add(new PinnedAppEntry(name, path));
+        }
+
+        // Always start with Windows File Explorer
+        TryAdd("Explorateur", Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"));
+
+        // Seed from the user's actual currently open main apps so their favorite apps are immediately pinned!
+        foreach (var win in currentlyOpen)
+        {
+            if (list.Count >= 6) break;
+            if (string.IsNullOrWhiteSpace(win.ExecutablePath)) continue;
+            if (win.ProcessName.Equals("ApplicationFrameHost", StringComparison.OrdinalIgnoreCase)) continue;
+
+            string friendly = GetFriendlyAppName(win.ExecutablePath, win.ProcessName);
+            TryAdd(friendly, win.ExecutablePath);
+        }
+
+        return list;
+    }
+
+    public static string GetFriendlyAppName(string exePath, string fallback)
+    {
+        try
+        {
+            var fvi = FileVersionInfo.GetVersionInfo(exePath);
+            if (!string.IsNullOrWhiteSpace(fvi.ProductName) && fvi.ProductName.Length <= 24)
+                return fvi.ProductName.Trim();
+            if (!string.IsNullOrWhiteSpace(fvi.FileDescription) && fvi.FileDescription.Length <= 24)
+                return fvi.FileDescription.Trim();
+        }
+        catch { }
+        return string.IsNullOrWhiteSpace(fallback) ? Path.GetFileNameWithoutExtension(exePath) : fallback;
+    }
+
+    public static PinnedAppEntry? BrowseForApplication(nint ownerHwnd)
+    {
+        const int maxChars = 1024;
+        nint fileBuf = Marshal.AllocHGlobal(maxChars * 2);
+        try
+        {
+            Marshal.WriteInt16(fileBuf, 0);
+            var ofn = new OPENFILENAMEW
+            {
+                lStructSize = Marshal.SizeOf<OPENFILENAMEW>(),
+                hwndOwner = ownerHwnd,
+                lpstrFilter = "Applications (*.exe;*.lnk)\0*.exe;*.lnk\0Tous les fichiers (*.*)\0*.*\0\0",
+                lpstrFile = fileBuf,
+                nMaxFile = maxChars,
+                lpstrTitle = "Épingler une application dans GlassBar",
+                Flags = 0x00080000 | 0x00001000 | 0x00000800 // OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST
+            };
+
+            if (GetOpenFileNameW(ref ofn))
+            {
+                string? path = Marshal.PtrToStringUni(fileBuf);
+                if (!string.IsNullOrWhiteSpace(path) && File.Exists(path))
+                {
+                    string name = GetFriendlyAppName(path, Path.GetFileNameWithoutExtension(path));
+                    return new PinnedAppEntry(name, path);
+                }
+            }
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(fileBuf);
+        }
+
+        return null;
+    }
+
+    public void Dispose()
+    {
+        foreach (nint icon in _iconCache.Values)
+            if (icon != 0) NativeWin32.DestroyIcon(icon);
+        _iconCache.Clear();
+    }
+}

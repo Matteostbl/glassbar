@@ -301,10 +301,10 @@ internal sealed class GlassPopupWindow : IDisposable
 
         _card.Redraw((dc, w, h) =>
         {
-            // Sleek dark obsidian-glass backing matching the reference cards
+            // Airy iOS / macOS Frosted Glassmorphism backing (lets blurred saturated desktop colors glow through!)
             Color4 cardBg = dark
-                ? (isPillCard ? new Color4(0.06f, 0.065f, 0.08f, 0.78f) : new Color4(0.04f, 0.06f, 0.10f, 0.58f))
-                : new Color4(0.95f, 0.97f, 1f, 0.68f);
+                ? (isPillCard ? new Color4(0.08f, 0.10f, 0.15f, 0.36f) : new Color4(0.07f, 0.09f, 0.14f, 0.34f))
+                : new Color4(0.96f, 0.98f, 1f, 0.48f);
 
             using (var backing = dc.CreateSolidColorBrush(cardBg))
                 dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(1f, 1f, w - 2f, h - 2f), radius, radius), backing);
@@ -446,10 +446,10 @@ internal sealed class GlassPopupWindow : IDisposable
         float r = track.Height * 0.5f;
         fraction = Math.Clamp(fraction, 0f, 1f);
 
-        // Dark charcoal track (#2B2D33)
+        // Frosted glass track (translucent iOS Control Center slider track!)
         Color4 trackCol = dark
-            ? (_sliderHovered || _isDraggingSlider ? new Color4(0.22f, 0.23f, 0.26f, 0.96f) : new Color4(0.18f, 0.19f, 0.22f, 0.95f))
-            : new Color4(0.80f, 0.84f, 0.90f, 0.92f);
+            ? (_sliderHovered || _isDraggingSlider ? new Color4(1f, 1f, 1f, 0.24f) : new Color4(1f, 1f, 1f, 0.17f))
+            : new Color4(0f, 0f, 0f, 0.14f);
 
         using var clipGeo = _d2d.D2DFactory.CreateRoundedRectangleGeometry(new RoundedRectangle(track, r, r));
         using (var trackBrush = dc.CreateSolidColorBrush(trackCol))

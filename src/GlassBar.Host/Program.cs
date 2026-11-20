@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using GlassBar.Core.Config;
 using GlassBar.Core.DesignSystem;
+using GlassBar.Core.Models;
 using GlassBar.Rendering;
 using GlassBar.Shell;
 using GlassBar.Widgets;
@@ -27,6 +28,8 @@ internal static class Program
     private static CompositionBrush? _sharedGlassBrush;
     private static WindowTracker? _windowTracker;
     private static NativeTaskbarController? _taskbarController;
+    private static PinnedAppsStore? _pinnedStore;
+    private static PinnedAppIconService? _pinnedIcons;
     private static BackgroundAppsScanner? _bgAppsScanner;
     private static GeminiUsageProvider? _geminiProvider;
     private static MediaSessionProvider? _mediaProvider;
@@ -74,6 +77,8 @@ internal static class Program
                 LaunchWatchdog(_taskbarController.WasOriginallyAutoHide, logPath);
             }
 
+            _pinnedStore = new PinnedAppsStore();
+            _pinnedIcons = new PinnedAppIconService();
             _bgAppsScanner = new BackgroundAppsScanner();
             _geminiProvider = new GeminiUsageProvider();
             _audioProvider = new CoreAudioProvider();
@@ -91,12 +96,19 @@ internal static class Program
 
             _windowTracker = new WindowTracker();
             _windowTracker.WindowsChanged += OnWindowsChanged;
+            _windowTracker.Start();
+
+            // Seed fixed pinned apps once on first run from Explorateur + currently open apps
+            if (_pinnedStore.IsFirstRunEmpty)
+            {
+                var seeds = PinnedAppIconService.DiscoverInitialPins(_windowTracker.CurrentWindows);
+                _pinnedStore.SeedDefaultsIfNeeded(seeds);
+            }
 
             RebuildMonitorBars();
-            _windowTracker.Start();
             PushWidgetSnapshots();
 
-            Log(logPath, $"GlassBar active on {WindowsByHwnd.Count} monitor(s) with per-monitor work-area protection.");
+            Log(logPath, $"GlassBar macOS/iOS Glassmorphism started on {WindowsByHwnd.Count} monitor(s) with {_pinnedStore.Items.Count} fixed pinned apps.");
 
             while (HostWin32.GetMessageW(out var msg, 0, 0, 0) > 0)
             {
@@ -244,7 +256,6 @@ internal static class Program
 
             WindowsByHwnd[bar.Hwnd] = bar;
 
-            // Reserve bottom work area on EVERY monitor (Primary, Secondary, AND Vertical monitor!)
             if (Settings.HideNativeTaskbar)
             {
                 _taskbarController?.RegisterMonitorReservation(monitor, bar.Hwnd, bar.ReservedBottomHeightPx, HostWin32.WM_APP_APPBAR_CALLBACK);
@@ -253,10 +264,56 @@ internal static class Program
 
         _brightnessProvider?.PrimeMonitorsAsync(monitors.Select(m => m.Handle));
 
-        if (_windowTracker is not null)
-            OnWindowsChanged();
-
+        RefreshDockAppsOnAllBars();
         PushWidgetSnapshots();
+    }
+
+    /// <summary>
+    /// Builds the fixed list of Pinned Applications matched with live running/active window status.
+    /// Never adds unpinned temporary/recent apps — your dock stays 100% fixed!
+    /// </summary>
+    private static List<DockAppItem> BuildPinnedDockItems()
+    {
+        var result = new List<DockAppItem>();
+        if (_pinnedStore is null || _pinnedIcons is null) return result;
+
+        var openWindows = _windowTracker?.CurrentWindows ?? [];
+
+        foreach (var pin in _pinnedStore.Items)
+        {
+            string pinExeName = Path.GetFileNameWithoutExtension(pin.ExecutablePath);
+            TrackedWindow? match =
+                openWindows.FirstOrDefault(w => PinnedAppsStore.PathEquals(w.ExecutablePath, pin.ExecutablePath) && w.IsActive) ??
+                openWindows.FirstOrDefault(w => PinnedAppsStore.PathEquals(w.ExecutablePath, pin.ExecutablePath)) ??
+                openWindows.FirstOrDefault(w => w.ProcessName.Equals(pinExeName, StringComparison.OrdinalIgnoreCase) && w.IsActive) ??
+                openWindows.FirstOrDefault(w => w.ProcessName.Equals(pinExeName, StringComparison.OrdinalIgnoreCase));
+
+            nint icon = match is not null && match.IconHandle != 0
+                ? match.IconHandle
+                : _pinnedIcons.GetIconForPath(pin.ExecutablePath);
+
+            result.Add(new DockAppItem
+            {
+                Name = pin.Name,
+                ExecutablePath = pin.ExecutablePath,
+                Arguments = pin.Arguments,
+                IconHandle = icon,
+                IsPinned = true,
+                IsRunning = match is not null,
+                IsActive = match?.IsActive ?? false,
+                IsMinimized = match?.IsMinimized ?? false,
+                RunningHwnd = match?.Hwnd ?? 0
+            });
+        }
+
+        return result;
+    }
+
+    private static void RefreshDockAppsOnAllBars()
+    {
+        var items = BuildPinnedDockItems();
+        foreach (var bar in WindowsByHwnd.Values)
+            bar.UpdateDockApps(items);
     }
 
     private static void CloseActivePopup()
@@ -269,39 +326,89 @@ internal static class Program
         }
     }
 
-    private static void ShowAppContextMenu(GlassBarWindow sourceBar, GlassBar.Core.Models.TrackedWindow app, int anchorX, int anchorY)
+    private static void ShowAppContextMenu(GlassBarWindow sourceBar, DockAppItem app, int anchorX, int anchorY)
     {
-        if (_compositor is null || _d2d is null || _sharedGlassBrush is null)
+        if (_compositor is null || _d2d is null || _sharedGlassBrush is null || _pinnedStore is null)
             return;
 
         CloseActivePopup();
 
-        string header = string.IsNullOrWhiteSpace(app.ProcessName) ? app.Title : app.ProcessName;
-        if (header.Length > 28) header = header[..27] + "…";
+        string header = app.Name.Length > 28 ? app.Name[..27] + "…" : app.Name;
+        var items = new List<GlassMenuEntry>();
 
-        var items = new List<GlassMenuEntry>
+        if (app.IsRunning && app.RunningHwnd != 0)
         {
-            new(app.IsMinimized ? "Restaurer la fenêtre" : (app.IsActive ? "Réduire la fenêtre" : "Afficher au premier plan"),
-                OnClick: () => WindowTracker.ActivateOrToggleMinimize(app.Hwnd)),
-            new("Fermer la fenêtre", IsDanger: true, Shortcut: "Clic molette",
-                OnClick: () => WindowTracker.CloseWindow(app.Hwnd)),
-            new(string.Empty, IsSeparator: true),
-            new("⚙  Options GlassBar",
-                OnClick: () => ShowThemedContextMenu(sourceBar, anchorX, anchorY))
-        };
+            items.Add(new(app.IsMinimized ? "Restaurer la fenêtre" : (app.IsActive ? "Réduire la fenêtre" : "Afficher au premier plan"),
+                OnClick: () => WindowTracker.ActivateOrToggleMinimize(app.RunningHwnd)));
+            items.Add(new("Fermer la fenêtre", IsDanger: true, Shortcut: "Clic molette",
+                OnClick: () => WindowTracker.CloseWindow(app.RunningHwnd)));
+        }
+        else
+        {
+            items.Add(new($"Lancer {header}",
+                OnClick: () => PinnedAppIconService.Launch(app.ExecutablePath, app.Arguments)));
+        }
+
+        items.Add(new(string.Empty, IsSeparator: true));
+        items.Add(new("← Déplacer à gauche", OnClick: () => { _pinnedStore.Move(app.ExecutablePath, -1); RefreshDockAppsOnAllBars(); }));
+        items.Add(new("Déplacer à droite →", OnClick: () => { _pinnedStore.Move(app.ExecutablePath, +1); RefreshDockAppsOnAllBars(); }));
+        items.Add(new("Désépingler du dock", IsDanger: true, OnClick: () => { _pinnedStore.Unpin(app.ExecutablePath); RefreshDockAppsOnAllBars(); }));
+        items.Add(new(string.Empty, IsSeparator: true));
+        items.Add(new("+ Épingler une application…", OnClick: () => ShowPinAppMenu(sourceBar, anchorX, anchorY)));
+        items.Add(new("⚙  Options GlassBar", OnClick: () => ShowThemedContextMenu(sourceBar, anchorX, anchorY)));
 
         _activePopup = GlassPopupWindow.ShowMenu(
-            WindowClassName,
-            sourceBar.Monitor,
-            anchorX,
-            anchorY,
-            _compositor,
-            _d2d,
-            _sharedGlassBrush,
-            _activeTheme,
-            items,
-            onClosed: () => _activePopup = null,
-            headerTitle: header);
+            WindowClassName, sourceBar.Monitor, anchorX, anchorY,
+            _compositor, _d2d, _sharedGlassBrush, _activeTheme,
+            items, onClosed: () => _activePopup = null, headerTitle: header);
+    }
+
+    private static void ShowPinAppMenu(GlassBarWindow sourceBar, int anchorX, int anchorY)
+    {
+        if (_compositor is null || _d2d is null || _sharedGlassBrush is null || _pinnedStore is null)
+            return;
+
+        CloseActivePopup();
+
+        var items = new List<GlassMenuEntry>();
+        var openWindows = _windowTracker?.CurrentWindows ?? [];
+        var candidates = openWindows
+            .Where(w => !string.IsNullOrWhiteSpace(w.ExecutablePath) &&
+                        !w.ProcessName.Equals("ApplicationFrameHost", StringComparison.OrdinalIgnoreCase) &&
+                        !_pinnedStore.IsPinned(w.ExecutablePath))
+            .GroupBy(w => w.ExecutablePath, StringComparer.OrdinalIgnoreCase)
+            .Select(g => g.First())
+            .Take(8)
+            .ToList();
+
+        foreach (var win in candidates)
+        {
+            string friendly = PinnedAppIconService.GetFriendlyAppName(win.ExecutablePath, win.ProcessName);
+            string exe = win.ExecutablePath;
+            items.Add(new($"+ {friendly}", Shortcut: "Ouverte", OnClick: () =>
+            {
+                _pinnedStore.Pin(new PinnedAppEntry(friendly, exe));
+                RefreshDockAppsOnAllBars();
+            }));
+        }
+
+        if (candidates.Count > 0)
+            items.Add(new(string.Empty, IsSeparator: true));
+
+        items.Add(new("📂 Parcourir un fichier (.exe / .lnk)…", OnClick: () =>
+        {
+            var picked = PinnedAppIconService.BrowseForApplication(sourceBar.Hwnd);
+            if (picked is not null)
+            {
+                _pinnedStore.Pin(picked);
+                RefreshDockAppsOnAllBars();
+            }
+        }));
+
+        _activePopup = GlassPopupWindow.ShowMenu(
+            WindowClassName, sourceBar.Monitor, anchorX, anchorY,
+            _compositor, _d2d, _sharedGlassBrush, _activeTheme,
+            items, onClosed: () => _activePopup = null, headerTitle: "Épingler au dock fixe");
     }
 
     private static void ShowAudioFlyout(GlassBarWindow sourceBar, int anchorX, int anchorY)
@@ -313,14 +420,8 @@ internal static class Program
 
         var snap = _audioProvider.Sample();
         _activePopup = GlassPopupWindow.ShowAudioControl(
-            WindowClassName,
-            sourceBar.Monitor,
-            anchorX,
-            anchorY,
-            _compositor,
-            _d2d,
-            _sharedGlassBrush,
-            _activeTheme,
+            WindowClassName, sourceBar.Monitor, anchorX, anchorY,
+            _compositor, _d2d, _sharedGlassBrush, _activeTheme,
             snap,
             onSetVolume: pct =>
             {
@@ -346,14 +447,8 @@ internal static class Program
         int current = _brightnessProvider.GetBrightness(hMon);
 
         _activePopup = GlassPopupWindow.ShowBrightnessControl(
-            WindowClassName,
-            sourceBar.Monitor,
-            anchorX,
-            anchorY,
-            _compositor,
-            _d2d,
-            _sharedGlassBrush,
-            _activeTheme,
+            WindowClassName, sourceBar.Monitor, anchorX, anchorY,
+            _compositor, _d2d, _sharedGlassBrush, _activeTheme,
             current,
             onSetBrightness: pct => _brightnessProvider.SetBrightness(hMon, pct),
             onClosed: () => _activePopup = null);
@@ -370,14 +465,8 @@ internal static class Program
         var bgApps = _bgAppsScanner.ScanBackgroundApps(visiblePids);
 
         _activePopup = GlassPopupWindow.ShowBackgroundApps(
-            WindowClassName,
-            sourceBar.Monitor,
-            anchorX,
-            anchorY,
-            _compositor,
-            _d2d,
-            _sharedGlassBrush,
-            _activeTheme,
+            WindowClassName, sourceBar.Monitor, anchorX, anchorY,
+            _compositor, _d2d, _sharedGlassBrush, _activeTheme,
             bgApps,
             onOpenSettingsMenu: () => ShowThemedContextMenu(sourceBar, anchorX, anchorY),
             onClosed: () => _activePopup = null);
@@ -392,15 +481,16 @@ internal static class Program
 
         var items = new List<GlassMenuEntry>
         {
-            new(_activeTheme.IsDark ? "Passer au verre Crystal Clair" : "Passer au verre Crystal Sombre",
+            new("+ Épingler une application…", OnClick: () => ShowPinAppMenu(sourceBar, anchorX, anchorY)),
+            new(string.Empty, IsSeparator: true),
+            new(_activeTheme.IsDark ? "Passer au verre iOS Clair" : "Passer au verre macOS Sombre",
                 OnClick: ToggleTheme),
             new("Mode Compact", IsChecked: Settings.IsCompactMode, OnClick: ToggleCompact),
-            new("Filtrer les apps par écran", IsChecked: Settings.FilterWindowsByMonitor, OnClick: ToggleFilterByMonitor),
             new("Remplacer la barre Windows native", IsChecked: Settings.HideNativeTaskbar, OnClick: ToggleNativeTaskbar),
             new(string.Empty, IsSeparator: true),
             new("Widget : Usage Gemini", IsChecked: Settings.ShowGeminiWidget, OnClick: () => ToggleWidget("gemini")),
             new("Widget : Lecteur Média / Calendrier", IsChecked: Settings.ShowMediaCardWidget, OnClick: () => ToggleWidget("media")),
-            new("Widget : Réseau & Son", IsChecked: Settings.ShowSystemClusterWidget, OnClick: () => ToggleWidget("system")),
+            new("Widget : Réseau · Luminosité · Son", IsChecked: Settings.ShowSystemClusterWidget, OnClick: () => ToggleWidget("system")),
             new("Widget : Date & Heure", IsChecked: Settings.ShowClockWidget, OnClick: () => ToggleWidget("clock")),
             new(string.Empty, IsSeparator: true),
             new("Ouvrir le tableau de bord Gemini", OnClick: () => _geminiProvider?.OpenDashboard()),
@@ -411,16 +501,9 @@ internal static class Program
         };
 
         _activePopup = GlassPopupWindow.ShowMenu(
-            WindowClassName,
-            sourceBar.Monitor,
-            anchorX,
-            anchorY,
-            _compositor,
-            _d2d,
-            _sharedGlassBrush,
-            _activeTheme,
-            items,
-            onClosed: () => _activePopup = null);
+            WindowClassName, sourceBar.Monitor, anchorX, anchorY,
+            _compositor, _d2d, _sharedGlassBrush, _activeTheme,
+            items, onClosed: () => _activePopup = null);
     }
 
     private static void UpdateFullscreenVisibility()
@@ -436,9 +519,7 @@ internal static class Program
     {
         if (_windowTracker is null) return;
         UpdateFullscreenVisibility();
-        var windows = _windowTracker.CurrentWindows;
-        foreach (var bar in WindowsByHwnd.Values)
-            bar.UpdateWindows(windows);
+        RefreshDockAppsOnAllBars();
     }
 
     private static void PushWidgetSnapshots()
@@ -484,12 +565,6 @@ internal static class Program
         if (_sharedGlassBrush is null) return;
         Settings.IsCompactMode = !Settings.IsCompactMode;
         RebuildMonitorBars();
-    }
-
-    private static void ToggleFilterByMonitor()
-    {
-        Settings.FilterWindowsByMonitor = !Settings.FilterWindowsByMonitor;
-        OnWindowsChanged();
     }
 
     private static void ToggleNativeTaskbar()
@@ -569,6 +644,7 @@ internal static class Program
         _audioProvider?.Dispose();
         _brightnessProvider?.Dispose();
         _bgAppsScanner?.Dispose();
+        _pinnedIcons?.Dispose();
         _taskbarController?.Dispose();
 
         foreach (var bar in WindowsByHwnd.Values.ToList())
