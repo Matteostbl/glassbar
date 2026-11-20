@@ -39,6 +39,21 @@ public static unsafe class CompositionInterop
         DispatcherQueueOptions options,
         out nint dispatcherQueueController);
 
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(nint hwnd, uint dwAttribute, ref int pvAttribute, int cbAttribute);
+
+    private const uint DWMWA_USE_HOSTBACKDROPBRUSH = 17;
+
+    /// <summary>
+    /// Grants Windows.UI.Composition HostBackdropBrush permission to sample live desktop & window pixels
+    /// behind a Win32 HWND on Windows 11. Without DWMWA_USE_HOSTBACKDROPBRUSH (17), HostBackdropBrush renders solid black!
+    /// </summary>
+    public static int EnableHostBackdropBrush(nint hwnd)
+    {
+        int useHostBackdrop = 1;
+        return DwmSetWindowAttribute(hwnd, DWMWA_USE_HOSTBACKDROPBRUSH, ref useHostBackdrop, sizeof(int));
+    }
+
     public static nint EnsureDispatcherQueueController()
     {
         var options = new DispatcherQueueOptions
@@ -55,6 +70,9 @@ public static unsafe class CompositionInterop
 
     public static DesktopWindowTarget CreateDesktopWindowTarget(Compositor compositor, nint hwnd, bool isTopmost = true)
     {
+        // CRITICAL for Windows 11: enable DWMWA_USE_HOSTBACKDROPBRUSH so HostBackdropBrush samples live desktop pixels!
+        EnableHostBackdropBrush(hwnd);
+
         nint unk = MarshalInspectable<Compositor>.FromManaged(compositor);
         try
         {

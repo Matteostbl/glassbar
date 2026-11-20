@@ -255,6 +255,8 @@ internal static class Program
                 onBrightnessScroll: (hMon, delta) => _brightnessProvider?.AdjustBrightness(hMon, delta));
 
             WindowsByHwnd[bar.Hwnd] = bar;
+            int hrHostBackdrop = CompositionInterop.EnableHostBackdropBrush(bar.Hwnd);
+            Log(Path.Combine(AppContext.BaseDirectory, "glassbar.log"), $"Monitor {monitor.DeviceName}: DWMWA_USE_HOSTBACKDROPBRUSH hr=0x{hrHostBackdrop:X8}");
 
             if (Settings.HideNativeTaskbar)
             {
