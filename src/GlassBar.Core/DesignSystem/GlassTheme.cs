@@ -43,39 +43,39 @@ public readonly record struct RgbaColor(byte A, byte R, byte G, byte B)
 
 public sealed class GlassMaterialTokens
 {
-    public float BlurRadius { get; set; } = 22.0f;
-    public float Saturation { get; set; } = 1.65f;
-    public string TintColor { get; set; } = "#42141822";
-    public string InnerSheenTopColor { get; set; } = "#36FFFFFF";
-    public string InnerSheenBottomColor { get; set; } = "#08FFFFFF";
-    public string RimHighlightTopColor { get; set; } = "#75FFFFFF";
-    public string RimHighlightBottomColor { get; set; } = "#1EFFFFFF";
+    public float BlurRadius { get; set; } = 6.5f;
+    public float Saturation { get; set; } = 1.55f;
+    public string TintColor { get; set; } = "#36070B12";
+    public string InnerSheenTopColor { get; set; } = "#2CFFFFFF";
+    public string InnerSheenBottomColor { get; set; } = "#0AFFFFFF";
+    public string RimHighlightTopColor { get; set; } = "#8CFFFFFF";
+    public string RimHighlightBottomColor { get; set; } = "#26FFFFFF";
     public float RimThickness { get; set; } = 1.15f;
-    public float ShadowOpacity { get; set; } = 0.42f;
-    public float ShadowBlurRadius { get; set; } = 28.0f;
-    public float ShadowOffsetY { get; set; } = 8.0f;
+    public float ShadowOpacity { get; set; } = 0.50f;
+    public float ShadowBlurRadius { get; set; } = 30.0f;
+    public float ShadowOffsetY { get; set; } = 10.0f;
 }
 
 public sealed class TypographyTokens
 {
     public string FontFamily { get; set; } = "Segoe UI Variable Display";
-    public string PrimaryTextColor { get; set; } = "#F5FFFFFF";
-    public string SecondaryTextColor { get; set; } = "#B0D8E4F8";
-    public string AccentColor { get; set; } = "#FF64D2FF";
+    public string PrimaryTextColor { get; set; } = "#F8FFFFFF";
+    public string SecondaryTextColor { get; set; } = "#B8C8D4E6";
+    public string AccentColor { get; set; } = "#FF38BDF8";
 }
 
 public sealed class LayoutTokens
 {
-    public float CapsuleHeight { get; set; } = 50.0f;
-    public float CompactCapsuleHeight { get; set; } = 40.0f;
-    public float CornerRadius { get; set; } = 25.0f;
+    public float CapsuleHeight { get; set; } = 58.0f;
+    public float CompactCapsuleHeight { get; set; } = 46.0f;
+    public float CornerRadius { get; set; } = 19.0f;
     public float BottomMargin { get; set; } = 14.0f;
-    public float SideMargin { get; set; } = 18.0f;
-    public float CapsuleGap { get; set; } = 12.0f;
-    public float HorizontalPadding { get; set; } = 12.0f;
-    public float IconSize { get; set; } = 26.0f;
-    public float IconSlotWidth { get; set; } = 42.0f;
-    public float IconSlotGap { get; set; } = 4.0f;
+    public float SideMargin { get; set; } = 16.0f;
+    public float CapsuleGap { get; set; } = 6.0f;
+    public float HorizontalPadding { get; set; } = 8.0f;
+    public float IconSize { get; set; } = 28.0f;
+    public float IconSlotWidth { get; set; } = 46.0f;
+    public float IconSlotGap { get; set; } = 5.0f;
 }
 
 public sealed class MotionTokens

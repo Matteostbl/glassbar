@@ -3,6 +3,7 @@ using GlassBar.Core.Config;
 using GlassBar.Core.DesignSystem;
 using GlassBar.Rendering;
 using GlassBar.Shell;
+using GlassBar.Widgets;
 using Windows.UI.Composition;
 
 namespace GlassBar.Host;
@@ -10,7 +11,7 @@ namespace GlassBar.Host;
 internal static class Program
 {
     private const string WindowClassName = "GlassBarLiquidGlassHostWindow";
-    private const nuint ClockTimerId = 2001;
+    private const nuint WidgetTimerId = 2001;
     private const int ExitHotKeyId = 9001;
 
     private static readonly Dictionary<nint, GlassBarWindow> WindowsByHwnd = [];
@@ -23,6 +24,10 @@ internal static class Program
     private static Direct2DContext? _d2d;
     private static CompositionBrush? _sharedGlassBrush;
     private static WindowTracker? _windowTracker;
+    private static SystemStatsProvider? _statsProvider;
+    private static CoreAudioProvider? _audioProvider;
+    private static MediaSessionProvider? _mediaProvider;
+
     private static GlassTheme _darkTheme = GlassTheme.CreateDarkDefault();
     private static GlassTheme _lightTheme = GlassTheme.CreateLightDefault();
     private static GlassTheme _activeTheme = _darkTheme;
@@ -44,7 +49,6 @@ internal static class Program
 
             RegisterWindowClass();
 
-            // Hidden message-only coordinator window for clock ticks, display changes, and global exit hotkey
             _messageHwnd = HostWin32.CreateWindowExW(
                 0, WindowClassName, "GlassBarCoordinator", 0,
                 0, 0, 0, 0, 0, 0, HostWin32.GetModuleHandleW(null), 0);
@@ -55,15 +59,27 @@ internal static class Program
                 HostWin32.MOD_CONTROL | HostWin32.MOD_ALT | HostWin32.MOD_SHIFT,
                 HostWin32.VK_Q);
 
-            HostWin32.SetTimer(_messageHwnd, ClockTimerId, 1000, 0);
+            _statsProvider = new SystemStatsProvider();
+            _statsProvider.Sample(); // Prime baseline
+            _audioProvider = new CoreAudioProvider();
+            _mediaProvider = new MediaSessionProvider();
+            _mediaProvider.MediaChanged += () =>
+            {
+                if (_messageHwnd != 0)
+                    HostWin32.PostMessageW(_messageHwnd, HostWin32.WM_APP_MEDIA_CHANGED, 0, 0);
+            };
+            _ = _mediaProvider.InitializeAsync();
+
+            HostWin32.SetTimer(_messageHwnd, WidgetTimerId, 1000, 0);
 
             _windowTracker = new WindowTracker();
             _windowTracker.WindowsChanged += OnWindowsChanged;
 
             RebuildMonitorBars();
             _windowTracker.Start();
+            PushWidgetSnapshots(advanceWave: false);
 
-            Log(logPath, $"GlassBar Phase 0.5 started on {WindowsByHwnd.Count} monitor(s).");
+            Log(logPath, $"GlassBar Unified Crystal Dock started on {WindowsByHwnd.Count} monitor(s).");
 
             while (HostWin32.GetMessageW(out var msg, 0, 0, 0) > 0)
             {
@@ -148,14 +164,33 @@ internal static class Program
                 onToggleTheme: ToggleTheme,
                 onToggleCompact: ToggleCompact,
                 onToggleFilterByMonitor: ToggleFilterByMonitor,
+                onToggleWidget: ToggleWidget,
                 onReloadMonitors: RebuildMonitorBars,
-                onQuit: () => HostWin32.PostQuitMessage(0));
+                onQuit: () => HostWin32.PostQuitMessage(0),
+                onVolumeScroll: delta =>
+                {
+                    _audioProvider?.AdjustVolume(delta);
+                    PushWidgetSnapshots(advanceWave: true);
+                },
+                onVolumeMuteToggle: () =>
+                {
+                    _audioProvider?.ToggleMute();
+                    PushWidgetSnapshots(advanceWave: false);
+                },
+                onMediaPlayPause: () => _mediaProvider?.TogglePlayPause(),
+                onMediaSkip: next =>
+                {
+                    if (next) _mediaProvider?.NextTrack();
+                    else _mediaProvider?.PreviousTrack();
+                });
 
             WindowsByHwnd[bar.Hwnd] = bar;
         }
 
         if (_windowTracker is not null)
             OnWindowsChanged();
+
+        PushWidgetSnapshots(advanceWave: false);
     }
 
     private static void OnWindowsChanged()
@@ -164,6 +199,16 @@ internal static class Program
         var windows = _windowTracker.CurrentWindows;
         foreach (var bar in WindowsByHwnd.Values)
             bar.UpdateWindows(windows);
+    }
+
+    private static void PushWidgetSnapshots(bool advanceWave)
+    {
+        var stats = _statsProvider?.Sample() ?? new SystemStatsSnapshot(0, 0, 0, 0);
+        var audio = _audioProvider?.Sample() ?? new AudioSnapshot(0, true, false);
+        var media = _mediaProvider?.Current ?? new MediaSnapshot(false, string.Empty, string.Empty, false, null, 0);
+
+        foreach (var bar in WindowsByHwnd.Values)
+            bar.UpdateWidgets(stats, audio, media, advanceWave);
     }
 
     private static void ToggleTheme()
@@ -196,15 +241,31 @@ internal static class Program
         OnWindowsChanged();
     }
 
+    private static void ToggleWidget(string widgetKey)
+    {
+        switch (widgetKey)
+        {
+            case "stats": Settings.ShowSystemStatsWidget = !Settings.ShowSystemStatsWidget; break;
+            case "media": Settings.ShowMediaCardWidget = !Settings.ShowMediaCardWidget; break;
+            case "volume": Settings.ShowLiquidVolumeWidget = !Settings.ShowLiquidVolumeWidget; break;
+        }
+
+        foreach (var bar in WindowsByHwnd.Values)
+            bar.LayoutAndRender(animateDock: Settings.EnableAnimations);
+    }
+
     private static nint WndProc(nint hwnd, uint msg, nint wParam, nint lParam)
     {
         if (hwnd == _messageHwnd)
         {
             switch (msg)
             {
-                case HostWin32.WM_TIMER when (nuint)wParam == ClockTimerId:
-                    foreach (var bar in WindowsByHwnd.Values)
-                        bar.TickClock();
+                case HostWin32.WM_TIMER when (nuint)wParam == WidgetTimerId:
+                    PushWidgetSnapshots(advanceWave: true);
+                    return 0;
+
+                case HostWin32.WM_APP_MEDIA_CHANGED:
+                    PushWidgetSnapshots(advanceWave: false);
                     return 0;
 
                 case HostWin32.WM_DISPLAYCHANGE:
@@ -227,13 +288,16 @@ internal static class Program
     private static void Shutdown()
     {
         _windowTracker?.Dispose();
+        _mediaProvider?.Dispose();
+        _audioProvider?.Dispose();
+
         foreach (var bar in WindowsByHwnd.Values.ToList())
             bar.Dispose();
         WindowsByHwnd.Clear();
 
         if (_messageHwnd != 0)
         {
-            HostWin32.KillTimer(_messageHwnd, ClockTimerId);
+            HostWin32.KillTimer(_messageHwnd, WidgetTimerId);
             HostWin32.UnregisterHotKey(_messageHwnd, ExitHotKeyId);
             HostWin32.DestroyWindow(_messageHwnd);
             _messageHwnd = 0;

@@ -72,6 +72,33 @@ public sealed class Direct2DContext : IDisposable
         }
     }
 
+    public ID2D1Bitmap? CreateBitmapFromBytes(ID2D1DeviceContext dc, byte[]? bytes)
+    {
+        if (bytes is null || bytes.Length == 0)
+            return null;
+
+        try
+        {
+            using IWICStream wicStream = WicFactory.CreateStream(bytes);
+            using IWICBitmapDecoder decoder = WicFactory.CreateDecoderFromStream(wicStream, DecodeOptions.CacheOnLoad);
+            using IWICBitmapFrameDecode frame = decoder.GetFrame(0);
+            using IWICFormatConverter converter = WicFactory.CreateFormatConverter();
+            converter.Initialize(
+                frame,
+                PixelFormat.Format32bppPBGRA,
+                BitmapDitherType.None,
+                null,
+                0.0,
+                BitmapPaletteType.Custom);
+
+            return dc.CreateBitmapFromWicBitmap(converter);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     public static Color4 ToColor4(GlassBar.Core.DesignSystem.RgbaColor c) =>
         new(c.Rf, c.Gf, c.Bf, c.Af);
 

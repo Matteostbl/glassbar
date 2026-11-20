@@ -1,41 +1,41 @@
 {
-  "name": "Liquid Glass Light",
+  "name": "Liquid Glass Crystal Light",
   "id": "liquid-glass-light",
   "isDark": false,
   "glass": {
-    "blurRadius": 24.0,
-    "saturation": 1.75,
-    "tintColor": "#5CECF2FA",
-    "innerSheenTopColor": "#72FFFFFF",
-    "innerSheenBottomColor": "#1AFFFFFF",
-    "rimHighlightTopColor": "#C8FFFFFF",
-    "rimHighlightBottomColor": "#48FFFFFF",
+    "blurRadius": 8.0,
+    "saturation": 1.65,
+    "tintColor": "#52EDF3FC",
+    "innerSheenTopColor": "#6CFFFFFF",
+    "innerSheenBottomColor": "#1CFFFFFF",
+    "rimHighlightTopColor": "#D6FFFFFF",
+    "rimHighlightBottomColor": "#54FFFFFF",
     "rimThickness": 1.15,
-    "shadowOpacity": 0.22,
-    "shadowBlurRadius": 24.0,
-    "shadowOffsetY": 7.0
+    "shadowOpacity": 0.25,
+    "shadowBlurRadius": 26.0,
+    "shadowOffsetY": 8.0
   },
   "typography": {
     "fontFamily": "Segoe UI Variable Display",
-    "primaryTextColor": "#EE10141C",
-    "secondaryTextColor": "#B0283244",
-    "accentColor": "#FF0078D4"
+    "primaryTextColor": "#F00E131D",
+    "secondaryTextColor": "#B42B3548",
+    "accentColor": "#FF0284C7"
   },
   "layout": {
-    "capsuleHeight": 50.0,
-    "compactCapsuleHeight": 40.0,
-    "cornerRadius": 25.0,
+    "capsuleHeight": 58.0,
+    "compactCapsuleHeight": 46.0,
+    "cornerRadius": 19.0,
     "bottomMargin": 14.0,
-    "sideMargin": 18.0,
-    "capsuleGap": 12.0,
-    "horizontalPadding": 12.0,
-    "iconSize": 26.0,
-    "iconSlotWidth": 42.0,
-    "iconSlotGap": 4.0
+    "sideMargin": 16.0,
+    "capsuleGap": 6.0,
+    "horizontalPadding": 8.0,
+    "iconSize": 28.0,
+    "iconSlotWidth": 46.0,
+    "iconSlotGap": 5.0
   },
   "motion": {
-    "hoverScale": 1.16,
-    "springDampingRatio": 0.62,
-    "springPeriodMs": 55
+    "hoverScale": 1.12,
+    "springDampingRatio": 0.65,
+    "springPeriodMs": 50
   }
 }

@@ -11,9 +11,11 @@ internal static class HostWin32
     public const uint WM_MOUSEMOVE = 0x0200;
     public const uint WM_LBUTTONUP = 0x0202;
     public const uint WM_RBUTTONUP = 0x0205;
+    public const uint WM_MOUSEWHEEL = 0x020A;
     public const uint WM_MOUSELEAVE = 0x02A3;
     public const uint WM_DPICHANGED = 0x02E0;
     public const uint WM_HOTKEY = 0x0312;
+    public const uint WM_APP_MEDIA_CHANGED = 0x8001;
 
     public const int MA_NOACTIVATE = 3;
 
