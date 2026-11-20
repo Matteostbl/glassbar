@@ -241,7 +241,7 @@ internal static class Program
             // Reserve bottom work area on EVERY monitor (Primary, Secondary, AND Vertical monitor!)
             if (Settings.HideNativeTaskbar)
             {
-                _taskbarController?.ReserveMonitorBottomWorkArea(monitor, bar.ReservedBottomHeightPx);
+                _taskbarController?.RegisterMonitorReservation(monitor, bar.Hwnd, bar.ReservedBottomHeightPx, HostWin32.WM_APP_APPBAR_CALLBACK);
             }
         }
 
@@ -325,9 +325,20 @@ internal static class Program
             onClosed: () => _activePopup = null);
     }
 
+    private static void UpdateFullscreenVisibility()
+    {
+        foreach (var bar in WindowsByHwnd.Values)
+        {
+            bool isFs = FullscreenDetector.IsMonitorCoveredByTrueFullscreen(bar.Monitor);
+            bar.SetHiddenForFullscreen(isFs);
+        }
+    }
+
     private static void OnWindowsChanged()
     {
         if (_windowTracker is null) return;
+        _taskbarController?.EnforceWorkAreas(clampMaximizedWindows: true);
+        UpdateFullscreenVisibility();
         var windows = _windowTracker.CurrentWindows;
         foreach (var bar in WindowsByHwnd.Values)
             bar.UpdateWindows(windows);
@@ -424,6 +435,8 @@ internal static class Program
             {
                 case HostWin32.WM_TIMER when (nuint)wParam == WidgetTimerId:
                     _taskbarController?.EnsureHidden();
+                    _taskbarController?.EnforceWorkAreas(clampMaximizedWindows: false);
+                    UpdateFullscreenVisibility();
                     PushWidgetSnapshots();
                     return 0;
 

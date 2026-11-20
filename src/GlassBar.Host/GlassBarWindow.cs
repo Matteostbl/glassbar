@@ -116,8 +116,17 @@ internal sealed class GlassBarWindow : IDisposable
         get
         {
             float dockH = _settings.IsCompactMode ? _theme.Layout.CompactCapsuleHeight : _theme.Layout.CapsuleHeight;
-            return (int)MathF.Round((dockH + _theme.Layout.BottomMargin + 6f) * _dpiScale);
+            return (int)MathF.Round((dockH + _theme.Layout.BottomMargin + 8f) * _dpiScale);
         }
+    }
+
+    private bool _hiddenForFullscreen;
+
+    public void SetHiddenForFullscreen(bool hidden)
+    {
+        if (_hiddenForFullscreen == hidden) return;
+        _hiddenForFullscreen = hidden;
+        NativeWin32.ShowWindow(Hwnd, hidden ? NativeWin32.SW_HIDE : 4 /* SW_SHOWNOACTIVATE */);
     }
 
     public GlassBarWindow(
@@ -1112,9 +1121,9 @@ internal sealed class GlassBarWindow : IDisposable
         float xDip = pt.X / _dpiScale;
         float yDip = pt.Y / _dpiScale;
 
-        bool overDock = _dockCapsule.ContainsDip(xDip, yDip) ||
-            (_mouseInAppsBand && xDip >= _dockCapsule.X && xDip <= _dockCapsule.X + _dockCapsule.WidthDip &&
-             yDip >= _dockCapsule.Y - 16f && yDip <= _dockCapsule.Y + _dockCapsule.HeightDip);
+        // Strictly limit non-click-through input capture to the exact visible glass pill bounds!
+        // Never capture clicks in the transparent top headroom above the dock so app buttons right above GlassBar remain 100% clickable.
+        bool overDock = _dockCapsule.ContainsDip(xDip, yDip);
 
         if (overDock && _isClickThrough)
             SetClickThrough(false);
