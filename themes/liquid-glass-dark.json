@@ -1,0 +1,41 @@
+{
+  "name": "Liquid Glass Dark",
+  "id": "liquid-glass-dark",
+  "isDark": true,
+  "glass": {
+    "blurRadius": 22.0,
+    "saturation": 1.65,
+    "tintColor": "#42141822",
+    "innerSheenTopColor": "#36FFFFFF",
+    "innerSheenBottomColor": "#08FFFFFF",
+    "rimHighlightTopColor": "#75FFFFFF",
+    "rimHighlightBottomColor": "#1EFFFFFF",
+    "rimThickness": 1.15,
+    "shadowOpacity": 0.42,
+    "shadowBlurRadius": 28.0,
+    "shadowOffsetY": 8.0
+  },
+  "typography": {
+    "fontFamily": "Segoe UI Variable Display",
+    "primaryTextColor": "#F5FFFFFF",
+    "secondaryTextColor": "#B0D8E4F8",
+    "accentColor": "#FF64D2FF"
+  },
+  "layout": {
+    "capsuleHeight": 50.0,
+    "compactCapsuleHeight": 40.0,
+    "cornerRadius": 25.0,
+    "bottomMargin": 14.0,
+    "sideMargin": 18.0,
+    "capsuleGap": 12.0,
+    "horizontalPadding": 12.0,
+    "iconSize": 26.0,
+    "iconSlotWidth": 42.0,
+    "iconSlotGap": 4.0
+  },
+  "motion": {
+    "hoverScale": 1.16,
+    "springDampingRatio": 0.62,
+    "springPeriodMs": 55
+  }
+}

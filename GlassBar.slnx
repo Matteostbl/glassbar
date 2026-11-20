@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/GlassBar.Core/GlassBar.Core.csproj" />
+    <Project Path="src/GlassBar.Host/GlassBar.Host.csproj" />
+    <Project Path="src/GlassBar.Rendering/GlassBar.Rendering.csproj" />
+    <Project Path="src/GlassBar.Shell/GlassBar.Shell.csproj" />
+  </Folder>
+</Solution>

@@ -1,0 +1,34 @@
+namespace GlassBar.Core.Models;
+
+public readonly record struct PixelRect(int Left, int Top, int Right, int Bottom)
+{
+    public int Width => Right - Left;
+    public int Height => Bottom - Top;
+}
+
+public sealed record MonitorDescriptor
+{
+    public required nint Handle { get; init; }
+    public required string DeviceName { get; init; }
+    public required string FriendlyName { get; init; }
+    public required PixelRect Bounds { get; init; }
+    public required PixelRect WorkArea { get; init; }
+    public required uint DpiX { get; init; }
+    public required uint DpiY { get; init; }
+    public required bool IsPrimary { get; init; }
+
+    public float ScaleFactor => DpiX / 96f;
+    public bool IsPortrait => Bounds.Height > Bounds.Width;
+}
+
+public sealed record TrackedWindow
+{
+    public required nint Hwnd { get; init; }
+    public required string Title { get; init; }
+    public required string ProcessName { get; init; }
+    public required uint ProcessId { get; init; }
+    public required nint MonitorHandle { get; init; }
+    public required bool IsActive { get; init; }
+    public required bool IsMinimized { get; init; }
+    public required nint IconHandle { get; init; }
+}

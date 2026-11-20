@@ -1,0 +1,41 @@
+{
+  "name": "Liquid Glass Light",
+  "id": "liquid-glass-light",
+  "isDark": false,
+  "glass": {
+    "blurRadius": 24.0,
+    "saturation": 1.75,
+    "tintColor": "#5CECF2FA",
+    "innerSheenTopColor": "#72FFFFFF",
+    "innerSheenBottomColor": "#1AFFFFFF",
+    "rimHighlightTopColor": "#C8FFFFFF",
+    "rimHighlightBottomColor": "#48FFFFFF",
+    "rimThickness": 1.15,
+    "shadowOpacity": 0.22,
+    "shadowBlurRadius": 24.0,
+    "shadowOffsetY": 7.0
+  },
+  "typography": {
+    "fontFamily": "Segoe UI Variable Display",
+    "primaryTextColor": "#EE10141C",
+    "secondaryTextColor": "#B0283244",
+    "accentColor": "#FF0078D4"
+  },
+  "layout": {
+    "capsuleHeight": 50.0,
+    "compactCapsuleHeight": 40.0,
+    "cornerRadius": 25.0,
+    "bottomMargin": 14.0,
+    "sideMargin": 18.0,
+    "capsuleGap": 12.0,
+    "horizontalPadding": 12.0,
+    "iconSize": 26.0,
+    "iconSlotWidth": 42.0,
+    "iconSlotGap": 4.0
+  },
+  "motion": {
+    "hoverScale": 1.16,
+    "springDampingRatio": 0.62,
+    "springPeriodMs": 55
+  }
+}

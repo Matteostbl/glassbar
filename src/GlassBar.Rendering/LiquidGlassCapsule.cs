@@ -1,0 +1,368 @@
+using System.Numerics;
+using GlassBar.Core.DesignSystem;
+using Vortice.Direct2D1;
+using Vortice.Mathematics;
+using Windows.Graphics.DirectX;
+using Windows.UI.Composition;
+using WinSize = Windows.Foundation.Size;
+using Rect = System.Drawing.RectangleF;
+
+namespace GlassBar.Rendering;
+
+/// <summary>
+/// A single floating Liquid Glass capsule with:
+/// - True rounded-pill DropShadow (unclipped, via alpha mask)
+/// - Live GPU HostBackdropBrush -> GaussianBlur -> Saturation clipped to rounded rect
+/// - Translucent tint layer
+/// - Per-Monitor DPI Direct2D overlay: specular glass sheen, luminous directional rim, and custom content
+/// - Native GPU Spring animations
+/// </summary>
+public sealed class LiquidGlassCapsule : IDisposable
+{
+    private readonly Compositor _compositor;
+    private readonly Direct2DContext _d2d;
+
+    public ContainerVisual RootVisual { get; }
+    private readonly SpriteVisual _shadowVisual;
+    private readonly DropShadow _dropShadow;
+    private readonly SpriteVisual _backdropVisual;
+    private readonly SpriteVisual _tintVisual;
+    private readonly SpriteVisual _overlayVisual;
+
+    private readonly CompositionRoundedRectangleGeometry _clipGeometry;
+    private readonly CompositionGeometricClip _geometricClip;
+    private readonly CompositionColorBrush _tintBrush;
+
+    private CompositionDrawingSurface? _overlaySurface;
+    private CompositionSurfaceBrush? _overlayBrush;
+    private CompositionDrawingSurface? _shadowMaskSurface;
+    private CompositionSurfaceBrush? _shadowMaskBrush;
+
+    private float _widthDip;
+    private float _heightDip;
+    private float _cornerRadiusDip;
+    private float _dpiScale = 1f;
+    private GlassTheme _theme;
+    private bool _disposed;
+
+    public float X { get; private set; }
+    public float Y { get; private set; }
+    public float WidthDip => _widthDip;
+    public float HeightDip => _heightDip;
+
+    public LiquidGlassCapsule(
+        Compositor compositor,
+        Direct2DContext d2d,
+        CompositionBrush sharedGlassBrush,
+        GlassTheme theme)
+    {
+        _compositor = compositor;
+        _d2d = d2d;
+        _theme = theme;
+
+        RootVisual = compositor.CreateContainerVisual();
+
+        _clipGeometry = compositor.CreateRoundedRectangleGeometry();
+        _geometricClip = compositor.CreateGeometricClip(_clipGeometry);
+
+        // 1. Soft rounded pill DropShadow
+        _dropShadow = compositor.CreateDropShadow();
+        _shadowVisual = compositor.CreateSpriteVisual();
+        _shadowVisual.Shadow = _dropShadow;
+        RootVisual.Children.InsertAtTop(_shadowVisual);
+
+        // 2. Live GPU Liquid Glass backdrop (HostBackdrop -> Blur -> Saturation)
+        _backdropVisual = compositor.CreateSpriteVisual();
+        _backdropVisual.Brush = sharedGlassBrush;
+        _backdropVisual.Clip = _geometricClip;
+        RootVisual.Children.InsertAtTop(_backdropVisual);
+
+        // 3. Translucent tint layer
+        _tintBrush = compositor.CreateColorBrush();
+        _tintVisual = compositor.CreateSpriteVisual();
+        _tintVisual.Brush = _tintBrush;
+        _tintVisual.Clip = _geometricClip;
+        RootVisual.Children.InsertAtTop(_tintVisual);
+
+        // 4. Crisp Direct2D glass sheen, specular rim & foreground content
+        _overlayVisual = compositor.CreateSpriteVisual();
+        RootVisual.Children.InsertAtTop(_overlayVisual);
+
+        ApplyTheme(theme);
+    }
+
+    public void UpdateGlassBrush(CompositionBrush sharedGlassBrush)
+    {
+        _backdropVisual.Brush = sharedGlassBrush;
+    }
+
+    public void ApplyTheme(GlassTheme theme)
+    {
+        _theme = theme;
+        var tint = RgbaColor.ParseHex(theme.Glass.TintColor);
+        _tintBrush.Color = Direct2DContext.ToWinColor(tint);
+
+        byte shadowAlpha = (byte)Math.Clamp(theme.Glass.ShadowOpacity * 255f, 0f, 255f);
+        _dropShadow.Color = Windows.UI.Color.FromArgb(shadowAlpha, 4, 8, 18);
+        _dropShadow.BlurRadius = theme.Glass.ShadowBlurRadius;
+        _dropShadow.Offset = new Vector3(0f, theme.Glass.ShadowOffsetY, 0f);
+    }
+
+    public void SetBounds(float xDip, float yDip, float widthDip, float heightDip, float cornerRadiusDip, float dpiScale, bool animatePosition = false)
+    {
+        widthDip = MathF.Max(16f, widthDip);
+        heightDip = MathF.Max(16f, heightDip);
+        cornerRadiusDip = MathF.Min(cornerRadiusDip, heightDip * 0.5f);
+
+        bool sizeChanged =
+            MathF.Abs(widthDip - _widthDip) > 0.5f ||
+            MathF.Abs(heightDip - _heightDip) > 0.5f ||
+            MathF.Abs(cornerRadiusDip - _cornerRadiusDip) > 0.5f ||
+            MathF.Abs(dpiScale - _dpiScale) > 0.01f;
+
+        X = xDip;
+        Y = yDip;
+        _widthDip = widthDip;
+        _heightDip = heightDip;
+        _cornerRadiusDip = cornerRadiusDip;
+        _dpiScale = dpiScale;
+
+        // Composition visuals use physical pixels in a PerMonitorV2 Win32 DesktopWindowTarget
+        float xPx = MathF.Round(xDip * dpiScale);
+        float yPx = MathF.Round(yDip * dpiScale);
+        float wPx = MathF.Round(widthDip * dpiScale);
+        float hPx = MathF.Round(heightDip * dpiScale);
+        float rPx = cornerRadiusDip * dpiScale;
+
+        var targetOffset = new Vector3(xPx, yPx, 0f);
+        if (animatePosition && _theme.Motion.SpringPeriodMs > 0)
+        {
+            var spring = _compositor.CreateSpringVector3Animation();
+            spring.FinalValue = targetOffset;
+            spring.DampingRatio = 0.78f;
+            spring.Period = TimeSpan.FromMilliseconds(45);
+            RootVisual.StartAnimation(nameof(Visual.Offset), spring);
+        }
+        else
+        {
+            RootVisual.StopAnimation(nameof(Visual.Offset));
+            RootVisual.Offset = targetOffset;
+        }
+
+        if (!sizeChanged && _overlaySurface is not null)
+            return;
+
+        var sizePx = new Vector2(wPx, hPx);
+        RootVisual.Size = sizePx;
+        RootVisual.CenterPoint = new Vector3(wPx * 0.5f, hPx * 0.5f, 0f);
+
+        _shadowVisual.Size = sizePx;
+        _backdropVisual.Size = sizePx;
+        _tintVisual.Size = sizePx;
+        _overlayVisual.Size = sizePx;
+
+        _clipGeometry.Size = sizePx;
+        _clipGeometry.CornerRadius = new Vector2(rPx, rPx);
+
+        _dropShadow.BlurRadius = _theme.Glass.ShadowBlurRadius * dpiScale;
+        _dropShadow.Offset = new Vector3(0f, _theme.Glass.ShadowOffsetY * dpiScale, 0f);
+
+        RecreateSurfaces((int)wPx, (int)hPx, rPx);
+    }
+
+    public void PlayEntranceAnimation()
+    {
+        RootVisual.Scale = new Vector3(0.92f, 0.92f, 1f);
+        RootVisual.Opacity = 0f;
+
+        var scaleSpring = _compositor.CreateSpringVector3Animation();
+        scaleSpring.FinalValue = Vector3.One;
+        scaleSpring.DampingRatio = 0.68f;
+        scaleSpring.Period = TimeSpan.FromMilliseconds(65);
+        RootVisual.StartAnimation(nameof(Visual.Scale), scaleSpring);
+
+        var fade = _compositor.CreateScalarKeyFrameAnimation();
+        fade.InsertKeyFrame(1f, 1f);
+        fade.Duration = TimeSpan.FromMilliseconds(260);
+        RootVisual.StartAnimation(nameof(Visual.Opacity), fade);
+    }
+
+    public void AnimateHoverLift(bool hovered)
+    {
+        var spring = _compositor.CreateSpringVector3Animation();
+        spring.FinalValue = hovered ? new Vector3(1.012f, 1.012f, 1f) : Vector3.One;
+        spring.DampingRatio = 0.65f;
+        spring.Period = TimeSpan.FromMilliseconds(48);
+        RootVisual.StartAnimation(nameof(Visual.Scale), spring);
+    }
+
+    private void RecreateSurfaces(int widthPx, int heightPx, float radiusPx)
+    {
+        widthPx = Math.Max(1, widthPx);
+        heightPx = Math.Max(1, heightPx);
+
+        if (_overlaySurface is null)
+        {
+            _overlaySurface = _d2d.GraphicsDevice.CreateDrawingSurface(
+                new WinSize(widthPx, heightPx),
+                DirectXPixelFormat.B8G8R8A8UIntNormalized,
+                DirectXAlphaMode.Premultiplied);
+            _overlayBrush = _compositor.CreateSurfaceBrush(_overlaySurface);
+            _overlayBrush.Stretch = CompositionStretch.Fill;
+            _overlayVisual.Brush = _overlayBrush;
+        }
+        else
+        {
+            CompositionInterop.ResizeSurface(_overlaySurface, widthPx, heightPx);
+        }
+
+        if (_shadowMaskSurface is null)
+        {
+            _shadowMaskSurface = _d2d.GraphicsDevice.CreateDrawingSurface(
+                new WinSize(widthPx, heightPx),
+                DirectXPixelFormat.B8G8R8A8UIntNormalized,
+                DirectXAlphaMode.Premultiplied);
+            _shadowMaskBrush = _compositor.CreateSurfaceBrush(_shadowMaskSurface);
+            _dropShadow.Mask = _shadowMaskBrush;
+        }
+        else
+        {
+            CompositionInterop.ResizeSurface(_shadowMaskSurface, widthPx, heightPx);
+        }
+
+        // Draw solid rounded-pill alpha mask for DropShadow
+        nint maskDcPtr = CompositionInterop.BeginDraw(_shadowMaskSurface, out var maskOffset);
+        try
+        {
+            using var dc = new ID2D1DeviceContext(maskDcPtr);
+            dc.Transform = Matrix3x2.CreateTranslation(maskOffset.X, maskOffset.Y);
+            dc.Clear(new Color4(0, 0, 0, 0));
+            using var white = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 1f));
+            var rr = new RoundedRectangle(new Rect(0, 0, widthPx, heightPx), radiusPx, radiusPx);
+            dc.FillRoundedRectangle(rr, white);
+        }
+        finally
+        {
+            CompositionInterop.EndDraw(_shadowMaskSurface);
+        }
+    }
+
+    /// <summary>
+    /// Redraws the Liquid Glass sheen, specular rim border, and custom capsule foreground content in DIP coordinates.
+    /// </summary>
+    public void Redraw(Action<ID2D1DeviceContext, float, float> drawForegroundDip)
+    {
+        if (_overlaySurface is null || _disposed)
+            return;
+
+        nint dcPtr = CompositionInterop.BeginDraw(_overlaySurface, out var offset);
+        try
+        {
+            using var dc = new ID2D1DeviceContext(dcPtr);
+            dc.AntialiasMode = AntialiasMode.PerPrimitive;
+            dc.TextAntialiasMode = TextAntialiasMode.Grayscale;
+            dc.Transform =
+                Matrix3x2.CreateScale(_dpiScale, _dpiScale) *
+                Matrix3x2.CreateTranslation(offset.X, offset.Y);
+
+            dc.Clear(new Color4(0, 0, 0, 0));
+
+            DrawLiquidGlassSurfaceEffects(dc, _widthDip, _heightDip, _cornerRadiusDip);
+            drawForegroundDip(dc, _widthDip, _heightDip);
+        }
+        finally
+        {
+            CompositionInterop.EndDraw(_overlaySurface);
+        }
+    }
+
+    private void DrawLiquidGlassSurfaceEffects(ID2D1DeviceContext dc, float w, float h, float r)
+    {
+        var sheenTop = Direct2DContext.ToColor4(RgbaColor.ParseHex(_theme.Glass.InnerSheenTopColor));
+        var sheenMid = new Color4(sheenTop.R, sheenTop.G, sheenTop.B, sheenTop.A * 0.14f);
+        var sheenBottom = Direct2DContext.ToColor4(RgbaColor.ParseHex(_theme.Glass.InnerSheenBottomColor));
+
+        // 1. Subtle curved glass inner sheen (stronger in top 35%, fades cleanly, soft bounce at bottom)
+        GradientStop[] sheenStops =
+        [
+            new GradientStop(0.00f, sheenTop),
+            new GradientStop(0.32f, sheenMid),
+            new GradientStop(0.75f, new Color4(1f, 1f, 1f, 0f)),
+            new GradientStop(1.00f, sheenBottom)
+        ];
+
+        using (var sheenStopCol = dc.CreateGradientStopCollection(sheenStops))
+        using (var sheenBrush = dc.CreateLinearGradientBrush(
+            new LinearGradientBrushProperties(new Vector2(0, 0), new Vector2(0, h)), sheenStopCol))
+        {
+            dc.FillRoundedRectangle(new RoundedRectangle(new Rect(0.5f, 0.5f, w - 1f, h - 1f), r, r), sheenBrush);
+        }
+
+        // 2. Luminous Liquid Glass specular rim border (directional top-left to bottom-right light catch)
+        var rimTop = Direct2DContext.ToColor4(RgbaColor.ParseHex(_theme.Glass.RimHighlightTopColor));
+        var rimMid = new Color4(rimTop.R, rimTop.G, rimTop.B, rimTop.A * 0.28f);
+        var rimBottom = Direct2DContext.ToColor4(RgbaColor.ParseHex(_theme.Glass.RimHighlightBottomColor));
+
+        GradientStop[] rimStops =
+        [
+            new GradientStop(0.00f, rimTop),
+            new GradientStop(0.42f, rimMid),
+            new GradientStop(0.72f, rimBottom),
+            new GradientStop(1.00f, new Color4(rimTop.R, rimTop.G, rimTop.B, rimTop.A * 0.52f))
+        ];
+
+        float inset = _theme.Glass.RimThickness * 0.55f;
+        using (var rimStopCol = dc.CreateGradientStopCollection(rimStops))
+        using (var rimBrush = dc.CreateLinearGradientBrush(
+            new LinearGradientBrushProperties(new Vector2(w * 0.25f, 0f), new Vector2(w * 0.75f, h)), rimStopCol))
+        {
+            var rimRect = new RoundedRectangle(
+                new Rect(inset, inset, w - inset * 2f, h - inset * 2f),
+                MathF.Max(1f, r - inset),
+                MathF.Max(1f, r - inset));
+            dc.DrawRoundedRectangle(rimRect, rimBrush, _theme.Glass.RimThickness);
+        }
+
+        // 3. Delicate top specular edge glint (Apple Liquid Glass signature)
+        float glintMargin = MathF.Min(r * 0.85f, w * 0.22f);
+        if (w - glintMargin * 2f > 12f)
+        {
+            GradientStop[] glintStops =
+            [
+                new GradientStop(0.0f, new Color4(1f, 1f, 1f, 0f)),
+                new GradientStop(0.5f, new Color4(1f, 1f, 1f, _theme.IsDark ? 0.45f : 0.78f)),
+                new GradientStop(1.0f, new Color4(1f, 1f, 1f, 0f))
+            ];
+
+            using var glintStopCol = dc.CreateGradientStopCollection(glintStops);
+            using var glintBrush = dc.CreateLinearGradientBrush(
+                new LinearGradientBrushProperties(new Vector2(glintMargin, 1.2f), new Vector2(w - glintMargin, 1.2f)),
+                glintStopCol);
+            dc.DrawLine(new Vector2(glintMargin, 1.2f), new Vector2(w - glintMargin, 1.2f), glintBrush, 0.9f);
+        }
+    }
+
+    public bool ContainsDip(float xDip, float yDip) =>
+        xDip >= X && xDip <= X + _widthDip &&
+        yDip >= Y && yDip <= Y + _heightDip;
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+
+        _overlayBrush?.Dispose();
+        _overlaySurface?.Dispose();
+        _shadowMaskBrush?.Dispose();
+        _shadowMaskSurface?.Dispose();
+        _tintBrush.Dispose();
+        _geometricClip.Dispose();
+        _clipGeometry.Dispose();
+        _dropShadow.Dispose();
+        _overlayVisual.Dispose();
+        _tintVisual.Dispose();
+        _backdropVisual.Dispose();
+        _shadowVisual.Dispose();
+        RootVisual.Dispose();
+    }
+}

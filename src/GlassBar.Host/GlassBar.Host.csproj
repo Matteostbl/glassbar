@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <RootNamespace>GlassBar.Host</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <UseWindowsForms>false</UseWindowsForms>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\GlassBar.Core\GlassBar.Core.csproj" />
+    <ProjectReference Include="..\GlassBar.Shell\GlassBar.Shell.csproj" />
+    <ProjectReference Include="..\GlassBar.Rendering\GlassBar.Rendering.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="..\..\themes\*.json" LinkBase="themes" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
