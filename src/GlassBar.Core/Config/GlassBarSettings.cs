@@ -8,10 +8,10 @@ public sealed class GlassBarSettings
     public bool FilterWindowsByMonitor { get; set; } = false;
     public bool EnableAnimations { get; set; } = true;
     public bool PerformanceMode { get; set; } = false;
-    public bool HideNativeTaskbar { get; set; } = false;
+    public bool HideNativeTaskbar { get; set; } = true;
 
-    // Modular widget visibility toggles
-    public bool ShowSystemStatsWidget { get; set; } = true;
+    // Modular widgets (all placed on the left of the apps)
+    public bool ShowClockWidget { get; set; } = true;
+    public bool ShowGeminiWidget { get; set; } = true;
     public bool ShowMediaCardWidget { get; set; } = true;
-    public bool ShowLiquidVolumeWidget { get; set; } = true;
 }

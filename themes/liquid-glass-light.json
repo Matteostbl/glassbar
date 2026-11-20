@@ -3,17 +3,17 @@
   "id": "liquid-glass-light",
   "isDark": false,
   "glass": {
-    "blurRadius": 8.0,
-    "saturation": 1.65,
-    "tintColor": "#52EDF3FC",
-    "innerSheenTopColor": "#6CFFFFFF",
-    "innerSheenBottomColor": "#1CFFFFFF",
-    "rimHighlightTopColor": "#D6FFFFFF",
-    "rimHighlightBottomColor": "#54FFFFFF",
-    "rimThickness": 1.15,
-    "shadowOpacity": 0.25,
-    "shadowBlurRadius": 26.0,
-    "shadowOffsetY": 8.0
+    "blurRadius": 9.0,
+    "saturation": 1.55,
+    "tintColor": "#58EAF0F8",
+    "innerSheenTopColor": "#28FFFFFF",
+    "innerSheenBottomColor": "#0AFFFFFF",
+    "rimHighlightTopColor": "#88FFFFFF",
+    "rimHighlightBottomColor": "#2EFFFFFF",
+    "rimThickness": 1.0,
+    "shadowOpacity": 0.22,
+    "shadowBlurRadius": 24.0,
+    "shadowOffsetY": 7.0
   },
   "typography": {
     "fontFamily": "Segoe UI Variable Display",
@@ -25,7 +25,7 @@
     "capsuleHeight": 58.0,
     "compactCapsuleHeight": 46.0,
     "cornerRadius": 19.0,
-    "bottomMargin": 14.0,
+    "bottomMargin": 10.0,
     "sideMargin": 16.0,
     "capsuleGap": 6.0,
     "horizontalPadding": 8.0,
@@ -34,7 +34,7 @@
     "iconSlotGap": 5.0
   },
   "motion": {
-    "hoverScale": 1.12,
+    "hoverScale": 1.48,
     "springDampingRatio": 0.65,
     "springPeriodMs": 50
   }

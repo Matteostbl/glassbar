@@ -23,6 +23,8 @@ internal static class HostWin32
     public const uint MOD_CONTROL = 0x0002;
     public const uint MOD_SHIFT = 0x0004;
     public const uint VK_Q = 0x51;
+    public const uint VK_R = 0x52;
+    public const uint WM_APP_APPBAR_CALLBACK = 0x8002;
 
     public const uint SWP_NOACTIVATE = 0x0010;
     public const uint SWP_SHOWWINDOW = 0x0040;

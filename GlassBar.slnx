@@ -4,6 +4,7 @@
     <Project Path="src/GlassBar.Host/GlassBar.Host.csproj" />
     <Project Path="src/GlassBar.Rendering/GlassBar.Rendering.csproj" />
     <Project Path="src/GlassBar.Shell/GlassBar.Shell.csproj" />
+    <Project Path="src/GlassBar.Watchdog/GlassBar.Watchdog.csproj" />
     <Project Path="src/GlassBar.Widgets/GlassBar.Widgets.csproj" />
   </Folder>
 </Solution>

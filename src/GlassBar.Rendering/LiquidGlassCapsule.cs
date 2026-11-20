@@ -323,22 +323,22 @@ public sealed class LiquidGlassCapsule : IDisposable
             dc.DrawRoundedRectangle(rimRect, rimBrush, _theme.Glass.RimThickness);
         }
 
-        // 3. Delicate top specular edge glint (Apple Liquid Glass signature)
-        float glintMargin = MathF.Min(r * 0.85f, w * 0.22f);
-        if (w - glintMargin * 2f > 12f)
+        // 3. Delicate top specular edge glint (subtle, never harsh)
+        float glintMargin = MathF.Min(r * 0.9f, w * 0.25f);
+        if (w - glintMargin * 2f > 16f)
         {
             GradientStop[] glintStops =
             [
                 new GradientStop(0.0f, new Color4(1f, 1f, 1f, 0f)),
-                new GradientStop(0.5f, new Color4(1f, 1f, 1f, _theme.IsDark ? 0.45f : 0.78f)),
+                new GradientStop(0.5f, new Color4(1f, 1f, 1f, _theme.IsDark ? 0.16f : 0.42f)),
                 new GradientStop(1.0f, new Color4(1f, 1f, 1f, 0f))
             ];
 
             using var glintStopCol = dc.CreateGradientStopCollection(glintStops);
             using var glintBrush = dc.CreateLinearGradientBrush(
-                new LinearGradientBrushProperties(new Vector2(glintMargin, 1.2f), new Vector2(w - glintMargin, 1.2f)),
+                new LinearGradientBrushProperties(new Vector2(glintMargin, 1.0f), new Vector2(w - glintMargin, 1.0f)),
                 glintStopCol);
-            dc.DrawLine(new Vector2(glintMargin, 1.2f), new Vector2(w - glintMargin, 1.2f), glintBrush, 0.9f);
+            dc.DrawLine(new Vector2(glintMargin, 1.0f), new Vector2(w - glintMargin, 1.0f), glintBrush, 0.75f);
         }
     }
 

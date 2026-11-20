@@ -3,29 +3,29 @@
   "id": "liquid-glass-dark",
   "isDark": true,
   "glass": {
-    "blurRadius": 6.5,
-    "saturation": 1.55,
-    "tintColor": "#36070B12",
-    "innerSheenTopColor": "#2CFFFFFF",
-    "innerSheenBottomColor": "#0AFFFFFF",
-    "rimHighlightTopColor": "#8CFFFFFF",
-    "rimHighlightBottomColor": "#26FFFFFF",
-    "rimThickness": 1.15,
-    "shadowOpacity": 0.50,
-    "shadowBlurRadius": 30.0,
-    "shadowOffsetY": 10.0
+    "blurRadius": 7.5,
+    "saturation": 1.50,
+    "tintColor": "#46080C14",
+    "innerSheenTopColor": "#0EFFFFFF",
+    "innerSheenBottomColor": "#03FFFFFF",
+    "rimHighlightTopColor": "#42FFFFFF",
+    "rimHighlightBottomColor": "#14FFFFFF",
+    "rimThickness": 1.0,
+    "shadowOpacity": 0.48,
+    "shadowBlurRadius": 28.0,
+    "shadowOffsetY": 9.0
   },
   "typography": {
     "fontFamily": "Segoe UI Variable Display",
-    "primaryTextColor": "#F8FFFFFF",
-    "secondaryTextColor": "#B8C8D4E6",
+    "primaryTextColor": "#F5FFFFFF",
+    "secondaryTextColor": "#B0C2D0E4",
     "accentColor": "#FF38BDF8"
   },
   "layout": {
     "capsuleHeight": 58.0,
     "compactCapsuleHeight": 46.0,
     "cornerRadius": 19.0,
-    "bottomMargin": 14.0,
+    "bottomMargin": 10.0,
     "sideMargin": 16.0,
     "capsuleGap": 6.0,
     "horizontalPadding": 8.0,
@@ -34,7 +34,7 @@
     "iconSlotGap": 5.0
   },
   "motion": {
-    "hoverScale": 1.12,
+    "hoverScale": 1.48,
     "springDampingRatio": 0.65,
     "springPeriodMs": 50
   }

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using GlassBar.Core.Config;
 using GlassBar.Core.DesignSystem;
@@ -13,6 +14,7 @@ internal static class Program
     private const string WindowClassName = "GlassBarLiquidGlassHostWindow";
     private const nuint WidgetTimerId = 2001;
     private const int ExitHotKeyId = 9001;
+    private const int RestoreHotKeyId = 9002;
 
     private static readonly Dictionary<nint, GlassBarWindow> WindowsByHwnd = [];
     private static readonly MonitorManager MonitorManager = new();
@@ -24,9 +26,10 @@ internal static class Program
     private static Direct2DContext? _d2d;
     private static CompositionBrush? _sharedGlassBrush;
     private static WindowTracker? _windowTracker;
-    private static SystemStatsProvider? _statsProvider;
-    private static CoreAudioProvider? _audioProvider;
+    private static NativeTaskbarController? _taskbarController;
+    private static GeminiUsageProvider? _geminiProvider;
     private static MediaSessionProvider? _mediaProvider;
+    private static uint _taskbarCreatedMsg;
 
     private static GlassTheme _darkTheme = GlassTheme.CreateDarkDefault();
     private static GlassTheme _lightTheme = GlassTheme.CreateLightDefault();
@@ -48,20 +51,26 @@ internal static class Program
             _sharedGlassBrush = CreateGlassBrush(_compositor, _activeTheme, logPath);
 
             RegisterWindowClass();
+            _taskbarCreatedMsg = NativeTaskbarController.RegisterWindowMessageW("TaskbarCreated");
 
             _messageHwnd = HostWin32.CreateWindowExW(
                 0, WindowClassName, "GlassBarCoordinator", 0,
                 0, 0, 0, 0, 0, 0, HostWin32.GetModuleHandleW(null), 0);
 
-            HostWin32.RegisterHotKey(
-                _messageHwnd,
-                ExitHotKeyId,
-                HostWin32.MOD_CONTROL | HostWin32.MOD_ALT | HostWin32.MOD_SHIFT,
-                HostWin32.VK_Q);
+            // Global safety shortcuts: Ctrl+Alt+Shift+Q (quit) & Ctrl+Alt+Shift+R (emergency restore & quit)
+            HostWin32.RegisterHotKey(_messageHwnd, ExitHotKeyId,
+                HostWin32.MOD_CONTROL | HostWin32.MOD_ALT | HostWin32.MOD_SHIFT, HostWin32.VK_Q);
+            HostWin32.RegisterHotKey(_messageHwnd, RestoreHotKeyId,
+                HostWin32.MOD_CONTROL | HostWin32.MOD_ALT | HostWin32.MOD_SHIFT, HostWin32.VK_R);
 
-            _statsProvider = new SystemStatsProvider();
-            _statsProvider.Sample(); // Prime baseline
-            _audioProvider = new CoreAudioProvider();
+            _taskbarController = new NativeTaskbarController();
+            if (Settings.HideNativeTaskbar)
+            {
+                _taskbarController.HideNativeTaskbar();
+                LaunchWatchdog(_taskbarController.WasOriginallyAutoHide, logPath);
+            }
+
+            _geminiProvider = new GeminiUsageProvider();
             _mediaProvider = new MediaSessionProvider();
             _mediaProvider.MediaChanged += () =>
             {
@@ -77,9 +86,9 @@ internal static class Program
 
             RebuildMonitorBars();
             _windowTracker.Start();
-            PushWidgetSnapshots(advanceWave: false);
+            PushWidgetSnapshots();
 
-            Log(logPath, $"GlassBar Unified Crystal Dock started on {WindowsByHwnd.Count} monitor(s).");
+            Log(logPath, $"GlassBar replaced taskbar on {WindowsByHwnd.Count} monitor(s).");
 
             while (HostWin32.GetMessageW(out var msg, 0, 0, 0) > 0)
             {
@@ -95,6 +104,37 @@ internal static class Program
         finally
         {
             Shutdown();
+        }
+    }
+
+    private static void LaunchWatchdog(bool wasAutoHide, string logPath)
+    {
+        try
+        {
+            string watchdogPath = Path.Combine(
+                AppContext.BaseDirectory,
+                "..", "..", "..", "..", "GlassBar.Watchdog", "bin", "Debug",
+                "net10.0-windows10.0.22621.0", "win-x64", "GlassBar.Watchdog.exe");
+            watchdogPath = Path.GetFullPath(watchdogPath);
+
+            if (!File.Exists(watchdogPath))
+                watchdogPath = Path.Combine(AppContext.BaseDirectory, "GlassBar.Watchdog.exe");
+
+            if (File.Exists(watchdogPath))
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = watchdogPath,
+                    Arguments = $"{Environment.ProcessId} {(wasAutoHide ? "1" : "0")}",
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                });
+                Log(logPath, "Watchdog launched for guaranteed native taskbar recovery.");
+            }
+        }
+        catch (Exception ex)
+        {
+            Log(logPath, $"WARN: Could not launch watchdog: {ex.Message}");
         }
     }
 
@@ -140,6 +180,8 @@ internal static class Program
 
     private static void RebuildMonitorBars()
     {
+        _taskbarController?.UnregisterAllAppBars();
+
         foreach (var bar in WindowsByHwnd.Values.ToList())
             bar.Dispose();
         WindowsByHwnd.Clear();
@@ -164,19 +206,16 @@ internal static class Program
                 onToggleTheme: ToggleTheme,
                 onToggleCompact: ToggleCompact,
                 onToggleFilterByMonitor: ToggleFilterByMonitor,
+                onToggleNativeTaskbar: ToggleNativeTaskbar,
                 onToggleWidget: ToggleWidget,
+                onOpenGeminiDashboard: () => _geminiProvider?.OpenDashboard(),
+                onResetGeminiSession: () =>
+                {
+                    _geminiProvider?.ResetSession();
+                    PushWidgetSnapshots();
+                },
                 onReloadMonitors: RebuildMonitorBars,
                 onQuit: () => HostWin32.PostQuitMessage(0),
-                onVolumeScroll: delta =>
-                {
-                    _audioProvider?.AdjustVolume(delta);
-                    PushWidgetSnapshots(advanceWave: true);
-                },
-                onVolumeMuteToggle: () =>
-                {
-                    _audioProvider?.ToggleMute();
-                    PushWidgetSnapshots(advanceWave: false);
-                },
                 onMediaPlayPause: () => _mediaProvider?.TogglePlayPause(),
                 onMediaSkip: next =>
                 {
@@ -185,12 +224,24 @@ internal static class Program
                 });
 
             WindowsByHwnd[bar.Hwnd] = bar;
+
+            // Reserve bottom work area on primary monitor via official SHAppBarMessage when replacing taskbar
+            if (Settings.HideNativeTaskbar && monitor.IsPrimary)
+            {
+                _taskbarController?.RegisterBottomAppBar(
+                    bar.Hwnd,
+                    monitor.Bounds.Left,
+                    monitor.Bounds.Right,
+                    monitor.Bounds.Bottom,
+                    bar.ReservedBottomHeightPx,
+                    HostWin32.WM_APP_APPBAR_CALLBACK);
+            }
         }
 
         if (_windowTracker is not null)
             OnWindowsChanged();
 
-        PushWidgetSnapshots(advanceWave: false);
+        PushWidgetSnapshots();
     }
 
     private static void OnWindowsChanged()
@@ -201,14 +252,16 @@ internal static class Program
             bar.UpdateWindows(windows);
     }
 
-    private static void PushWidgetSnapshots(bool advanceWave)
+    private static void PushWidgetSnapshots()
     {
-        var stats = _statsProvider?.Sample() ?? new SystemStatsSnapshot(0, 0, 0, 0);
-        var audio = _audioProvider?.Sample() ?? new AudioSnapshot(0, true, false);
-        var media = _mediaProvider?.Current ?? new MediaSnapshot(false, string.Empty, string.Empty, false, null, 0);
+        var activeWin = _windowTracker?.CurrentWindows.FirstOrDefault(w => w.IsActive);
+        var gemini = _geminiProvider?.Tick(activeWin?.Title, activeWin?.ProcessName)
+                     ?? new GeminiUsageSnapshot(0, 0, "5h 00m", "Lun", false);
+        var media = _mediaProvider?.Current
+                    ?? new MediaSnapshot(false, string.Empty, string.Empty, false, null, 0);
 
         foreach (var bar in WindowsByHwnd.Values)
-            bar.UpdateWidgets(stats, audio, media, advanceWave);
+            bar.UpdateWidgets(gemini, media);
     }
 
     private static void ToggleTheme()
@@ -231,8 +284,7 @@ internal static class Program
     {
         if (_sharedGlassBrush is null) return;
         Settings.IsCompactMode = !Settings.IsCompactMode;
-        foreach (var bar in WindowsByHwnd.Values)
-            bar.UpdateTheme(_activeTheme, _sharedGlassBrush);
+        RebuildMonitorBars();
     }
 
     private static void ToggleFilterByMonitor()
@@ -241,13 +293,24 @@ internal static class Program
         OnWindowsChanged();
     }
 
+    private static void ToggleNativeTaskbar()
+    {
+        Settings.HideNativeTaskbar = !Settings.HideNativeTaskbar;
+        if (Settings.HideNativeTaskbar)
+            _taskbarController?.HideNativeTaskbar();
+        else
+            _taskbarController?.RestoreNativeTaskbar();
+
+        RebuildMonitorBars();
+    }
+
     private static void ToggleWidget(string widgetKey)
     {
         switch (widgetKey)
         {
-            case "stats": Settings.ShowSystemStatsWidget = !Settings.ShowSystemStatsWidget; break;
+            case "clock": Settings.ShowClockWidget = !Settings.ShowClockWidget; break;
+            case "gemini": Settings.ShowGeminiWidget = !Settings.ShowGeminiWidget; break;
             case "media": Settings.ShowMediaCardWidget = !Settings.ShowMediaCardWidget; break;
-            case "volume": Settings.ShowLiquidVolumeWidget = !Settings.ShowLiquidVolumeWidget; break;
         }
 
         foreach (var bar in WindowsByHwnd.Values)
@@ -256,23 +319,30 @@ internal static class Program
 
     private static nint WndProc(nint hwnd, uint msg, nint wParam, nint lParam)
     {
+        if (_taskbarCreatedMsg != 0 && msg == _taskbarCreatedMsg)
+        {
+            _taskbarController?.EnsureHidden();
+            return 0;
+        }
+
         if (hwnd == _messageHwnd)
         {
             switch (msg)
             {
                 case HostWin32.WM_TIMER when (nuint)wParam == WidgetTimerId:
-                    PushWidgetSnapshots(advanceWave: true);
+                    _taskbarController?.EnsureHidden();
+                    PushWidgetSnapshots();
                     return 0;
 
                 case HostWin32.WM_APP_MEDIA_CHANGED:
-                    PushWidgetSnapshots(advanceWave: false);
+                    PushWidgetSnapshots();
                     return 0;
 
                 case HostWin32.WM_DISPLAYCHANGE:
                     RebuildMonitorBars();
                     return 0;
 
-                case HostWin32.WM_HOTKEY when (int)wParam == ExitHotKeyId:
+                case HostWin32.WM_HOTKEY when (int)wParam == ExitHotKeyId || (int)wParam == RestoreHotKeyId:
                     HostWin32.PostQuitMessage(0);
                     return 0;
             }
@@ -287,9 +357,12 @@ internal static class Program
 
     private static void Shutdown()
     {
+        _geminiProvider?.Save();
         _windowTracker?.Dispose();
         _mediaProvider?.Dispose();
-        _audioProvider?.Dispose();
+
+        // Always restore the native Windows 11 taskbar cleanly!
+        _taskbarController?.Dispose();
 
         foreach (var bar in WindowsByHwnd.Values.ToList())
             bar.Dispose();
@@ -299,6 +372,7 @@ internal static class Program
         {
             HostWin32.KillTimer(_messageHwnd, WidgetTimerId);
             HostWin32.UnregisterHotKey(_messageHwnd, ExitHotKeyId);
+            HostWin32.UnregisterHotKey(_messageHwnd, RestoreHotKeyId);
             HostWin32.DestroyWindow(_messageHwnd);
             _messageHwnd = 0;
         }
