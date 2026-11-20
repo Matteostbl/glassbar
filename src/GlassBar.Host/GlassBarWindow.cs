@@ -41,6 +41,7 @@ internal sealed class GlassBarWindow : IDisposable
     private readonly Action<GlassBarWindow, TrackedWindow, int, int> _onShowAppContextMenu;
     private readonly Action<GlassBarWindow, int, int> _onShowBackgroundApps;
     private readonly Action<GlassBarWindow, int, int> _onShowAudioFlyout;
+    private readonly Action<GlassBarWindow, int, int> _onShowBrightnessFlyout;
     private readonly Action _onToggleTheme;
     private readonly Action _onOpenGeminiDashboard;
     private readonly Action<int> _onAdjustGeminiPercent;
@@ -48,6 +49,7 @@ internal sealed class GlassBarWindow : IDisposable
     private readonly Action<bool> _onMediaSkip;
     private readonly Action<int> _onVolumeScroll;
     private readonly Action _onVolumeMuteToggle;
+    private readonly Action<nint, int> _onBrightnessScroll;
 
     private readonly DesktopWindowTarget _target;
     private readonly ContainerVisual _rootVisual;
@@ -98,6 +100,7 @@ internal sealed class GlassBarWindow : IDisposable
     private RectangleF _bgAppsRect;
     private RectangleF _systemRect;
     private RectangleF _networkSubRect;
+    private RectangleF _brightnessSubRect;
     private RectangleF _volumeSubRect;
     private bool _showSystem;
     private RectangleF _clockRect;
@@ -143,13 +146,15 @@ internal sealed class GlassBarWindow : IDisposable
         Action<GlassBarWindow, TrackedWindow, int, int> onShowAppContextMenu,
         Action<GlassBarWindow, int, int> onShowBackgroundApps,
         Action<GlassBarWindow, int, int> onShowAudioFlyout,
+        Action<GlassBarWindow, int, int> onShowBrightnessFlyout,
         Action onToggleTheme,
         Action onOpenGeminiDashboard,
         Action<int> onAdjustGeminiPercent,
         Action onMediaPlayPause,
         Action<bool> onMediaSkip,
         Action<int> onVolumeScroll,
-        Action onVolumeMuteToggle)
+        Action onVolumeMuteToggle,
+        Action<nint, int> onBrightnessScroll)
     {
         _monitor = monitor;
         _compositor = compositor;
@@ -160,6 +165,7 @@ internal sealed class GlassBarWindow : IDisposable
         _onShowAppContextMenu = onShowAppContextMenu;
         _onShowBackgroundApps = onShowBackgroundApps;
         _onShowAudioFlyout = onShowAudioFlyout;
+        _onShowBrightnessFlyout = onShowBrightnessFlyout;
         _onToggleTheme = onToggleTheme;
         _onOpenGeminiDashboard = onOpenGeminiDashboard;
         _onAdjustGeminiPercent = onAdjustGeminiPercent;
@@ -167,6 +173,7 @@ internal sealed class GlassBarWindow : IDisposable
         _onMediaSkip = onMediaSkip;
         _onVolumeScroll = onVolumeScroll;
         _onVolumeMuteToggle = onVolumeMuteToggle;
+        _onBrightnessScroll = onBrightnessScroll;
         _dpiScale = monitor.ScaleFactor;
 
         (_bold11, _bold13, _bold15, _bold16, _regular10, _microBold9) = CreateTextFormats(theme);
@@ -363,7 +370,7 @@ internal sealed class GlassBarWindow : IDisposable
         float geminiW = compact ? 186f : 212f;
         float mediaW = compact ? 172f : 198f;
         float bgAppsW = compact ? 28f : 34f;
-        float systemW = isNarrow ? 74f : (compact ? 84f : 96f);
+        float systemW = isNarrow ? 98f : (compact ? 114f : 128f);
         float clockW = isNarrow ? 92f : (compact ? 134f : 150f);
         float dividerSpace = 10f;
         float appSlotW = tileH;
@@ -438,14 +445,17 @@ internal sealed class GlassBarWindow : IDisposable
         _zones.Add(new HitZone("bgapps", cursor, tilePadY, bgAppsW, tileH));
         cursor += bgAppsW + gap;
 
-        // Network + Volume System Controls Tile
+        // Network + Brightness + Volume System Controls Tile
         if (_showSystem)
         {
             _systemRect = new RectangleF(cursor, tilePadY, systemW, tileH);
-            float netW = isNarrow ? 30f : 34f;
+            float netW = isNarrow ? 28f : 32f;
+            float brightW = isNarrow ? 28f : 32f;
             _networkSubRect = new RectangleF(cursor, tilePadY, netW, tileH);
-            _volumeSubRect = new RectangleF(cursor + netW, tilePadY, systemW - netW, tileH);
+            _brightnessSubRect = new RectangleF(cursor + netW, tilePadY, brightW, tileH);
+            _volumeSubRect = new RectangleF(cursor + netW + brightW, tilePadY, systemW - netW - brightW, tileH);
             _zones.Add(new HitZone("network", _networkSubRect.X, _networkSubRect.Y, _networkSubRect.Width, _networkSubRect.Height));
+            _zones.Add(new HitZone("brightness", _brightnessSubRect.X, _brightnessSubRect.Y, _brightnessSubRect.Width, _brightnessSubRect.Height));
             _zones.Add(new HitZone("volume", _volumeSubRect.X, _volumeSubRect.Y, _volumeSubRect.Width, _volumeSubRect.Height));
             cursor += systemW + gap;
         }
@@ -879,25 +889,27 @@ internal sealed class GlassBarWindow : IDisposable
     }
 
     /// <summary>
-    /// Sleek Network (Ethernet / Wi-Fi) + Sound Volume (% + scroll wheel + click mute) system squircle right next to Date & Clock.
+    /// Sleek Network (Ethernet / Wi-Fi) + Brightness (DDC/CI Sun) + Sound Volume system squircle right next to Date & Clock.
     /// </summary>
     private void DrawSystemNetworkAudioTile(ID2D1DeviceContext dc, RectangleF r, float radius, bool dark, Color4 primary, Color4 secondary, Color4 accent)
     {
         bool netHover = _hoveredZoneId == "network";
+        bool brightHover = _hoveredZoneId == "brightness";
         bool volHover = _hoveredZoneId == "volume";
-        DrawGlassTile(dc, r, radius, dark, netHover || volHover, emphasize: true);
+        DrawGlassTile(dc, r, radius, dark, netHover || brightHover || volHover, emphasize: true);
 
         var subHoverFill = dark ? new Color4(1f, 1f, 1f, 0.12f) : new Color4(1f, 1f, 1f, 0.45f);
         var danger = new Color4(0.96f, 0.34f, 0.32f, 1f);
+        var divCol = dark ? new Color4(1f, 1f, 1f, 0.12f) : new Color4(0f, 0f, 0f, 0.10f);
 
-        // 1. Network sub-zone (left side of tile)
+        // 1. Network sub-zone
         if (netHover)
         {
             using var hb = dc.CreateSolidColorBrush(subHoverFill);
             dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(_networkSubRect.X + 3f, _networkSubRect.Y + 4f, _networkSubRect.Width - 4f, _networkSubRect.Height - 8f), 9f, 9f), hb);
         }
 
-        float ncx = _networkSubRect.X + _networkSubRect.Width * 0.5f + 1f;
+        float ncx = _networkSubRect.X + _networkSubRect.Width * 0.5f + 0.5f;
         float ncy = _networkSubRect.Y + _networkSubRect.Height * 0.5f;
         Color4 netCol = !_network.IsConnected ? danger : (netHover ? accent : primary);
 
@@ -905,38 +917,60 @@ internal sealed class GlassBarWindow : IDisposable
         {
             if (_network.Kind == NetworkKind.Ethernet)
             {
-                // Crisp minimal Ethernet monitor/plug glyph
-                dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(ncx - 6.5f, ncy - 6f, 13f, 9f), 1.8f, 1.8f), netBrush, 1.4f);
-                dc.DrawLine(new Vector2(ncx, ncy + 3f), new Vector2(ncx, ncy + 6.5f), netBrush, 1.4f);
-                dc.DrawLine(new Vector2(ncx - 4.5f, ncy + 6.5f), new Vector2(ncx + 4.5f, ncy + 6.5f), netBrush, 1.4f);
+                dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(ncx - 6f, ncy - 5.5f, 12f, 8.5f), 1.8f, 1.8f), netBrush, 1.35f);
+                dc.DrawLine(new Vector2(ncx, ncy + 3f), new Vector2(ncx, ncy + 6f), netBrush, 1.35f);
+                dc.DrawLine(new Vector2(ncx - 4f, ncy + 6f), new Vector2(ncx + 4f, ncy + 6f), netBrush, 1.35f);
             }
             else if (_network.Kind == NetworkKind.Wifi)
             {
-                // Crisp Wi-Fi arcs
-                dc.FillEllipse(new Ellipse(new Vector2(ncx, ncy + 4.5f), 1.5f, 1.5f), netBrush);
-                DrawWifiArc(dc, ncx, ncy + 4.5f, 4.5f, netBrush);
-                DrawWifiArc(dc, ncx, ncy + 4.5f, 8.2f, netBrush);
+                dc.FillEllipse(new Ellipse(new Vector2(ncx, ncy + 4.5f), 1.4f, 1.4f), netBrush);
+                DrawWifiArc(dc, ncx, ncy + 4.5f, 4.3f, netBrush);
+                DrawWifiArc(dc, ncx, ncy + 4.5f, 7.8f, netBrush);
             }
             else
             {
-                // Offline crossed globe
-                dc.DrawEllipse(new Ellipse(new Vector2(ncx, ncy), 6f, 6f), netBrush, 1.4f);
-                dc.DrawLine(new Vector2(ncx - 5f, ncy - 5f), new Vector2(ncx + 5f, ncy + 5f), netBrush, 1.5f);
+                dc.DrawEllipse(new Ellipse(new Vector2(ncx, ncy), 5.6f, 5.6f), netBrush, 1.35f);
+                dc.DrawLine(new Vector2(ncx - 4.8f, ncy - 4.8f), new Vector2(ncx + 4.8f, ncy + 4.8f), netBrush, 1.4f);
             }
         }
 
-        // Subtle inner divider between Network & Sound
-        using (var div = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.12f) : new Color4(0f, 0f, 0f, 0.10f)))
-            dc.DrawLine(new Vector2(_volumeSubRect.X, r.Y + 11f), new Vector2(_volumeSubRect.X, r.Bottom - 11f), div, 0.9f);
+        using (var div = dc.CreateSolidColorBrush(divCol))
+            dc.DrawLine(new Vector2(_brightnessSubRect.X, r.Y + 11f), new Vector2(_brightnessSubRect.X, r.Bottom - 11f), div, 0.85f);
 
-        // 2. Sound Volume sub-zone (right side of tile)
+        // 2. Brightness sub-zone (8-ray Sun glyph -> click for Apple-style Brightness bar, scroll for instant DDC/CI)
+        if (brightHover)
+        {
+            using var hb = dc.CreateSolidColorBrush(subHoverFill);
+            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(_brightnessSubRect.X + 2f, _brightnessSubRect.Y + 4f, _brightnessSubRect.Width - 4f, _brightnessSubRect.Height - 8f), 9f, 9f), hb);
+        }
+
+        float bcx = _brightnessSubRect.X + _brightnessSubRect.Width * 0.5f;
+        float bcy = _brightnessSubRect.Y + _brightnessSubRect.Height * 0.5f;
+        Color4 brightCol = brightHover ? accent : primary;
+        using (var sunBrush = dc.CreateSolidColorBrush(brightCol))
+        {
+            dc.DrawEllipse(new Ellipse(new Vector2(bcx, bcy), 3.4f, 3.4f), sunBrush, 1.4f);
+            for (int a = 0; a < 8; a++)
+            {
+                float rad = a * MathF.PI / 4f;
+                dc.DrawLine(
+                    new Vector2(bcx + MathF.Cos(rad) * 5.4f, bcy + MathF.Sin(rad) * 5.4f),
+                    new Vector2(bcx + MathF.Cos(rad) * 7.2f, bcy + MathF.Sin(rad) * 7.2f),
+                    sunBrush, 1.35f);
+            }
+        }
+
+        using (var div = dc.CreateSolidColorBrush(divCol))
+            dc.DrawLine(new Vector2(_volumeSubRect.X, r.Y + 11f), new Vector2(_volumeSubRect.X, r.Bottom - 11f), div, 0.85f);
+
+        // 3. Sound Volume sub-zone
         if (volHover)
         {
             using var hb = dc.CreateSolidColorBrush(subHoverFill);
             dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(_volumeSubRect.X + 2f, _volumeSubRect.Y + 4f, _volumeSubRect.Width - 5f, _volumeSubRect.Height - 8f), 9f, 9f), hb);
         }
 
-        bool narrow = _systemRect.Width < 80f;
+        bool narrow = _volumeSubRect.Width < 46f;
         float scx = narrow ? _volumeSubRect.X + _volumeSubRect.Width * 0.5f - 2f : _volumeSubRect.X + 14f;
         float scy = _volumeSubRect.Y + _volumeSubRect.Height * 0.5f;
         Color4 volCol = _audio.IsMuted ? danger : (volHover ? accent : primary);
@@ -1099,6 +1133,8 @@ internal sealed class GlassBarWindow : IDisposable
                 short delta = (short)((wParam >> 16) & 0xFFFF);
                 if (_hoveredZoneId == "volume")
                     _onVolumeScroll(delta > 0 ? 4 : -4);
+                else if (_hoveredZoneId == "brightness")
+                    _onBrightnessScroll(_monitor.Handle, delta > 0 ? 5 : -5);
                 else if (_hoveredZoneId == "gemini")
                     _onAdjustGeminiPercent(delta > 0 ? 5 : -5);
                 else if (_hoveredZoneId == "media" && _media.HasSession)
@@ -1300,6 +1336,10 @@ internal sealed class GlassBarWindow : IDisposable
                 break;
             case "network":
                 ShellActions.OpenWindowsQuickSettings();
+                break;
+            case "brightness":
+                var (bx, by) = DockTopAnchorForZone(_brightnessSubRect);
+                _onShowBrightnessFlyout(this, bx, by);
                 break;
             case "volume":
                 var (vx, vy) = DockTopAnchorForZone(_volumeSubRect);

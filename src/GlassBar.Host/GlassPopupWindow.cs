@@ -26,14 +26,16 @@ internal enum GlassPopupMode
 {
     Menu,
     BackgroundApps,
-    AudioControl
+    AudioControl,
+    BrightnessControl
 }
 
 /// <summary>
 /// 100% native Liquid Glass floating popup window supporting:
-/// 1) Themed GlassBar & Per-App Context Menus (with optional app header)
+/// 1) Themed GlassBar & Per-App Context Menus
 /// 2) Background / Tray Apps Flyout above '^'
-/// 3) Interactive Audio Volume Flyout (draggable Liquid Glass slider + mute button + Windows Volume Mixer)
+/// 3) Apple-style thick pill Audio Output Control Card (#0A84FF blue bar + circular mute button)
+/// 4) Apple-style thick pill Brightness Control Card (pure white bar + sun glyph, real DDC/CI hardware control)
 /// </summary>
 internal sealed class GlassPopupWindow : IDisposable
 {
@@ -55,13 +57,13 @@ internal sealed class GlassPopupWindow : IDisposable
     private readonly IReadOnlyList<BackgroundAppItem> _bgApps;
     private readonly Action? _onOpenSettingsMenu;
 
-    // Audio flyout state
+    // Shared thick-pill slider state (used by AudioControl & BrightnessControl)
     private AudioSnapshot _audio;
-    private readonly Action<int>? _onSetVolume;
+    private int _brightnessPercent;
+    private readonly Action<int>? _onSliderValueChanged;
     private readonly Action? _onToggleMute;
     private RectangleF _muteBtnRect;
-    private RectangleF _sliderHitRect;
-    private RectangleF _sliderTrackRect;
+    private RectangleF _pillTrackRect;
     private bool _isDraggingSlider;
     private bool _muteHovered;
     private bool _sliderHovered;
@@ -76,6 +78,8 @@ internal sealed class GlassPopupWindow : IDisposable
     private readonly IDWriteTextFormat _itemFont;
     private readonly IDWriteTextFormat _subFont;
     private readonly IDWriteTextFormat _headerFont;
+    private readonly IDWriteTextFormat _cardTitleFont;
+    private readonly IDWriteTextFormat _cardPctFont;
 
     public nint Hwnd { get; }
 
@@ -94,7 +98,8 @@ internal sealed class GlassPopupWindow : IDisposable
         IReadOnlyList<BackgroundAppItem> bgApps,
         Action? onOpenSettingsMenu,
         AudioSnapshot audio,
-        Action<int>? onSetVolume,
+        int brightnessPercent,
+        Action<int>? onSliderValueChanged,
         Action? onToggleMute,
         Action onClosed)
     {
@@ -108,24 +113,37 @@ internal sealed class GlassPopupWindow : IDisposable
         _bgApps = bgApps;
         _onOpenSettingsMenu = onOpenSettingsMenu;
         _audio = audio;
-        _onSetVolume = onSetVolume;
+        _brightnessPercent = brightnessPercent;
+        _onSliderValueChanged = onSliderValueChanged;
         _onToggleMute = onToggleMute;
         _onClosed = onClosed;
 
         string font = theme.Typography.FontFamily;
-        _itemFont = _d2d.DWriteFactory.CreateTextFormat(font, FontWeight.Medium, FontStyle.Normal, FontStretch.Normal, 12.2f);
+        var dw = _d2d.DWriteFactory;
+
+        _itemFont = dw.CreateTextFormat(font, FontWeight.Medium, FontStyle.Normal, FontStretch.Normal, 12.2f);
         _itemFont.ParagraphAlignment = ParagraphAlignment.Center;
         _itemFont.WordWrapping = WordWrapping.NoWrap;
 
-        _subFont = _d2d.DWriteFactory.CreateTextFormat(font, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 10.2f);
+        _subFont = dw.CreateTextFormat(font, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 10.2f);
         _subFont.ParagraphAlignment = ParagraphAlignment.Center;
         _subFont.WordWrapping = WordWrapping.NoWrap;
 
-        _headerFont = _d2d.DWriteFactory.CreateTextFormat(font, FontWeight.SemiBold, FontStyle.Normal, FontStretch.Normal, 11.8f);
+        _headerFont = dw.CreateTextFormat(font, FontWeight.SemiBold, FontStyle.Normal, FontStretch.Normal, 11.8f);
         _headerFont.ParagraphAlignment = ParagraphAlignment.Center;
         _headerFont.WordWrapping = WordWrapping.NoWrap;
 
+        _cardTitleFont = dw.CreateTextFormat(font, FontWeight.Bold, FontStyle.Normal, FontStretch.Normal, 14.5f);
+        _cardTitleFont.ParagraphAlignment = ParagraphAlignment.Center;
+        _cardTitleFont.WordWrapping = WordWrapping.NoWrap;
+
+        _cardPctFont = dw.CreateTextFormat(font, FontWeight.Medium, FontStyle.Normal, FontStretch.Normal, 14.5f);
+        _cardPctFont.ParagraphAlignment = ParagraphAlignment.Center;
+        _cardPctFont.WordWrapping = WordWrapping.NoWrap;
+
         var (cardW, cardH) = ComputeLayout();
+        float cardRadius = mode is GlassPopupMode.AudioControl or GlassPopupMode.BrightnessControl ? 22f : 16f;
+
         float winWDip = cardW + PadDip * 2f;
         float winHDip = cardH + PadDip * 2f;
         int winWPx = (int)MathF.Ceiling(winWDip * _dpiScale);
@@ -160,7 +178,7 @@ internal sealed class GlassPopupWindow : IDisposable
 
         _card = new LiquidGlassCapsule(_compositor, _d2d, glassBrush, theme);
         _rootVisual.Children.InsertAtTop(_card.RootVisual);
-        _card.SetBounds(PadDip, PadDip, cardW, cardH, 16f, _dpiScale, animatePosition: false);
+        _card.SetBounds(PadDip, PadDip, cardW, cardH, cardRadius, _dpiScale, animatePosition: false);
         Redraw();
         _card.PlayEntranceAnimation();
 
@@ -172,25 +190,32 @@ internal sealed class GlassPopupWindow : IDisposable
         Compositor compositor, Direct2DContext d2d, CompositionBrush glassBrush, GlassTheme theme,
         IReadOnlyList<GlassMenuEntry> items, Action onClosed, string? headerTitle = null) =>
         new(windowClassName, monitor, anchorX, anchorY, compositor, d2d, glassBrush, theme,
-            GlassPopupMode.Menu, headerTitle, items, [], null, default, null, null, onClosed);
+            GlassPopupMode.Menu, headerTitle, items, [], null, default, 0, null, null, onClosed);
 
     public static GlassPopupWindow ShowBackgroundApps(
         string windowClassName, MonitorDescriptor monitor, int anchorX, int anchorY,
         Compositor compositor, Direct2DContext d2d, CompositionBrush glassBrush, GlassTheme theme,
         IReadOnlyList<BackgroundAppItem> apps, Action onOpenSettingsMenu, Action onClosed) =>
         new(windowClassName, monitor, anchorX, anchorY, compositor, d2d, glassBrush, theme,
-            GlassPopupMode.BackgroundApps, null, [], apps, onOpenSettingsMenu, default, null, null, onClosed);
+            GlassPopupMode.BackgroundApps, null, [], apps, onOpenSettingsMenu, default, 0, null, null, onClosed);
 
     public static GlassPopupWindow ShowAudioControl(
         string windowClassName, MonitorDescriptor monitor, int anchorX, int anchorY,
         Compositor compositor, Direct2DContext d2d, CompositionBrush glassBrush, GlassTheme theme,
         AudioSnapshot audio, Action<int> onSetVolume, Action onToggleMute, Action onClosed) =>
         new(windowClassName, monitor, anchorX, anchorY, compositor, d2d, glassBrush, theme,
-            GlassPopupMode.AudioControl, null, [], [], null, audio, onSetVolume, onToggleMute, onClosed);
+            GlassPopupMode.AudioControl, null, [], [], null, audio, 0, onSetVolume, onToggleMute, onClosed);
+
+    public static GlassPopupWindow ShowBrightnessControl(
+        string windowClassName, MonitorDescriptor monitor, int anchorX, int anchorY,
+        Compositor compositor, Direct2DContext d2d, CompositionBrush glassBrush, GlassTheme theme,
+        int brightnessPercent, Action<int> onSetBrightness, Action onClosed) =>
+        new(windowClassName, monitor, anchorX, anchorY, compositor, d2d, glassBrush, theme,
+            GlassPopupMode.BrightnessControl, null, [], [], null, default, brightnessPercent, onSetBrightness, null, onClosed);
 
     public void UpdateAudioSnapshot(AudioSnapshot audio)
     {
-        if (_mode != GlassPopupMode.AudioControl || _disposed) return;
+        if (_mode != GlassPopupMode.AudioControl || _disposed || _isDraggingSlider) return;
         _audio = audio;
         Redraw();
     }
@@ -221,14 +246,13 @@ internal sealed class GlassPopupWindow : IDisposable
             return (cardW, y + 6f);
         }
 
-        if (_mode == GlassPopupMode.AudioControl)
+        if (_mode is GlassPopupMode.AudioControl or GlassPopupMode.BrightnessControl)
         {
-            const float cardW = 276f;
-            const float cardH = 114f;
-            _muteBtnRect = new RectangleF(12f, 36f, 32f, 32f);
-            _sliderTrackRect = new RectangleF(54f, 49f, cardW - 68f, 6f);
-            _sliderHitRect = new RectangleF(50f, 36f, cardW - 60f, 32f);
-            _footerBtnRect = new RectangleF(12f, 76f, cardW - 24f, 28f);
+            // Exact proportions from the user's reference Brightness & Audio Output cards!
+            const float cardW = 286f;
+            const float cardH = 98f;
+            _muteBtnRect = new RectangleF(16f, 13f, 28f, 28f);
+            _pillTrackRect = new RectangleF(16f, 52f, cardW - 32f, 28f);
             return (cardW, cardH);
         }
 
@@ -272,10 +296,18 @@ internal sealed class GlassPopupWindow : IDisposable
         var hoverBg = dark ? new Color4(1f, 1f, 1f, 0.13f) : new Color4(1f, 1f, 1f, 0.52f);
         var sepColor = dark ? new Color4(1f, 1f, 1f, 0.12f) : new Color4(0f, 0f, 0f, 0.10f);
 
+        bool isPillCard = _mode is GlassPopupMode.AudioControl or GlassPopupMode.BrightnessControl;
+        float radius = isPillCard ? 21.5f : 15.5f;
+
         _card.Redraw((dc, w, h) =>
         {
-            using (var backing = dc.CreateSolidColorBrush(dark ? new Color4(0.04f, 0.06f, 0.10f, 0.58f) : new Color4(0.95f, 0.97f, 1f, 0.58f)))
-                dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(1f, 1f, w - 2f, h - 2f), 15.5f, 15.5f), backing);
+            // Sleek dark obsidian-glass backing matching the reference cards
+            Color4 cardBg = dark
+                ? (isPillCard ? new Color4(0.06f, 0.065f, 0.08f, 0.78f) : new Color4(0.04f, 0.06f, 0.10f, 0.58f))
+                : new Color4(0.95f, 0.97f, 1f, 0.68f);
+
+            using (var backing = dc.CreateSolidColorBrush(cardBg))
+                dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(1f, 1f, w - 2f, h - 2f), radius, radius), backing);
 
             switch (_mode)
             {
@@ -286,10 +318,162 @@ internal sealed class GlassPopupWindow : IDisposable
                     DrawBackgroundAppsContent(dc, w, dark, primary, secondary, accent, hoverBg, sepColor);
                     break;
                 case GlassPopupMode.AudioControl:
-                    DrawAudioControlContent(dc, w, dark, primary, secondary, accent, danger, hoverBg, sepColor);
+                    DrawAudioPillCard(dc, w, dark, primary, secondary, danger);
+                    break;
+                case GlassPopupMode.BrightnessControl:
+                    DrawBrightnessPillCard(dc, w, dark, primary, secondary);
                     break;
             }
         });
+    }
+
+    /// <summary>
+    /// Exact visual replica of the reference Brightness card:
+    /// [☀ Brightness       70%]
+    /// [████████████░░░░░░░░░░]  (thick pure-white full-pill bar on charcoal track)
+    /// </summary>
+    private void DrawBrightnessPillCard(ID2D1DeviceContext dc, float w, bool dark, Color4 primary, Color4 secondary)
+    {
+        var iconColor = dark ? new Color4(0.62f, 0.65f, 0.70f, 1f) : secondary;
+        var pctColor = dark ? new Color4(0.62f, 0.65f, 0.70f, 1f) : secondary;
+
+        // Crisp 8-ray Sun icon on top-left
+        float scx = 26f;
+        float scy = 27f;
+        using (var sunBrush = dc.CreateSolidColorBrush(iconColor))
+        {
+            dc.DrawEllipse(new Ellipse(new Vector2(scx, scy), 4.0f, 4.0f), sunBrush, 1.6f);
+            for (int i = 0; i < 8; i++)
+            {
+                float rad = i * MathF.PI / 4f;
+                dc.DrawLine(
+                    new Vector2(scx + MathF.Cos(rad) * 6.4f, scy + MathF.Sin(rad) * 6.4f),
+                    new Vector2(scx + MathF.Cos(rad) * 8.6f, scy + MathF.Sin(rad) * 8.6f),
+                    sunBrush, 1.6f);
+            }
+        }
+
+        // Bold title + silver %
+        using var titleBrush = dc.CreateSolidColorBrush(primary);
+        using var pctBrush = dc.CreateSolidColorBrush(pctColor);
+
+        _cardTitleFont.TextAlignment = TextAlignment.Leading;
+        dc.DrawText("Luminosité", _cardTitleFont, new Vortice.Mathematics.Rect(44f, 14f, 150f, 26f), titleBrush);
+
+        _cardPctFont.TextAlignment = TextAlignment.Trailing;
+        dc.DrawText($"{_brightnessPercent}%", _cardPctFont, new Vortice.Mathematics.Rect(w - 86f, 14f, 70f, 26f), pctBrush);
+
+        // Thick pure-white full-pill bar (exact reference match!)
+        Color4 fillCol = dark ? new Color4(0.95f, 0.96f, 0.98f, 1f) : new Color4(1f, 1f, 1f, 0.96f);
+        DrawThickPillBar(dc, _pillTrackRect, _brightnessPercent / 100f, fillCol, dark);
+    }
+
+    /// <summary>
+    /// Exact visual replica of the reference Audio Output card:
+    /// [(🔊) Haut-parleurs  62%]
+    /// [███████████░░░░░░░░░░░]  (thick #0A84FF Apple Electric Blue full-pill bar on charcoal track)
+    /// </summary>
+    private void DrawAudioPillCard(ID2D1DeviceContext dc, float w, bool dark, Color4 primary, Color4 secondary, Color4 danger)
+    {
+        var iconColor = _audio.IsMuted ? danger : (dark ? new Color4(0.64f, 0.67f, 0.72f, 1f) : secondary);
+        var pctColor = _audio.IsMuted ? danger : (dark ? new Color4(0.62f, 0.65f, 0.70f, 1f) : secondary);
+
+        // Circular dark button around speaker icon (clickable to Mute/Unmute!)
+        float bcx = _muteBtnRect.X + _muteBtnRect.Width * 0.5f;
+        float bcy = _muteBtnRect.Y + _muteBtnRect.Height * 0.5f;
+        Color4 circleBg = dark
+            ? (_muteHovered ? new Color4(1f, 1f, 1f, 0.16f) : new Color4(1f, 1f, 1f, 0.08f))
+            : (_muteHovered ? new Color4(0f, 0f, 0f, 0.14f) : new Color4(0f, 0f, 0f, 0.07f));
+
+        using (var cBrush = dc.CreateSolidColorBrush(circleBg))
+            dc.FillEllipse(new Ellipse(new Vector2(bcx, bcy), 14f, 14f), cBrush);
+
+        // Crisp outlined Speaker glyph inside the circle
+        using (var spkBrush = dc.CreateSolidColorBrush(iconColor))
+        {
+            float sx = bcx - 1.5f;
+            float sy = bcy;
+            using (var cone = _d2d.D2DFactory.CreatePathGeometry())
+            {
+                using (var sink = cone.Open())
+                {
+                    sink.BeginFigure(new Vector2(sx - 5.5f, sy - 2.4f), FigureBegin.Hollow);
+                    sink.AddLine(new Vector2(sx - 2.6f, sy - 2.4f));
+                    sink.AddLine(new Vector2(sx + 1.2f, sy - 5.6f));
+                    sink.AddLine(new Vector2(sx + 1.2f, sy + 5.6f));
+                    sink.AddLine(new Vector2(sx - 2.6f, sy + 2.4f));
+                    sink.AddLine(new Vector2(sx - 5.5f, sy + 2.4f));
+                    sink.EndFigure(FigureEnd.Closed);
+                    sink.Close();
+                }
+                dc.DrawGeometry(cone, spkBrush, 1.35f);
+            }
+
+            if (_audio.IsMuted || _audio.VolumePercent == 0)
+            {
+                dc.DrawLine(new Vector2(sx + 3.8f, sy - 2.6f), new Vector2(sx + 7.8f, sy + 2.6f), spkBrush, 1.4f);
+                dc.DrawLine(new Vector2(sx + 7.8f, sy - 2.6f), new Vector2(sx + 3.8f, sy + 2.6f), spkBrush, 1.4f);
+            }
+            else
+            {
+                dc.DrawLine(new Vector2(sx + 4.0f, sy - 2.5f), new Vector2(sx + 4.0f, sy + 2.5f), spkBrush, 1.35f);
+                if (_audio.VolumePercent >= 45)
+                    dc.DrawLine(new Vector2(sx + 6.6f, sy - 4.2f), new Vector2(sx + 6.6f, sy + 4.2f), spkBrush, 1.35f);
+            }
+        }
+
+        // Bold title + silver %
+        using var titleBrush = dc.CreateSolidColorBrush(primary);
+        using var pctBrush = dc.CreateSolidColorBrush(pctColor);
+
+        _cardTitleFont.TextAlignment = TextAlignment.Leading;
+        dc.DrawText("Haut-parleurs", _cardTitleFont, new Vortice.Mathematics.Rect(52f, 14f, 150f, 26f), titleBrush);
+
+        _cardPctFont.TextAlignment = TextAlignment.Trailing;
+        string pctTxt = _audio.IsMuted ? "Muet" : $"{_audio.VolumePercent}%";
+        dc.DrawText(pctTxt, _cardPctFont, new Vortice.Mathematics.Rect(w - 86f, 14f, 70f, 26f), pctBrush);
+
+        // Thick Apple Electric Blue (#0A84FF) full-pill bar (exact reference match!)
+        float frac = _audio.IsMuted ? 0f : _audio.VolumePercent / 100f;
+        Color4 blueFill = _audio.IsMuted
+            ? new Color4(0.45f, 0.48f, 0.54f, 0.85f)
+            : new Color4(0.04f, 0.52f, 1.00f, 1.00f); // #0A84FF
+        DrawThickPillBar(dc, _pillTrackRect, frac, blueFill, dark);
+    }
+
+    private void DrawThickPillBar(ID2D1DeviceContext dc, RectangleF track, float fraction, Color4 fillColor, bool dark)
+    {
+        float r = track.Height * 0.5f;
+        fraction = Math.Clamp(fraction, 0f, 1f);
+
+        // Dark charcoal track (#2B2D33)
+        Color4 trackCol = dark
+            ? (_sliderHovered || _isDraggingSlider ? new Color4(0.22f, 0.23f, 0.26f, 0.96f) : new Color4(0.18f, 0.19f, 0.22f, 0.95f))
+            : new Color4(0.80f, 0.84f, 0.90f, 0.92f);
+
+        using var clipGeo = _d2d.D2DFactory.CreateRoundedRectangleGeometry(new RoundedRectangle(track, r, r));
+        using (var trackBrush = dc.CreateSolidColorBrush(trackCol))
+            dc.FillGeometry(clipGeo, trackBrush);
+
+        if (fraction > 0.004f)
+        {
+            var lp = new LayerParameters1
+            {
+                ContentBounds = new Vortice.RawRectF(track.X, track.Y, track.Right, track.Bottom),
+                GeometricMask = clipGeo,
+                MaskAntialiasMode = AntialiasMode.PerPrimitive,
+                MaskTransform = Matrix3x2.Identity,
+                Opacity = 1.0f,
+                LayerOptions = LayerOptions1.None
+            };
+            dc.PushLayer(lp, null!);
+
+            float fillW = track.Width * fraction;
+            using var fillBrush = dc.CreateSolidColorBrush(fillColor);
+            dc.FillRectangle(new Vortice.RawRectF(track.X, track.Y, track.X + fillW, track.Bottom), fillBrush);
+
+            dc.PopLayer();
+        }
     }
 
     private void DrawMenuContent(
@@ -357,107 +541,6 @@ internal sealed class GlassPopupWindow : IDisposable
 
             y += 32f;
         }
-    }
-
-    private void DrawAudioControlContent(
-        ID2D1DeviceContext dc, float w, bool dark,
-        Color4 primary, Color4 secondary, Color4 accent, Color4 danger, Color4 hoverBg, Color4 sepColor)
-    {
-        using var primaryBrush = dc.CreateSolidColorBrush(primary);
-        using var secondaryBrush = dc.CreateSolidColorBrush(secondary);
-        using var accentBrush = dc.CreateSolidColorBrush(accent);
-        using var dangerBrush = dc.CreateSolidColorBrush(danger);
-        using var hoverBrush = dc.CreateSolidColorBrush(hoverBg);
-        using var tileBg = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.07f) : new Color4(1f, 1f, 1f, 0.40f));
-        using var tileRim = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.16f) : new Color4(0f, 0f, 0f, 0.10f));
-        using var sepBrush = dc.CreateSolidColorBrush(sepColor);
-
-        // Header: "Volume système" + big live %
-        _headerFont.TextAlignment = TextAlignment.Leading;
-        dc.DrawText("Volume système", _headerFont, new Vortice.Mathematics.Rect(14f, 10f, 160f, 20f), primaryBrush);
-
-        _headerFont.TextAlignment = TextAlignment.Trailing;
-        string pctLabel = _audio.IsMuted ? "Muet" : $"{_audio.VolumePercent}%";
-        dc.DrawText(pctLabel, _headerFont, new Vortice.Mathematics.Rect(w - 74f, 10f, 60f, 20f), _audio.IsMuted ? dangerBrush : accentBrush);
-
-        // Mute / Unmute squircle button
-        var muteRr = new RoundedRectangle(_muteBtnRect, 10f, 10f);
-        dc.FillRoundedRectangle(muteRr, _muteHovered ? hoverBrush : tileBg);
-        dc.DrawRoundedRectangle(muteRr, tileRim, 0.85f);
-
-        float scx = _muteBtnRect.X + _muteBtnRect.Width * 0.5f - 1.5f;
-        float scy = _muteBtnRect.Y + _muteBtnRect.Height * 0.5f;
-        using (var spkBrush = dc.CreateSolidColorBrush(_audio.IsMuted ? danger : primary))
-        {
-            using (var cone = _d2d.D2DFactory.CreatePathGeometry())
-            {
-                using (var sink = cone.Open())
-                {
-                    sink.BeginFigure(new Vector2(scx - 6f, scy - 2.6f), FigureBegin.Filled);
-                    sink.AddLine(new Vector2(scx - 3f, scy - 2.6f));
-                    sink.AddLine(new Vector2(scx + 0.8f, scy - 5.8f));
-                    sink.AddLine(new Vector2(scx + 0.8f, scy + 5.8f));
-                    sink.AddLine(new Vector2(scx - 3f, scy + 2.6f));
-                    sink.AddLine(new Vector2(scx - 6f, scy + 2.6f));
-                    sink.EndFigure(FigureEnd.Closed);
-                    sink.Close();
-                }
-                dc.FillGeometry(cone, spkBrush);
-            }
-
-            if (_audio.IsMuted || _audio.VolumePercent == 0)
-            {
-                dc.DrawLine(new Vector2(scx + 3.2f, scy - 2.8f), new Vector2(scx + 7.5f, scy + 2.8f), spkBrush, 1.5f);
-                dc.DrawLine(new Vector2(scx + 7.5f, scy - 2.8f), new Vector2(scx + 3.2f, scy + 2.8f), spkBrush, 1.5f);
-            }
-            else
-            {
-                dc.DrawLine(new Vector2(scx + 3.6f, scy - 2.6f), new Vector2(scx + 3.6f, scy + 2.6f), spkBrush, 1.4f);
-                if (_audio.VolumePercent >= 45)
-                    dc.DrawLine(new Vector2(scx + 6.4f, scy - 4.4f), new Vector2(scx + 6.4f, scy + 4.4f), spkBrush, 1.4f);
-            }
-        }
-
-        // Draggable Liquid Glass Slider Track
-        float frac = _audio.IsMuted ? 0f : Math.Clamp(_audio.VolumePercent / 100f, 0f, 1f);
-        float trackR = _sliderTrackRect.Height * 0.5f;
-        using (var trackBg = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.16f) : new Color4(0f, 0f, 0f, 0.14f)))
-            dc.FillRoundedRectangle(new RoundedRectangle(_sliderTrackRect, trackR, trackR), trackBg);
-
-        float fillW = MathF.Max(_sliderTrackRect.Height, _sliderTrackRect.Width * frac);
-        if (frac > 0.005f)
-        {
-            GradientStop[] grad =
-            [
-                new GradientStop(0f, new Color4(0.14f, 0.56f, 0.98f, 1f)),
-                new GradientStop(1f, accent)
-            ];
-            using var sc = dc.CreateGradientStopCollection(grad);
-            using var fillBrush = dc.CreateLinearGradientBrush(
-                new LinearGradientBrushProperties(new Vector2(_sliderTrackRect.X, 0), new Vector2(_sliderTrackRect.Right, 0)), sc);
-            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(_sliderTrackRect.X, _sliderTrackRect.Y, fillW, _sliderTrackRect.Height), trackR, trackR), fillBrush);
-        }
-
-        // Glowing slider thumb knob
-        float thumbX = _sliderTrackRect.X + _sliderTrackRect.Width * frac;
-        float thumbY = _sliderTrackRect.Y + _sliderTrackRect.Height * 0.5f;
-        float thumbR = (_isDraggingSlider || _sliderHovered) ? 8.0f : 6.8f;
-
-        using (var shadow = dc.CreateSolidColorBrush(new Color4(0f, 0f, 0f, 0.35f)))
-            dc.FillEllipse(new Ellipse(new Vector2(thumbX, thumbY + 1.5f), thumbR + 0.5f, thumbR + 0.5f), shadow);
-        using (var knob = dc.CreateSolidColorBrush(new Color4(0.98f, 0.99f, 1f, 1f)))
-            dc.FillEllipse(new Ellipse(new Vector2(thumbX, thumbY), thumbR, thumbR), knob);
-        using (var ring = dc.CreateSolidColorBrush(_audio.IsMuted ? danger : accent))
-            dc.DrawEllipse(new Ellipse(new Vector2(thumbX, thumbY), thumbR, thumbR), ring, 1.4f);
-
-        // Footer: Open Windows Volume Mixer
-        dc.DrawLine(new Vector2(12f, _footerBtnRect.Y - 5f), new Vector2(w - 12f, _footerBtnRect.Y - 5f), sepBrush, 0.85f);
-        var fRr = new RoundedRectangle(_footerBtnRect, 9f, 9f);
-        dc.FillRoundedRectangle(fRr, _footerHovered ? hoverBrush : tileBg);
-        dc.DrawRoundedRectangle(fRr, tileRim, 0.8f);
-
-        _itemFont.TextAlignment = TextAlignment.Center;
-        dc.DrawText("⚙  Mixeur de volume Windows", _itemFont, new Vortice.Mathematics.Rect(_footerBtnRect.X, _footerBtnRect.Y, _footerBtnRect.Width, _footerBtnRect.Height), primaryBrush);
     }
 
     private void DrawBackgroundAppsContent(
@@ -545,7 +628,7 @@ internal sealed class GlassPopupWindow : IDisposable
                 int mx = (short)(lParam & 0xFFFF);
                 int my = (short)((lParam >> 16) & 0xFFFF);
                 if (_isDraggingSlider)
-                    UpdateVolumeFromClientX(mx);
+                    UpdateSliderFromClientX(mx);
                 else
                     UpdateHover(mx, my);
                 return 0;
@@ -563,17 +646,18 @@ internal sealed class GlassPopupWindow : IDisposable
                 return 0;
 
             case HostWin32.WM_LBUTTONDOWN:
-                if (_mode == GlassPopupMode.AudioControl)
+                if (_mode is GlassPopupMode.AudioControl or GlassPopupMode.BrightnessControl)
                 {
                     int dx = (short)(lParam & 0xFFFF);
                     int dy = (short)((lParam >> 16) & 0xFFFF);
                     float lx = dx / _dpiScale - PadDip;
                     float ly = dy / _dpiScale - PadDip;
-                    if (_sliderHitRect.Contains(lx, ly))
+                    var hit = new RectangleF(_pillTrackRect.X - 4f, _pillTrackRect.Y - 6f, _pillTrackRect.Width + 8f, _pillTrackRect.Height + 12f);
+                    if (hit.Contains(lx, ly))
                     {
                         _isDraggingSlider = true;
                         HostWin32.SetCapture(Hwnd);
-                        UpdateVolumeFromClientX(dx);
+                        UpdateSliderFromClientX(dx);
                     }
                 }
                 return 0;
@@ -585,18 +669,35 @@ internal sealed class GlassPopupWindow : IDisposable
                 {
                     _isDraggingSlider = false;
                     HostWin32.ReleaseCapture();
-                    UpdateVolumeFromClientX(ux);
+                    UpdateSliderFromClientX(ux);
                     return 0;
                 }
                 HandleClick(ux, uy);
                 return 0;
 
-            case HostWin32.WM_MOUSEWHEEL:
+            case HostWin32.WM_RBUTTONUP:
                 if (_mode == GlassPopupMode.AudioControl)
                 {
-                    short delta = (short)((wParam >> 16) & 0xFFFF);
+                    Close();
+                    ShellActions.OpenSettingsUri("ms-settings:apps-volume");
+                }
+                return 0;
+
+            case HostWin32.WM_MOUSEWHEEL:
+                short delta = (short)((wParam >> 16) & 0xFFFF);
+                if (_mode == GlassPopupMode.AudioControl)
+                {
                     int next = Math.Clamp(_audio.VolumePercent + (delta > 0 ? 4 : -4), 0, 100);
-                    _onSetVolume?.Invoke(next);
+                    _audio = new AudioSnapshot(next, false, true);
+                    _onSliderValueChanged?.Invoke(next);
+                    Redraw();
+                }
+                else if (_mode == GlassPopupMode.BrightnessControl)
+                {
+                    int next = Math.Clamp(_brightnessPercent + (delta > 0 ? 5 : -5), 0, 100);
+                    _brightnessPercent = next;
+                    _onSliderValueChanged?.Invoke(next);
+                    Redraw();
                 }
                 return 0;
         }
@@ -604,13 +705,18 @@ internal sealed class GlassPopupWindow : IDisposable
         return HostWin32.DefWindowProcW(Hwnd, msg, wParam, lParam);
     }
 
-    private void UpdateVolumeFromClientX(int clientX)
+    private void UpdateSliderFromClientX(int clientX)
     {
         float lx = clientX / _dpiScale - PadDip;
-        float frac = Math.Clamp((lx - _sliderTrackRect.X) / _sliderTrackRect.Width, 0f, 1f);
+        float frac = Math.Clamp((lx - _pillTrackRect.X) / _pillTrackRect.Width, 0f, 1f);
         int pct = (int)MathF.Round(frac * 100f);
-        _audio = new AudioSnapshot(pct, pct == 0 && _audio.IsMuted, true);
-        _onSetVolume?.Invoke(pct);
+
+        if (_mode == GlassPopupMode.AudioControl)
+            _audio = new AudioSnapshot(pct, pct == 0 && _audio.IsMuted, true);
+        else if (_mode == GlassPopupMode.BrightnessControl)
+            _brightnessPercent = pct;
+
+        _onSliderValueChanged?.Invoke(pct);
         Redraw();
     }
 
@@ -619,16 +725,14 @@ internal sealed class GlassPopupWindow : IDisposable
         float localX = clientX / _dpiScale - PadDip;
         float localY = clientY / _dpiScale - PadDip;
 
-        if (_mode == GlassPopupMode.AudioControl)
+        if (_mode is GlassPopupMode.AudioControl or GlassPopupMode.BrightnessControl)
         {
-            bool nextMute = _muteBtnRect.Contains(localX, localY);
-            bool nextSlider = _sliderHitRect.Contains(localX, localY);
-            bool nextFoot = _footerBtnRect.Contains(localX, localY);
-            if (nextMute != _muteHovered || nextSlider != _sliderHovered || nextFoot != _footerHovered)
+            bool nextMute = _mode == GlassPopupMode.AudioControl && _muteBtnRect.Contains(localX, localY);
+            bool nextSlider = _pillTrackRect.Contains(localX, localY);
+            if (nextMute != _muteHovered || nextSlider != _sliderHovered)
             {
                 _muteHovered = nextMute;
                 _sliderHovered = nextSlider;
-                _footerHovered = nextFoot;
                 Redraw();
             }
             return;
@@ -661,18 +765,12 @@ internal sealed class GlassPopupWindow : IDisposable
         if (_mode == GlassPopupMode.AudioControl)
         {
             if (_muteHovered)
-            {
                 _onToggleMute?.Invoke();
-                return;
-            }
-            if (_footerHovered)
-            {
-                Close();
-                ShellActions.OpenSettingsUri("ms-settings:apps-volume");
-                return;
-            }
             return;
         }
+
+        if (_mode == GlassPopupMode.BrightnessControl)
+            return;
 
         if (_mode == GlassPopupMode.Menu)
         {
@@ -722,6 +820,8 @@ internal sealed class GlassPopupWindow : IDisposable
         _itemFont.Dispose();
         _subFont.Dispose();
         _headerFont.Dispose();
+        _cardTitleFont.Dispose();
+        _cardPctFont.Dispose();
         HostWin32.DestroyWindow(Hwnd);
     }
 }

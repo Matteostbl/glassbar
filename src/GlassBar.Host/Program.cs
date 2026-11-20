@@ -31,6 +31,7 @@ internal static class Program
     private static GeminiUsageProvider? _geminiProvider;
     private static MediaSessionProvider? _mediaProvider;
     private static CoreAudioProvider? _audioProvider;
+    private static MonitorBrightnessProvider? _brightnessProvider;
     private static NetworkStatusProvider? _networkProvider;
     private static GlassPopupWindow? _activePopup;
     private static uint _taskbarCreatedMsg;
@@ -76,6 +77,7 @@ internal static class Program
             _bgAppsScanner = new BackgroundAppsScanner();
             _geminiProvider = new GeminiUsageProvider();
             _audioProvider = new CoreAudioProvider();
+            _brightnessProvider = new MonitorBrightnessProvider();
             _networkProvider = new NetworkStatusProvider();
             _mediaProvider = new MediaSessionProvider();
             _mediaProvider.MediaChanged += () =>
@@ -214,6 +216,7 @@ internal static class Program
                 onShowAppContextMenu: ShowAppContextMenu,
                 onShowBackgroundApps: ShowBackgroundAppsFlyout,
                 onShowAudioFlyout: ShowAudioFlyout,
+                onShowBrightnessFlyout: ShowBrightnessFlyout,
                 onToggleTheme: ToggleTheme,
                 onOpenGeminiDashboard: () => _geminiProvider?.OpenDashboard(),
                 onAdjustGeminiPercent: delta =>
@@ -236,7 +239,8 @@ internal static class Program
                 {
                     _audioProvider?.ToggleMute();
                     PushWidgetSnapshots();
-                });
+                },
+                onBrightnessScroll: (hMon, delta) => _brightnessProvider?.AdjustBrightness(hMon, delta));
 
             WindowsByHwnd[bar.Hwnd] = bar;
 
@@ -246,6 +250,8 @@ internal static class Program
                 _taskbarController?.RegisterMonitorReservation(monitor, bar.Hwnd, bar.ReservedBottomHeightPx, HostWin32.WM_APP_APPBAR_CALLBACK);
             }
         }
+
+        _brightnessProvider?.PrimeMonitorsAsync(monitors.Select(m => m.Handle));
 
         if (_windowTracker is not null)
             OnWindowsChanged();
@@ -326,6 +332,30 @@ internal static class Program
                 _audioProvider.ToggleMute();
                 PushWidgetSnapshots();
             },
+            onClosed: () => _activePopup = null);
+    }
+
+    private static void ShowBrightnessFlyout(GlassBarWindow sourceBar, int anchorX, int anchorY)
+    {
+        if (_compositor is null || _d2d is null || _sharedGlassBrush is null || _brightnessProvider is null)
+            return;
+
+        CloseActivePopup();
+
+        nint hMon = sourceBar.Monitor.Handle;
+        int current = _brightnessProvider.GetBrightness(hMon);
+
+        _activePopup = GlassPopupWindow.ShowBrightnessControl(
+            WindowClassName,
+            sourceBar.Monitor,
+            anchorX,
+            anchorY,
+            _compositor,
+            _d2d,
+            _sharedGlassBrush,
+            _activeTheme,
+            current,
+            onSetBrightness: pct => _brightnessProvider.SetBrightness(hMon, pct),
             onClosed: () => _activePopup = null);
     }
 
@@ -537,6 +567,7 @@ internal static class Program
         _windowTracker?.Dispose();
         _mediaProvider?.Dispose();
         _audioProvider?.Dispose();
+        _brightnessProvider?.Dispose();
         _bgAppsScanner?.Dispose();
         _taskbarController?.Dispose();
 
