@@ -170,6 +170,7 @@ internal sealed class GlassBarWindow : IDisposable
             NativeWin32.WS_EX_TOOLWINDOW |
             NativeWin32.WS_EX_NOACTIVATE |
             NativeWin32.WS_EX_NOREDIRECTIONBITMAP |
+            NativeWin32.WS_EX_LAYERED |
             NativeWin32.WS_EX_TRANSPARENT;
 
         uint style = NativeWin32.WS_POPUP | NativeWin32.WS_VISIBLE;
@@ -1138,10 +1139,12 @@ internal sealed class GlassBarWindow : IDisposable
     {
         _isClickThrough = clickThrough;
         nint exStyle = NativeWin32.GetWindowLongPtr(Hwnd, NativeWin32.GWL_EXSTYLE);
+        // CRITICAL Win32 rule: WS_EX_TRANSPARENT only passes clicks through to other processes when WS_EX_LAYERED is also set!
+        nint clickThroughMask = (nint)(NativeWin32.WS_EX_LAYERED | NativeWin32.WS_EX_TRANSPARENT);
         if (clickThrough)
-            exStyle |= (nint)NativeWin32.WS_EX_TRANSPARENT;
+            exStyle |= clickThroughMask;
         else
-            exStyle &= ~(nint)NativeWin32.WS_EX_TRANSPARENT;
+            exStyle &= ~clickThroughMask;
         NativeWin32.SetWindowLongPtr(Hwnd, NativeWin32.GWL_EXSTYLE, exStyle);
     }
 
