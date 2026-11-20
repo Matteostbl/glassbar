@@ -118,6 +118,7 @@ public static unsafe class D2D1EffectBridge
         private static readonly nint GraphicsEffectVtable;
         private static readonly nint GraphicsEffectSourceVtable;
         private static readonly nint D2D1InteropVtable;
+        private static readonly ComInterfaceEntry* Entries;
 
         static EffectComWrappers()
         {
@@ -160,19 +161,14 @@ public static unsafe class D2D1EffectBridge
             d2d[7] = (nint)(delegate* unmanaged[Stdcall]<nint, uint, nint*, int>)&GetSource;
             d2d[8] = (nint)(delegate* unmanaged[Stdcall]<nint, uint*, int>)&GetSourceCount;
             D2D1InteropVtable = (nint)d2d;
-        }
 
-        private static readonly ComInterfaceEntry* Entries = CreateEntries();
-
-        private static ComInterfaceEntry* CreateEntries()
-        {
             var e = (ComInterfaceEntry*)RuntimeHelpers.AllocateTypeAssociatedMemory(
                 typeof(EffectComWrappers), sizeof(ComInterfaceEntry) * 4);
             e[0] = new ComInterfaceEntry { IID = IID_IGraphicsEffect, Vtable = GraphicsEffectVtable };
             e[1] = new ComInterfaceEntry { IID = IID_IGraphicsEffectSource, Vtable = GraphicsEffectSourceVtable };
             e[2] = new ComInterfaceEntry { IID = IID_IGraphicsEffectD2D1Interop, Vtable = D2D1InteropVtable };
             e[3] = new ComInterfaceEntry { IID = IID_IInspectable, Vtable = InspectableVtable };
-            return e;
+            Entries = e;
         }
 
         protected override ComInterfaceEntry* ComputeVtables(object obj, CreateComInterfaceFlags flags, out int count)

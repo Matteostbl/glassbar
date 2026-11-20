@@ -101,7 +101,7 @@ internal static class Program
         }
         catch (Exception ex)
         {
-            Log(logPath, $"WARN: Custom D2D1 effect brush fallback triggered ({ex.Message}). Using HostBackdropBrush.");
+            Log(logPath, $"WARN: Custom D2D1 effect brush fallback triggered ({ex}). Using HostBackdropBrush.");
             return compositor.CreateHostBackdropBrush();
         }
     }
