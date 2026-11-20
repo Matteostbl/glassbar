@@ -97,10 +97,9 @@ internal sealed class GlassBarWindow : IDisposable
     private RectangleF _mediaRect;
     private bool _showMedia;
     private RectangleF _bgAppsRect;
-    private RectangleF _systemRect;
-    private RectangleF _networkSubRect;
-    private RectangleF _brightnessSubRect;
-    private RectangleF _volumeSubRect;
+    private RectangleF _networkRect;
+    private RectangleF _brightnessRect;
+    private RectangleF _volumeRect;
     private bool _showSystem;
     private RectangleF _clockRect;
     private bool _showClock;
@@ -363,9 +362,10 @@ internal sealed class GlassBarWindow : IDisposable
         float startW = tileH;
         float geminiW = compact ? 186f : 210f;
         float mediaW = compact ? 172f : 196f;
-        float bgAppsW = compact ? 28f : 34f;
-        float systemW = isNarrow ? 96f : (compact ? 112f : 126f);
-        float clockW = isNarrow ? 92f : (compact ? 132f : 148f);
+        float circleBtnSize = tileH - 4f; // Crisp standalone iOS Control Center circular glass buttons
+        float circlePadY = tilePadY + 2f;
+        float circleGap = compact ? 5f : 6f;
+        float clockW = isNarrow ? 92f : (compact ? 128f : 142f);
         float dividerSpace = 14f;
         float appSlotW = compact ? 38f : _theme.Layout.IconSlotWidth;
         float appGap = compact ? 3f : _theme.Layout.IconSlotGap;
@@ -376,11 +376,11 @@ internal sealed class GlassBarWindow : IDisposable
         _showClock = _settings.ShowClockWidget;
 
         bool anyRightItem = _showGemini || _showMedia || _showSystem || _showClock;
-        float fixedWidth = padX * 2f + startW + gap + bgAppsW;
+        float fixedWidth = padX * 2f + startW + gap + circleBtnSize + circleGap;
         if (_showGemini) fixedWidth += geminiW + gap;
         if (_showMedia) fixedWidth += mediaW + gap;
-        if (_showSystem) fixedWidth += systemW + gap;
-        if (_showClock) fixedWidth += clockW + gap;
+        if (_showSystem) fixedWidth += (circleBtnSize + circleGap) * 3f;
+        if (_showClock) fixedWidth += clockW;
         if (anyRightItem) fixedWidth += dividerSpace;
 
         float remainingForApps = MathF.Max(appSlotW, maxDockW - fixedWidth - gap);
@@ -434,24 +434,24 @@ internal sealed class GlassBarWindow : IDisposable
             cursor += mediaW + gap;
         }
 
-        // Background Apps Tray Flyout button (^)
-        _bgAppsRect = new RectangleF(cursor, tilePadY, bgAppsW, tileH);
-        _zones.Add(new HitZone("bgapps", cursor, tilePadY, bgAppsW, tileH));
-        cursor += bgAppsW + gap;
+        // Standalone iOS-style circular glass buttons: (^)  (Net)  (Sun)  (Vol)
+        _bgAppsRect = new RectangleF(cursor, circlePadY, circleBtnSize, circleBtnSize);
+        _zones.Add(new HitZone("bgapps", _bgAppsRect.X, _bgAppsRect.Y, _bgAppsRect.Width, _bgAppsRect.Height));
+        cursor += circleBtnSize + circleGap;
 
-        // Network + Brightness + Volume Control Pill
         if (_showSystem)
         {
-            _systemRect = new RectangleF(cursor, tilePadY, systemW, tileH);
-            float netW = isNarrow ? 28f : 32f;
-            float brightW = isNarrow ? 28f : 32f;
-            _networkSubRect = new RectangleF(cursor, tilePadY, netW, tileH);
-            _brightnessSubRect = new RectangleF(cursor + netW, tilePadY, brightW, tileH);
-            _volumeSubRect = new RectangleF(cursor + netW + brightW, tilePadY, systemW - netW - brightW, tileH);
-            _zones.Add(new HitZone("network", _networkSubRect.X, _networkSubRect.Y, _networkSubRect.Width, _networkSubRect.Height));
-            _zones.Add(new HitZone("brightness", _brightnessSubRect.X, _brightnessSubRect.Y, _brightnessSubRect.Width, _brightnessSubRect.Height));
-            _zones.Add(new HitZone("volume", _volumeSubRect.X, _volumeSubRect.Y, _volumeSubRect.Width, _volumeSubRect.Height));
-            cursor += systemW + gap;
+            _networkRect = new RectangleF(cursor, circlePadY, circleBtnSize, circleBtnSize);
+            _zones.Add(new HitZone("network", _networkRect.X, _networkRect.Y, _networkRect.Width, _networkRect.Height));
+            cursor += circleBtnSize + circleGap;
+
+            _brightnessRect = new RectangleF(cursor, circlePadY, circleBtnSize, circleBtnSize);
+            _zones.Add(new HitZone("brightness", _brightnessRect.X, _brightnessRect.Y, _brightnessRect.Width, _brightnessRect.Height));
+            cursor += circleBtnSize + circleGap;
+
+            _volumeRect = new RectangleF(cursor, circlePadY, circleBtnSize, circleBtnSize);
+            _zones.Add(new HitZone("volume", _volumeRect.X, _volumeRect.Y, _volumeRect.Width, _volumeRect.Height));
+            cursor += circleBtnSize + gap;
         }
 
         // Date & Clock anchored at far right
@@ -461,7 +461,7 @@ internal sealed class GlassBarWindow : IDisposable
             _zones.Add(new HitZone("clock", cursor, tilePadY, clockW, tileH));
         }
 
-        float exactRight = _showClock ? _clockRect.Right : (_showSystem ? _systemRect.Right : _bgAppsRect.Right);
+        float exactRight = _showClock ? _clockRect.Right : (_showSystem ? _volumeRect.Right : _bgAppsRect.Right);
         float totalDockW = exactRight + padX;
         float dockX = (_barWidthDip - totalDockW) * 0.5f;
         float dockY = ShadowPadTopDip;
@@ -510,10 +510,14 @@ internal sealed class GlassBarWindow : IDisposable
             if (_showMedia)
                 DrawMediaOrCalendarCard(dc, _mediaRect, tileRadius, dark, primary, secondary);
 
-            DrawBgAppsChevronTile(dc, _bgAppsRect, tileRadius, dark, primary, accent);
+            DrawBgAppsCircleButton(dc, _bgAppsRect, dark, primary, accent);
 
             if (_showSystem)
-                DrawSystemNetworkAudioTile(dc, _systemRect, tileRadius, dark, primary, secondary, accent);
+            {
+                DrawNetworkCircleButton(dc, _networkRect, dark, primary, accent);
+                DrawBrightnessCircleButton(dc, _brightnessRect, dark, primary, accent);
+                DrawVolumeCircleButton(dc, _volumeRect, dark, primary, accent);
+            }
 
             if (_showClock)
                 DrawDateClockCard(dc, _clockRect, tileRadius, dark, primary, secondary);
@@ -878,139 +882,142 @@ internal sealed class GlassBarWindow : IDisposable
         dc.DrawText(subtitle, _regular10, new Vortice.Mathematics.Rect(textX, line2Y, textW, 15f), sBrush);
     }
 
-    private void DrawBgAppsChevronTile(ID2D1DeviceContext dc, RectangleF r, float radius, bool dark, Color4 primary, Color4 accent)
+    private static void DrawCircularQuickToggle(ID2D1DeviceContext dc, RectangleF r, bool dark, bool hovered, bool activeBlue = false, bool alertRed = false)
+    {
+        float cx = r.X + r.Width * 0.5f;
+        float cy = r.Y + r.Height * 0.5f;
+        float rad = MathF.Min(r.Width, r.Height) * 0.5f - 0.5f;
+
+        Color4 fill;
+        Color4 rim;
+        if (alertRed)
+        {
+            fill = new Color4(0.96f, 0.30f, 0.30f, hovered ? 0.24f : 0.16f);
+            rim = new Color4(1.00f, 0.38f, 0.36f, hovered ? 0.65f : 0.45f);
+        }
+        else if (activeBlue)
+        {
+            // Exact iOS / Control Center translucent blue glow pill from reference!
+            fill = new Color4(0.04f, 0.46f, 0.96f, hovered ? 0.30f : 0.20f);
+            rim = new Color4(0.14f, 0.62f, 1.00f, hovered ? 0.78f : 0.56f);
+        }
+        else
+        {
+            fill = dark
+                ? new Color4(1f, 1f, 1f, hovered ? 0.15f : 0.075f)
+                : new Color4(1f, 1f, 1f, hovered ? 0.55f : 0.32f);
+            rim = dark
+                ? new Color4(1f, 1f, 1f, hovered ? 0.28f : 0.14f)
+                : new Color4(1f, 1f, 1f, hovered ? 0.68f : 0.42f);
+        }
+
+        using var bgBrush = dc.CreateSolidColorBrush(fill);
+        using var rimBrush = dc.CreateSolidColorBrush(rim);
+        var ellipse = new Ellipse(new Vector2(cx, cy), rad, rad);
+        dc.FillEllipse(ellipse, bgBrush);
+        dc.DrawEllipse(ellipse, rimBrush, 0.9f);
+    }
+
+    private void DrawBgAppsCircleButton(ID2D1DeviceContext dc, RectangleF r, bool dark, Color4 primary, Color4 accent)
     {
         bool hovered = _hoveredZoneId == "bgapps";
-        DrawGlassTile(dc, r, radius, dark, hovered, emphasize: false);
+        DrawCircularQuickToggle(dc, r, dark, hovered);
 
         float cx = r.X + r.Width * 0.5f;
         float cy = r.Y + r.Height * 0.5f;
         using var brush = dc.CreateSolidColorBrush(hovered ? accent : primary);
-        dc.DrawLine(new Vector2(cx - 4.5f, cy + 2f), new Vector2(cx, cy - 2.5f), brush, 1.6f);
-        dc.DrawLine(new Vector2(cx, cy - 2.5f), new Vector2(cx + 4.5f, cy + 2f), brush, 1.6f);
+        dc.DrawLine(new Vector2(cx - 4.2f, cy + 1.8f), new Vector2(cx, cy - 2.4f), brush, 1.55f);
+        dc.DrawLine(new Vector2(cx, cy - 2.4f), new Vector2(cx + 4.2f, cy + 1.8f), brush, 1.55f);
     }
 
-    private void DrawSystemNetworkAudioTile(ID2D1DeviceContext dc, RectangleF r, float radius, bool dark, Color4 primary, Color4 secondary, Color4 accent)
+    private void DrawNetworkCircleButton(ID2D1DeviceContext dc, RectangleF r, bool dark, Color4 primary, Color4 accent)
     {
-        bool netHover = _hoveredZoneId == "network";
-        bool brightHover = _hoveredZoneId == "brightness";
-        bool volHover = _hoveredZoneId == "volume";
-        DrawGlassTile(dc, r, radius, dark, netHover || brightHover || volHover, emphasize: true);
+        bool hovered = _hoveredZoneId == "network";
+        bool connected = _network.IsConnected;
+        DrawCircularQuickToggle(dc, r, dark, hovered, activeBlue: connected, alertRed: !connected);
 
-        var subHoverFill = dark ? new Color4(1f, 1f, 1f, 0.10f) : new Color4(1f, 1f, 1f, 0.45f);
-        var danger = new Color4(1.00f, 0.36f, 0.34f, 1f);
-        var divCol = dark ? new Color4(1f, 1f, 1f, 0.10f) : new Color4(0f, 0f, 0f, 0.09f);
+        float ncx = r.X + r.Width * 0.5f;
+        float ncy = r.Y + r.Height * 0.5f;
+        Color4 iconCol = !connected
+            ? new Color4(1.00f, 0.42f, 0.40f, 1f)
+            : new Color4(0.22f, 0.70f, 1.00f, 1f);
 
-        // 1. Network sub-zone
-        if (netHover)
+        using var netBrush = dc.CreateSolidColorBrush(iconCol);
+        if (_network.Kind == NetworkKind.Ethernet)
         {
-            using var hb = dc.CreateSolidColorBrush(subHoverFill);
-            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(_networkSubRect.X + 3f, _networkSubRect.Y + 4f, _networkSubRect.Width - 4f, _networkSubRect.Height - 8f), 10f, 10f), hb);
+            dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(ncx - 6f, ncy - 5.5f, 12f, 8.5f), 1.8f, 1.8f), netBrush, 1.4f);
+            dc.DrawLine(new Vector2(ncx, ncy + 3f), new Vector2(ncx, ncy + 6f), netBrush, 1.4f);
+            dc.DrawLine(new Vector2(ncx - 4f, ncy + 6f), new Vector2(ncx + 4f, ncy + 6f), netBrush, 1.4f);
+        }
+        else if (_network.Kind == NetworkKind.Wifi)
+        {
+            dc.FillEllipse(new Ellipse(new Vector2(ncx, ncy + 4.5f), 1.5f, 1.5f), netBrush);
+            DrawWifiArc(dc, ncx, ncy + 4.5f, 4.4f, netBrush);
+            DrawWifiArc(dc, ncx, ncy + 4.5f, 7.9f, netBrush);
+        }
+        else
+        {
+            dc.DrawEllipse(new Ellipse(new Vector2(ncx, ncy), 5.6f, 5.6f), netBrush, 1.4f);
+            dc.DrawLine(new Vector2(ncx - 4.8f, ncy - 4.8f), new Vector2(ncx + 4.8f, ncy + 4.8f), netBrush, 1.4f);
+        }
+    }
+
+    private void DrawBrightnessCircleButton(ID2D1DeviceContext dc, RectangleF r, bool dark, Color4 primary, Color4 accent)
+    {
+        bool hovered = _hoveredZoneId == "brightness";
+        DrawCircularQuickToggle(dc, r, dark, hovered);
+
+        float bcx = r.X + r.Width * 0.5f;
+        float bcy = r.Y + r.Height * 0.5f;
+        using var sunBrush = dc.CreateSolidColorBrush(hovered ? accent : primary);
+        dc.DrawEllipse(new Ellipse(new Vector2(bcx, bcy), 3.4f, 3.4f), sunBrush, 1.45f);
+        for (int a = 0; a < 8; a++)
+        {
+            float rad = a * MathF.PI / 4f;
+            dc.DrawLine(
+                new Vector2(bcx + MathF.Cos(rad) * 5.4f, bcy + MathF.Sin(rad) * 5.4f),
+                new Vector2(bcx + MathF.Cos(rad) * 7.2f, bcy + MathF.Sin(rad) * 7.2f),
+                sunBrush, 1.4f);
+        }
+    }
+
+    private void DrawVolumeCircleButton(ID2D1DeviceContext dc, RectangleF r, bool dark, Color4 primary, Color4 accent)
+    {
+        bool hovered = _hoveredZoneId == "volume";
+        bool muted = _audio.IsMuted || _audio.VolumePercent == 0;
+        DrawCircularQuickToggle(dc, r, dark, hovered, alertRed: muted);
+
+        float scx = r.X + r.Width * 0.5f - 1.5f;
+        float scy = r.Y + r.Height * 0.5f;
+        Color4 volCol = muted ? new Color4(1.00f, 0.42f, 0.40f, 1f) : (hovered ? accent : primary);
+
+        using var volBrush = dc.CreateSolidColorBrush(volCol);
+        using (var cone = _d2d.D2DFactory.CreatePathGeometry())
+        {
+            using (var sink = cone.Open())
+            {
+                sink.BeginFigure(new Vector2(scx - 5.5f, scy - 2.4f), FigureBegin.Hollow);
+                sink.AddLine(new Vector2(scx - 2.6f, scy - 2.4f));
+                sink.AddLine(new Vector2(scx + 1.0f, scy - 5.4f));
+                sink.AddLine(new Vector2(scx + 1.0f, scy + 5.4f));
+                sink.AddLine(new Vector2(scx - 2.6f, scy + 2.4f));
+                sink.AddLine(new Vector2(scx - 5.5f, scy + 2.4f));
+                sink.EndFigure(FigureEnd.Closed);
+                sink.Close();
+            }
+            dc.DrawGeometry(cone, volBrush, 1.35f);
         }
 
-        float ncx = _networkSubRect.X + _networkSubRect.Width * 0.5f + 0.5f;
-        float ncy = _networkSubRect.Y + _networkSubRect.Height * 0.5f;
-        Color4 netCol = !_network.IsConnected ? danger : (netHover ? accent : primary);
-
-        using (var netBrush = dc.CreateSolidColorBrush(netCol))
+        if (muted)
         {
-            if (_network.Kind == NetworkKind.Ethernet)
-            {
-                dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(ncx - 6f, ncy - 5.5f, 12f, 8.5f), 1.8f, 1.8f), netBrush, 1.35f);
-                dc.DrawLine(new Vector2(ncx, ncy + 3f), new Vector2(ncx, ncy + 6f), netBrush, 1.35f);
-                dc.DrawLine(new Vector2(ncx - 4f, ncy + 6f), new Vector2(ncx + 4f, ncy + 6f), netBrush, 1.35f);
-            }
-            else if (_network.Kind == NetworkKind.Wifi)
-            {
-                dc.FillEllipse(new Ellipse(new Vector2(ncx, ncy + 4.5f), 1.4f, 1.4f), netBrush);
-                DrawWifiArc(dc, ncx, ncy + 4.5f, 4.3f, netBrush);
-                DrawWifiArc(dc, ncx, ncy + 4.5f, 7.8f, netBrush);
-            }
-            else
-            {
-                dc.DrawEllipse(new Ellipse(new Vector2(ncx, ncy), 5.6f, 5.6f), netBrush, 1.35f);
-                dc.DrawLine(new Vector2(ncx - 4.8f, ncy - 4.8f), new Vector2(ncx + 4.8f, ncy + 4.8f), netBrush, 1.4f);
-            }
+            dc.DrawLine(new Vector2(scx + 3.4f, scy - 2.6f), new Vector2(scx + 7.4f, scy + 2.6f), volBrush, 1.4f);
+            dc.DrawLine(new Vector2(scx + 7.4f, scy - 2.6f), new Vector2(scx + 3.4f, scy + 2.6f), volBrush, 1.4f);
         }
-
-        using (var div = dc.CreateSolidColorBrush(divCol))
-            dc.DrawLine(new Vector2(_brightnessSubRect.X, r.Y + 11f), new Vector2(_brightnessSubRect.X, r.Bottom - 11f), div, 0.85f);
-
-        // 2. Brightness sub-zone (Sun)
-        if (brightHover)
+        else
         {
-            using var hb = dc.CreateSolidColorBrush(subHoverFill);
-            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(_brightnessSubRect.X + 2f, _brightnessSubRect.Y + 4f, _brightnessSubRect.Width - 4f, _brightnessSubRect.Height - 8f), 10f, 10f), hb);
-        }
-
-        float bcx = _brightnessSubRect.X + _brightnessSubRect.Width * 0.5f;
-        float bcy = _brightnessSubRect.Y + _brightnessSubRect.Height * 0.5f;
-        Color4 brightCol = brightHover ? accent : primary;
-        using (var sunBrush = dc.CreateSolidColorBrush(brightCol))
-        {
-            dc.DrawEllipse(new Ellipse(new Vector2(bcx, bcy), 3.4f, 3.4f), sunBrush, 1.4f);
-            for (int a = 0; a < 8; a++)
-            {
-                float rad = a * MathF.PI / 4f;
-                dc.DrawLine(
-                    new Vector2(bcx + MathF.Cos(rad) * 5.4f, bcy + MathF.Sin(rad) * 5.4f),
-                    new Vector2(bcx + MathF.Cos(rad) * 7.2f, bcy + MathF.Sin(rad) * 7.2f),
-                    sunBrush, 1.35f);
-            }
-        }
-
-        using (var div = dc.CreateSolidColorBrush(divCol))
-            dc.DrawLine(new Vector2(_volumeSubRect.X, r.Y + 11f), new Vector2(_volumeSubRect.X, r.Bottom - 11f), div, 0.85f);
-
-        // 3. Sound Volume sub-zone
-        if (volHover)
-        {
-            using var hb = dc.CreateSolidColorBrush(subHoverFill);
-            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(_volumeSubRect.X + 2f, _volumeSubRect.Y + 4f, _volumeSubRect.Width - 5f, _volumeSubRect.Height - 8f), 10f, 10f), hb);
-        }
-
-        bool narrow = _volumeSubRect.Width < 46f;
-        float scx = narrow ? _volumeSubRect.X + _volumeSubRect.Width * 0.5f - 2f : _volumeSubRect.X + 14f;
-        float scy = _volumeSubRect.Y + _volumeSubRect.Height * 0.5f;
-        Color4 volCol = _audio.IsMuted ? danger : (volHover ? accent : primary);
-
-        using (var volBrush = dc.CreateSolidColorBrush(volCol))
-        {
-            using (var cone = _d2d.D2DFactory.CreatePathGeometry())
-            {
-                using (var sink = cone.Open())
-                {
-                    sink.BeginFigure(new Vector2(scx - 6f, scy - 2.6f), FigureBegin.Filled);
-                    sink.AddLine(new Vector2(scx - 3f, scy - 2.6f));
-                    sink.AddLine(new Vector2(scx + 0.8f, scy - 5.8f));
-                    sink.AddLine(new Vector2(scx + 0.8f, scy + 5.8f));
-                    sink.AddLine(new Vector2(scx - 3f, scy + 2.6f));
-                    sink.AddLine(new Vector2(scx - 6f, scy + 2.6f));
-                    sink.EndFigure(FigureEnd.Closed);
-                    sink.Close();
-                }
-                dc.FillGeometry(cone, volBrush);
-            }
-
-            if (_audio.IsMuted || _audio.VolumePercent == 0)
-            {
-                dc.DrawLine(new Vector2(scx + 3.2f, scy - 2.8f), new Vector2(scx + 7.5f, scy + 2.8f), volBrush, 1.4f);
-                dc.DrawLine(new Vector2(scx + 7.5f, scy - 2.8f), new Vector2(scx + 3.2f, scy + 2.8f), volBrush, 1.4f);
-            }
-            else
-            {
-                if (_audio.VolumePercent >= 1)
-                    dc.DrawLine(new Vector2(scx + 3.6f, scy - 2.6f), new Vector2(scx + 3.6f, scy + 2.6f), volBrush, 1.4f);
-                if (_audio.VolumePercent >= 45)
-                    dc.DrawLine(new Vector2(scx + 6.4f, scy - 4.4f), new Vector2(scx + 6.4f, scy + 4.4f), volBrush, 1.4f);
-            }
-
-            if (!narrow)
-            {
-                _bold11.TextAlignment = TextAlignment.Trailing;
-                string txt = _audio.IsMuted ? "Off" : $"{_audio.VolumePercent}%";
-                dc.DrawText(txt, _bold11, new Vortice.Mathematics.Rect(_volumeSubRect.X + 20f, _volumeSubRect.Y, _volumeSubRect.Width - 28f, _volumeSubRect.Height), volBrush);
-            }
+            dc.DrawLine(new Vector2(scx + 3.8f, scy - 2.4f), new Vector2(scx + 3.8f, scy + 2.4f), volBrush, 1.35f);
+            if (_audio.VolumePercent >= 45)
+                dc.DrawLine(new Vector2(scx + 6.4f, scy - 4.2f), new Vector2(scx + 6.4f, scy + 4.2f), volBrush, 1.35f);
         }
     }
 
@@ -1330,11 +1337,11 @@ internal sealed class GlassBarWindow : IDisposable
                 ShellActions.OpenWindowsQuickSettings();
                 break;
             case "brightness":
-                var (bx, by) = DockTopAnchorForZone(_brightnessSubRect);
+                var (bx, by) = DockTopAnchorForZone(_brightnessRect);
                 _onShowBrightnessFlyout(this, bx, by);
                 break;
             case "volume":
-                var (vx, vy) = DockTopAnchorForZone(_volumeSubRect);
+                var (vx, vy) = DockTopAnchorForZone(_volumeRect);
                 _onShowAudioFlyout(this, vx, vy);
                 break;
             default:
