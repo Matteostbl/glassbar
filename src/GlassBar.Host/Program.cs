@@ -113,7 +113,7 @@ internal static class Program
         {
             string watchdogPath = Path.Combine(
                 AppContext.BaseDirectory,
-                "..", "..", "..", "..", "GlassBar.Watchdog", "bin", "Debug",
+                "..", "..", "..", "..", "..", "GlassBar.Watchdog", "bin", "Debug",
                 "net10.0-windows10.0.22621.0", "win-x64", "GlassBar.Watchdog.exe");
             watchdogPath = Path.GetFullPath(watchdogPath);
 
