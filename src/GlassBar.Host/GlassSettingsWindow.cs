@@ -437,8 +437,8 @@ internal sealed class GlassSettingsWindow : IDisposable
             () => _onToggleNativeTaskbar());
         DrawRowDivider(dc, x, y + rH, w, dark);
 
-        DrawToggleRow(dc, x, y + rH, w, rH, "startmenu", "Menu Démarrer Liquid Glass (clic sur Démarrer)", _settings.UseGlassStartMenu, dark, primary, macGreen,
-            () => { _settings.UseGlassStartMenu = !_settings.UseGlassStartMenu; _settings.Save(); Redraw(); });
+        DrawToggleRow(dc, x, y + rH, w, rH, "startmenu", "Menu Démarrer Liquid Glass (clic + touche Win)", _settings.UseGlassStartMenu, dark, primary, macGreen,
+            () => { _settings.UseGlassStartMenu = !_settings.UseGlassStartMenu; _settings.Save(); _onAppearanceChanged(); });
         DrawRowDivider(dc, x, y + rH * 2, w, dark);
 
         DrawToggleRow(dc, x, y + rH * 2, w, rH, "allmon", "Afficher sur tous les écrans (3 moniteurs)", _settings.ShowOnAllMonitors, dark, primary, macGreen,

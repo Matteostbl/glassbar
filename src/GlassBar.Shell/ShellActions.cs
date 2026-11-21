@@ -116,7 +116,8 @@ public static class ShellActions
             ki = new NativeWin32.KEYBDINPUT
             {
                 wVk = vk,
-                dwFlags = keyUp ? NativeWin32.KEYEVENTF_KEYUP : 0
+                dwFlags = keyUp ? NativeWin32.KEYEVENTF_KEYUP : 0,
+                dwExtraInfo = WindowsKeyInterceptor.MagicExtraInfo
             }
         }
     };

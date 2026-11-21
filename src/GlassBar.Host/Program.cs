@@ -28,6 +28,7 @@ internal static class Program
     private static Direct2DContext? _d2d;
     private static CompositionBrush? _sharedGlassBrush;
     private static WindowTracker? _windowTracker;
+    private static WindowsKeyInterceptor? _winKeyInterceptor;
     private static NativeTaskbarController? _taskbarController;
     private static PinnedAppsStore? _pinnedStore;
     private static PinnedAppIconService? _pinnedIcons;
@@ -111,6 +112,14 @@ internal static class Program
             _windowTracker = new WindowTracker();
             _windowTracker.WindowsChanged += OnWindowsChanged;
             _windowTracker.Start();
+
+            _winKeyInterceptor = new WindowsKeyInterceptor(
+                onSoloWindowsKeyTap: () =>
+                {
+                    if (_messageHwnd != 0)
+                        HostWin32.PostMessageW(_messageHwnd, HostWin32.WM_APP_TOGGLE_START_MENU, 0, 0);
+                },
+                enabled: Settings.UseGlassStartMenu);
 
             // Seed fixed pinned apps once on first run from Explorateur + currently open apps
             if (_pinnedStore.IsFirstRunEmpty)
@@ -239,6 +248,9 @@ internal static class Program
 
         foreach (var bar in WindowsByHwnd.Values)
             bar.UpdateTheme(_activeTheme, _sharedGlassBrush);
+
+        if (_winKeyInterceptor is not null)
+            _winKeyInterceptor.IsEnabled = Settings.UseGlassStartMenu;
 
         _settingsWindow?.UpdateTheme(_activeTheme, _sharedGlassBrush);
         oldBrush?.Dispose();
@@ -479,6 +491,36 @@ internal static class Program
             _startMenu = null;
             sm.Dispose();
         }
+    }
+
+    private static void ToggleStartMenuOnCursorMonitor()
+    {
+        if (!Settings.UseGlassStartMenu)
+        {
+            ShellActions.OpenStartMenu();
+            return;
+        }
+
+        if (_startMenu is not null)
+        {
+            CloseActivePopup();
+            return;
+        }
+
+        GlassBarWindow? targetBar = null;
+        if (HostWin32.GetCursorPos(out var pt))
+        {
+            targetBar = WindowsByHwnd.Values.FirstOrDefault(b =>
+                pt.X >= b.Monitor.Bounds.Left && pt.X < b.Monitor.Bounds.Right &&
+                pt.Y >= b.Monitor.Bounds.Top && pt.Y < b.Monitor.Bounds.Bottom);
+        }
+
+        targetBar ??= WindowsByHwnd.Values.FirstOrDefault(b => b.Monitor.IsPrimary)
+                      ?? WindowsByHwnd.Values.FirstOrDefault();
+        if (targetBar is null) return;
+
+        var (sx, sy) = targetBar.StartButtonAnchor();
+        ShowStartMenu(targetBar, sx, sy);
     }
 
     private static void ShowStartMenu(GlassBarWindow sourceBar, int anchorX, int anchorY)
@@ -893,6 +935,10 @@ internal static class Program
                     _settingsWindow?.RefreshUi();
                     return 0;
 
+                case HostWin32.WM_APP_TOGGLE_START_MENU:
+                    ToggleStartMenuOnCursorMonitor();
+                    return 0;
+
                 case HostWin32.WM_DISPLAYCHANGE:
                     RebuildMonitorBars();
                     return 0;
@@ -918,6 +964,8 @@ internal static class Program
         Settings.Save();
         _geminiProvider?.Save();
         _windowTracker?.Dispose();
+        _winKeyInterceptor?.Dispose();
+        _winKeyInterceptor = null;
         _mediaProvider?.Dispose();
         _calendarProvider?.Dispose();
         _audioProvider?.Dispose();

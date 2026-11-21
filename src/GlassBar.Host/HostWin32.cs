@@ -36,6 +36,7 @@ internal static class HostWin32
     public const uint VK_R = 0x52;
     public const uint WM_APP_APPBAR_CALLBACK = 0x8002;
     public const uint WM_APP_CALENDAR_CHANGED = 0x8003;
+    public const uint WM_APP_TOGGLE_START_MENU = 0x8004;
 
     public const uint SWP_NOACTIVATE = 0x0010;
     public const uint SWP_SHOWWINDOW = 0x0040;
