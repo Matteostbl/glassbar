@@ -494,10 +494,12 @@ internal static class Program
         items.Add(new(string.Empty, IsSeparator: true));
         items.Add(new("Épingler une application…",
             OnClick: () => ShowPinAppMenu(sourceBar, anchorX, anchorY),
-            Icon: GlassMenuIcon.Pin));
+            Icon: GlassMenuIcon.Pin,
+            HasSubmenu: true));
         items.Add(new("Réglages GlassBar…",
             OnClick: () => OpenSettingsWindow(sourceBar),
-            Icon: GlassMenuIcon.Settings));
+            Icon: GlassMenuIcon.Settings,
+            HasSubmenu: true));
 
         _activePopup = GlassPopupWindow.ShowMenu(
             WindowClassName, sourceBar.Monitor, anchorX, anchorY,
@@ -693,7 +695,7 @@ internal static class Program
         var items = new List<GlassMenuEntry>
         {
             new("Réglages GlassBar…", OnClick: () => OpenSettingsWindow(sourceBar), Icon: GlassMenuIcon.Settings),
-            new("Épingler une application…", OnClick: () => ShowPinAppMenu(sourceBar, anchorX, anchorY), Icon: GlassMenuIcon.Pin),
+            new("Épingler une application…", OnClick: () => ShowPinAppMenu(sourceBar, anchorX, anchorY), Icon: GlassMenuIcon.Pin, HasSubmenu: true),
             new(string.Empty, IsSeparator: true),
             new(_activeTheme.IsDark ? "Passer au verre iOS Clair" : "Passer au verre macOS Sombre",
                 OnClick: ToggleTheme, Icon: GlassMenuIcon.Theme),

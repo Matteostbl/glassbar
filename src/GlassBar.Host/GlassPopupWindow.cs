@@ -44,7 +44,8 @@ internal sealed record GlassMenuEntry(
     bool IsDanger = false,
     string? Shortcut = null,
     Action? OnClick = null,
-    GlassMenuIcon Icon = GlassMenuIcon.None);
+    GlassMenuIcon Icon = GlassMenuIcon.None,
+    bool HasSubmenu = false);
 
 internal enum GlassPopupMode
 {
@@ -55,12 +56,11 @@ internal enum GlassPopupMode
 }
 
 /// <summary>
-/// 100% native macOS Liquid Glass floating popup window synchronized with GlassSettingsWindow:
-/// 1) Right-click App, Bar, Pin &amp; Calendar Context Menus with grouped frosted cards, app icon header,
-///    Direct2D vector icons, and macOS #0A84FF / #FF453A selection pills
+/// Authentic macOS Liquid Glass floating popup window:
+/// 1) Single-surface translucent macOS Context Menus (clean typography, thin hairline section dividers,
+///    subtle chevrons &amp; right-aligned shortcuts, crisp macOS #0A84FF selection bar — zero nested card clutter)
 /// 2) Background / Tray Apps Flyout above '^'
-/// 3) macOS Control Center Liquid Glass Audio Output Card (thick #0A84FF glass pill + mute badge)
-/// 4) macOS Control Center Liquid Glass Brightness Card (thick pure-white glass pill + amber sun badge, real DDC/CI)
+/// 3) Clean single-surface macOS Control Center Liquid Glass Audio &amp; Brightness cards
 /// </summary>
 internal sealed class GlassPopupWindow : IDisposable
 {
@@ -91,15 +91,14 @@ internal sealed class GlassPopupWindow : IDisposable
     private readonly Action? _onToggleMute;
     private RectangleF _muteBtnRect;
     private RectangleF _pillTrackRect;
-    private RectangleF _controlCardRect;
     private bool _isDraggingSlider;
     private bool _muteHovered;
     private bool _sliderHovered;
 
-    // Menu grouped cards layout
-    private readonly List<RectangleF> _menuGroupCards = [];
+    // Flat macOS menu layout
+    private readonly List<float> _separatorYs = [];
     private readonly List<(RectangleF Rect, int Index)> _hitRects = [];
-    private RectangleF _bgGridCardRect;
+    private bool _menuHasAnyCheckmark;
     private RectangleF _footerBtnRect;
     private int _hoveredIndex = -1;
     private bool _footerHovered;
@@ -107,10 +106,11 @@ internal sealed class GlassPopupWindow : IDisposable
     private bool _disposed;
 
     private readonly IDWriteTextFormat _itemFont;
-    private readonly IDWriteTextFormat _subFont;
+    private readonly IDWriteTextFormat _shortcutFont;
     private readonly IDWriteTextFormat _headerFont;
     private readonly IDWriteTextFormat _cardTitleFont;
     private readonly IDWriteTextFormat _cardPctFont;
+    private readonly IDWriteTextFormat _subFont;
 
     public nint Hwnd { get; }
 
@@ -156,28 +156,38 @@ internal sealed class GlassPopupWindow : IDisposable
         string font = theme.Typography.FontFamily;
         var dw = _d2d.DWriteFactory;
 
-        _itemFont = dw.CreateTextFormat(font, FontWeight.Medium, FontStyle.Normal, FontStretch.Normal, 12.2f);
+        // Authentic macOS menu typography: crisp, light-feeling Regular weight
+        _itemFont = dw.CreateTextFormat(font, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 12.6f);
         _itemFont.ParagraphAlignment = ParagraphAlignment.Center;
         _itemFont.WordWrapping = WordWrapping.NoWrap;
 
-        _subFont = dw.CreateTextFormat(font, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 10.2f);
-        _subFont.ParagraphAlignment = ParagraphAlignment.Center;
-        _subFont.WordWrapping = WordWrapping.NoWrap;
+        _shortcutFont = dw.CreateTextFormat(font, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 11.4f);
+        _shortcutFont.ParagraphAlignment = ParagraphAlignment.Center;
+        _shortcutFont.WordWrapping = WordWrapping.NoWrap;
 
-        _headerFont = dw.CreateTextFormat(font, FontWeight.SemiBold, FontStyle.Normal, FontStretch.Normal, 12.4f);
+        _headerFont = dw.CreateTextFormat(font, FontWeight.SemiBold, FontStyle.Normal, FontStretch.Normal, 11.6f);
         _headerFont.ParagraphAlignment = ParagraphAlignment.Center;
         _headerFont.WordWrapping = WordWrapping.NoWrap;
 
-        _cardTitleFont = dw.CreateTextFormat(font, FontWeight.SemiBold, FontStyle.Normal, FontStretch.Normal, 13.8f);
+        _cardTitleFont = dw.CreateTextFormat(font, FontWeight.SemiBold, FontStyle.Normal, FontStretch.Normal, 13.6f);
         _cardTitleFont.ParagraphAlignment = ParagraphAlignment.Center;
         _cardTitleFont.WordWrapping = WordWrapping.NoWrap;
 
-        _cardPctFont = dw.CreateTextFormat(font, FontWeight.SemiBold, FontStyle.Normal, FontStretch.Normal, 12.2f);
+        _cardPctFont = dw.CreateTextFormat(font, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 13.0f);
         _cardPctFont.ParagraphAlignment = ParagraphAlignment.Center;
         _cardPctFont.WordWrapping = WordWrapping.NoWrap;
 
+        _subFont = dw.CreateTextFormat(font, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 10.4f);
+        _subFont.ParagraphAlignment = ParagraphAlignment.Center;
+        _subFont.WordWrapping = WordWrapping.NoWrap;
+
         var (cardW, cardH) = ComputeLayout();
-        float cardRadius = mode is GlassPopupMode.AudioControl or GlassPopupMode.BrightnessControl ? 20f : 16f;
+        float cardRadius = mode switch
+        {
+            GlassPopupMode.Menu => 10.5f,
+            GlassPopupMode.AudioControl or GlassPopupMode.BrightnessControl => 18f,
+            _ => 14f
+        };
 
         float winWDip = cardW + PadDip * 2f;
         float winHDip = cardH + PadDip * 2f;
@@ -258,88 +268,81 @@ internal sealed class GlassPopupWindow : IDisposable
     private (float cardW, float cardH) ComputeLayout()
     {
         _hitRects.Clear();
-        _menuGroupCards.Clear();
+        _separatorYs.Clear();
 
         if (_mode == GlassPopupMode.Menu)
         {
-            const float cardW = 304f;
-            const float pad = 10f;
-            const float rowH = 32f;
-            float y = pad;
+            // Sleek authentic macOS menu dimensions (single frosted sheet, tight rhythm, hairline dividers)
+            _menuHasAnyCheckmark = _menuItems.Any(m => m.IsChecked);
+            bool hasLongShortcut = _menuItems.Any(m => (m.Shortcut?.Length ?? 0) > 12);
+            float cardW = hasLongShortcut ? 274f : 238f;
+
+            const float padY = 5f;
+            const float padX = 5f;
+            const float rowH = 25f;
+            const float sepH = 9f;
+
+            float y = padY;
 
             if (!string.IsNullOrWhiteSpace(_menuHeader))
-                y += 36f;
+            {
+                y += 24f;
+                _separatorYs.Add(y + 4f);
+                y += 8f;
+            }
 
-            // Split items into macOS grouped frosted cards separated by IsSeparator
-            int i = 0;
-            while (i < _menuItems.Count)
+            for (int i = 0; i < _menuItems.Count; i++)
             {
                 if (_menuItems[i].IsSeparator)
                 {
-                    i++;
-                    continue;
+                    _separatorYs.Add(y + sepH * 0.5f);
+                    y += sepH;
                 }
-
-                float groupTop = y;
-                int countInGroup = 0;
-                while (i < _menuItems.Count && !_menuItems[i].IsSeparator)
+                else
                 {
-                    float rowY = groupTop + 4f + countInGroup * rowH;
-                    _hitRects.Add((new RectangleF(pad + 4f, rowY, cardW - pad * 2f - 8f, rowH - 2f), i));
-                    countInGroup++;
-                    i++;
-                }
-
-                if (countInGroup > 0)
-                {
-                    float groupH = countInGroup * rowH + 6f;
-                    _menuGroupCards.Add(new RectangleF(pad, groupTop, cardW - pad * 2f, groupH));
-                    y = groupTop + groupH + 8f;
+                    _hitRects.Add((new RectangleF(padX, y, cardW - padX * 2f, rowH), i));
+                    y += rowH;
                 }
             }
 
-            return (cardW, MathF.Max(60f, y - 8f + pad));
+            return (cardW, y + padY);
         }
 
         if (_mode is GlassPopupMode.AudioControl or GlassPopupMode.BrightnessControl)
         {
-            // macOS Control Center Liquid Glass Card synchronized with GlassSettingsWindow
-            const float cardW = 304f;
-            const float cardH = 114f;
-            _controlCardRect = new RectangleF(10f, 10f, cardW - 20f, cardH - 20f);
-            _muteBtnRect = new RectangleF(20f, 20f, 28f, 28f);
-            _pillTrackRect = new RectangleF(20f, 62f, cardW - 40f, 28f);
+            // Clean single-surface macOS Control Center Liquid Glass card (no nested boxes)
+            const float cardW = 282f;
+            const float cardH = 96f;
+            _muteBtnRect = new RectangleF(14f, 13f, 26f, 26f);
+            _pillTrackRect = new RectangleF(14f, 52f, cardW - 28f, 26f);
             return (cardW, cardH);
         }
 
         // BackgroundApps
         {
             const int cols = 4;
-            const float cellW = 60f;
-            const float cellH = 56f;
+            const float cellW = 58f;
+            const float cellH = 54f;
             const float gap = 6f;
             const float pad = 10f;
-            const float innerPad = 6f;
-            float gridW = cols * cellW + (cols - 1) * gap;
-            float cardW = pad * 2f + innerPad * 2f + gridW;
+            float cardW = pad * 2f + cols * cellW + (cols - 1) * gap;
 
-            float y = 36f;
+            float y = 32f;
             int rows = Math.Max(1, (int)Math.Ceiling(_bgApps.Count / (float)cols));
-            float gridH = _bgApps.Count > 0 ? rows * cellH + (rows - 1) * gap : 36f;
-            _bgGridCardRect = new RectangleF(pad, y, cardW - pad * 2f, gridH + innerPad * 2f);
 
             for (int i = 0; i < _bgApps.Count; i++)
             {
                 int r = i / cols;
                 int c = i % cols;
-                float cx = pad + innerPad + c * (cellW + gap);
-                float cy = y + innerPad + r * (cellH + gap);
+                float cx = pad + c * (cellW + gap);
+                float cy = y + r * (cellH + gap);
                 _hitRects.Add((new RectangleF(cx, cy, cellW, cellH), i));
             }
 
-            float footerY = _bgGridCardRect.Bottom + 10f;
-            _footerBtnRect = new RectangleF(pad, footerY, cardW - pad * 2f, 34f);
-            return (cardW, footerY + 34f + pad);
+            float gridBottom = _bgApps.Count > 0 ? y + rows * cellH + (rows - 1) * gap : y + 32f;
+            float footerY = gridBottom + 10f;
+            _footerBtnRect = new RectangleF(pad, footerY, cardW - pad * 2f, 28f);
+            return (cardW, footerY + 28f + pad);
         }
     }
 
@@ -348,22 +351,26 @@ internal sealed class GlassPopupWindow : IDisposable
         if (_disposed) return;
 
         bool dark = _theme.IsDark;
-        var primary = Direct2DContext.ToColor4(RgbaColor.ParseHex(_theme.Typography.PrimaryTextColor));
-        var secondary = Direct2DContext.ToColor4(RgbaColor.ParseHex(_theme.Typography.SecondaryTextColor));
+        var primary = dark ? new Color4(0.96f, 0.97f, 0.99f, 0.95f) : new Color4(0.08f, 0.09f, 0.12f, 0.92f);
+        var secondary = dark ? new Color4(0.76f, 0.80f, 0.87f, 0.62f) : new Color4(0.22f, 0.25f, 0.30f, 0.58f);
         var macBlue = new Color4(0.04f, 0.52f, 1.00f, 1f);  // macOS #0A84FF
         var macRed = new Color4(1.00f, 0.37f, 0.34f, 1f);   // macOS #FF5F57
 
-        bool isPillCard = _mode is GlassPopupMode.AudioControl or GlassPopupMode.BrightnessControl;
-        float radius = isPillCard ? 19.5f : 15.5f;
+        float radius = _mode switch
+        {
+            GlassPopupMode.Menu => 10.5f,
+            GlassPopupMode.AudioControl or GlassPopupMode.BrightnessControl => 18f,
+            _ => 14f
+        };
 
         _card.Redraw((dc, w, h) =>
         {
-            // Exact same airy translucent Liquid Glass base as GlassSettingsWindow!
-            Color4 cardBg = dark
-                ? new Color4(0.07f, 0.09f, 0.14f, 0.22f)
-                : new Color4(0.95f, 0.97f, 1.00f, 0.36f);
+            // Whisper-light optical frost ONLY (lets LiquidGlassCapsule's live HostBackdropBrush + _tintVisual shine vividly!)
+            Color4 frostWash = dark
+                ? new Color4(0.11f, 0.13f, 0.18f, 0.14f)
+                : new Color4(0.97f, 0.98f, 1.00f, 0.28f);
 
-            using (var backing = dc.CreateSolidColorBrush(cardBg))
+            using (var backing = dc.CreateSolidColorBrush(frostWash))
                 dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(0.5f, 0.5f, w - 1f, h - 1f), radius, radius), backing);
 
             switch (_mode)
@@ -384,96 +391,151 @@ internal sealed class GlassPopupWindow : IDisposable
         });
     }
 
-    // ---- Shared macOS Liquid Glass Primitives (identical to GlassSettingsWindow) ----
-
-    private static void DrawGroupedCard(ID2D1DeviceContext dc, RectangleF rect, bool dark, float radius = 12f)
+    /// <summary>
+    /// Authentic macOS menu (like Apple menu / Dock menu):
+    /// Single unified translucent glass sheet, crisp regular text, hairline dividers only between sections,
+    /// subtle right-aligned shortcuts &amp; chevrons, macOS #0A84FF selection pill on hover.
+    /// </summary>
+    private void DrawMenuContent(
+        ID2D1DeviceContext dc, float w, bool dark,
+        Color4 primary, Color4 secondary, Color4 macBlue, Color4 macRed)
     {
-        using var bg = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.055f) : new Color4(1f, 1f, 1f, 0.44f));
-        using var rim = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.11f) : new Color4(0f, 0f, 0f, 0.08f));
-        var rr = new RoundedRectangle(rect, radius, radius);
-        dc.FillRoundedRectangle(rr, bg);
-        dc.DrawRoundedRectangle(rr, rim, 0.8f);
-    }
+        using var primaryBrush = dc.CreateSolidColorBrush(primary);
+        using var secondaryBrush = dc.CreateSolidColorBrush(secondary);
+        using var whiteBrush = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.98f));
+        using var whiteMutedBrush = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.78f));
+        using var blueSelBrush = dc.CreateSolidColorBrush(new Color4(macBlue.R, macBlue.G, macBlue.B, dark ? 0.86f : 0.92f));
+        using var dangerSelBrush = dc.CreateSolidColorBrush(new Color4(macRed.R, macRed.G, macRed.B, dark ? 0.84f : 0.90f));
+        using var sepBrush = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.13f) : new Color4(0f, 0f, 0f, 0.11f));
 
-    private static void DrawRowDivider(ID2D1DeviceContext dc, float x, float y, float w, bool dark)
-    {
-        using var d = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.08f) : new Color4(0f, 0f, 0f, 0.07f));
-        dc.DrawLine(new Vector2(x + 12f, y), new Vector2(x + w - 12f, y), d, 0.75f);
+        // Clean compact macOS header (no nested box)
+        if (!string.IsNullOrWhiteSpace(_menuHeader))
+        {
+            float hx = 14f;
+            float hy = 5f;
+
+            if (_headerIconHandle != 0)
+            {
+                using ID2D1Bitmap? appBmp = _d2d.CreateBitmapFromHIcon(dc, _headerIconHandle);
+                if (appBmp is not null)
+                    dc.DrawBitmap(appBmp, new Vortice.RawRectF(hx, hy + 4f, hx + 16f, hy + 20f),
+                        1f, InterpolationMode.HighQualityCubic, null, null);
+                hx += 22f;
+            }
+
+            _headerFont.TextAlignment = TextAlignment.Leading;
+            dc.DrawText(_menuHeader, _headerFont, new Vortice.Mathematics.Rect(hx, hy, w - hx - 12f, 24f), secondaryBrush);
+        }
+
+        // Authentic thin hairline macOS section separators (12px inset left & right)
+        foreach (float sy in _separatorYs)
+            dc.DrawLine(new Vector2(12f, sy), new Vector2(w - 12f, sy), sepBrush, 0.9f);
+
+        float textPadLeft = _menuHasAnyCheckmark ? 22f : 9f;
+
+        // Clean macOS menu rows
+        for (int h = 0; h < _hitRects.Count; h++)
+        {
+            var (rect, itemIdx) = _hitRects[h];
+            GlassMenuEntry item = _menuItems[itemIdx];
+            bool hovered = _hoveredIndex == itemIdx;
+
+            if (hovered)
+                dc.FillRoundedRectangle(new RoundedRectangle(rect, 5.5f, 5.5f), item.IsDanger ? dangerSelBrush : blueSelBrush);
+
+            // Checkmark on left only when checked (exact macOS menu convention)
+            if (item.IsChecked)
+            {
+                float cx = rect.X + 10f;
+                float cy = rect.Y + rect.Height * 0.5f;
+                var chkBrush = hovered ? whiteBrush : primaryBrush;
+                dc.DrawLine(new Vector2(cx - 3.6f, cy + 0.1f), new Vector2(cx - 0.9f, cy + 2.8f), chkBrush, 1.55f);
+                dc.DrawLine(new Vector2(cx - 0.9f, cy + 2.8f), new Vector2(cx + 3.8f, cy - 2.9f), chkBrush, 1.55f);
+            }
+
+            float rightReserve = item.HasSubmenu ? 22f : (string.IsNullOrEmpty(item.Shortcut) ? 10f : 94f);
+            _itemFont.TextAlignment = TextAlignment.Leading;
+            dc.DrawText(
+                item.Label,
+                _itemFont,
+                new Vortice.Mathematics.Rect(rect.X + textPadLeft, rect.Y, rect.Width - textPadLeft - rightReserve, rect.Height),
+                hovered ? whiteBrush : primaryBrush);
+
+            // Authentic macOS right-aligned muted shortcut text (no boxy pill!)
+            if (!string.IsNullOrEmpty(item.Shortcut))
+            {
+                _shortcutFont.TextAlignment = TextAlignment.Trailing;
+                dc.DrawText(
+                    item.Shortcut,
+                    _shortcutFont,
+                    new Vortice.Mathematics.Rect(rect.Right - 96f, rect.Y, 87f, rect.Height),
+                    hovered ? whiteMutedBrush : secondaryBrush);
+            }
+            else if (item.HasSubmenu)
+            {
+                // Crisp macOS '>' submenu chevron (just like "Recent Items  >" in the Apple menu!)
+                float cx = rect.Right - 11f;
+                float cy = rect.Y + rect.Height * 0.5f;
+                var chevBrush = hovered ? whiteBrush : secondaryBrush;
+                dc.DrawLine(new Vector2(cx - 2.4f, cy - 3.6f), new Vector2(cx + 1.6f, cy), chevBrush, 1.45f);
+                dc.DrawLine(new Vector2(cx + 1.6f, cy), new Vector2(cx - 2.4f, cy + 3.6f), chevBrush, 1.45f);
+            }
+        }
     }
 
     /// <summary>
-    /// macOS Control Center Liquid Glass Brightness Card:
-    /// Frosted inner card + warm amber rounded-square sun badge + monitor caption + frosted % pill +
-    /// thick pure-white Liquid Glass pill slider with specular sheen.
+    /// Clean single-surface macOS Control Center Liquid Glass Brightness Card:
+    /// Sun icon + Luminosité + clean right-aligned % + thick pure-white Liquid Glass pill bar.
     /// </summary>
     private void DrawBrightnessPillCard(ID2D1DeviceContext dc, float w, bool dark, Color4 primary, Color4 secondary)
     {
-        DrawGroupedCard(dc, _controlCardRect, dark, 13.5f);
-
-        // macOS amber-gold rounded-square icon badge
-        var badgeRect = new RectangleF(20f, 20f, 28f, 28f);
-        using (var badgeBg = dc.CreateSolidColorBrush(new Color4(0.98f, 0.68f, 0.16f, dark ? 0.88f : 0.94f)))
-            dc.FillRoundedRectangle(new RoundedRectangle(badgeRect, 8f, 8f), badgeBg);
-        using (var badgeRim = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.28f)))
-            dc.DrawRoundedRectangle(new RoundedRectangle(badgeRect, 8f, 8f), badgeRim, 0.75f);
-
-        // Crisp 8-ray white Sun glyph centered inside badge
-        float scx = badgeRect.X + badgeRect.Width * 0.5f;
-        float scy = badgeRect.Y + badgeRect.Height * 0.5f;
-        using (var sunBrush = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.98f)))
+        float scx = 24f;
+        float scy = 26f;
+        using (var sunBrush = dc.CreateSolidColorBrush(primary))
         {
-            dc.DrawEllipse(new Ellipse(new Vector2(scx, scy), 3.6f, 3.6f), sunBrush, 1.55f);
+            dc.DrawEllipse(new Ellipse(new Vector2(scx, scy), 3.8f, 3.8f), sunBrush, 1.55f);
             for (int i = 0; i < 8; i++)
             {
                 float rad = i * MathF.PI / 4f;
                 dc.DrawLine(
-                    new Vector2(scx + MathF.Cos(rad) * 5.8f, scy + MathF.Sin(rad) * 5.8f),
-                    new Vector2(scx + MathF.Cos(rad) * 7.8f, scy + MathF.Sin(rad) * 7.8f),
+                    new Vector2(scx + MathF.Cos(rad) * 6.0f, scy + MathF.Sin(rad) * 6.0f),
+                    new Vector2(scx + MathF.Cos(rad) * 8.1f, scy + MathF.Sin(rad) * 8.1f),
                     sunBrush, 1.55f);
             }
         }
 
-        // Bold title + monitor subtitle
         using var titleBrush = dc.CreateSolidColorBrush(primary);
-        using var subBrush = dc.CreateSolidColorBrush(secondary);
+        using var pctBrush = dc.CreateSolidColorBrush(secondary);
 
         _cardTitleFont.TextAlignment = TextAlignment.Leading;
-        dc.DrawText("Luminosité", _cardTitleFont, new Vortice.Mathematics.Rect(56f, 16f, 150f, 19f), titleBrush);
+        dc.DrawText("Luminosité", _cardTitleFont, new Vortice.Mathematics.Rect(42f, 14f, 160f, 24f), titleBrush);
 
-        _subFont.TextAlignment = TextAlignment.Leading;
-        dc.DrawText(_subtitleText ?? "Écran", _subFont, new Vortice.Mathematics.Rect(56f, 34f, 155f, 15f), subBrush);
+        _cardPctFont.TextAlignment = TextAlignment.Trailing;
+        dc.DrawText($"{_brightnessPercent}%", _cardPctFont, new Vortice.Mathematics.Rect(w - 76f, 14f, 62f, 24f), pctBrush);
 
-        // Right-aligned frosted glass % pill badge
-        DrawValuePillBadge(dc, w - 74f, 22f, 54f, 24f, $"{_brightnessPercent}%", dark, primary, false);
-
-        // Thick pure-white Liquid Glass full-pill bar
         Color4 fillCol = dark ? new Color4(0.96f, 0.97f, 0.99f, 0.96f) : new Color4(1f, 1f, 1f, 0.98f);
         DrawThickPillBar(dc, _pillTrackRect, _brightnessPercent / 100f, fillCol, dark);
     }
 
     /// <summary>
-    /// macOS Control Center Liquid Glass Audio Output Card:
-    /// Frosted inner card + interactive macOS #0A84FF/#FF453A rounded-square speaker mute badge +
-    /// frosted % pill + thick #0A84FF Liquid Glass pill slider with specular sheen.
+    /// Clean single-surface macOS Control Center Liquid Glass Audio Card:
+    /// Clickable circular frosted mute icon + Haut-parleurs + clean right-aligned % + thick #0A84FF pill bar.
     /// </summary>
     private void DrawAudioPillCard(ID2D1DeviceContext dc, float w, bool dark, Color4 primary, Color4 secondary, Color4 macBlue, Color4 macRed)
     {
-        DrawGroupedCard(dc, _controlCardRect, dark, 13.5f);
-
-        // Interactive macOS rounded-square speaker button (click to Mute/Unmute!)
-        Color4 badgeCol = _audio.IsMuted
-            ? new Color4(macRed.R, macRed.G, macRed.B, _muteHovered ? 0.96f : 0.84f)
-            : new Color4(macBlue.R, macBlue.G, macBlue.B, _muteHovered ? 0.96f : 0.84f);
-
-        using (var cBrush = dc.CreateSolidColorBrush(badgeCol))
-            dc.FillRoundedRectangle(new RoundedRectangle(_muteBtnRect, 8f, 8f), cBrush);
-        using (var cRim = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.28f)))
-            dc.DrawRoundedRectangle(new RoundedRectangle(_muteBtnRect, 8f, 8f), cRim, 0.75f);
-
         float bcx = _muteBtnRect.X + _muteBtnRect.Width * 0.5f;
         float bcy = _muteBtnRect.Y + _muteBtnRect.Height * 0.5f;
 
-        using (var spkBrush = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.98f)))
+        Color4 circleBg = _audio.IsMuted
+            ? new Color4(macRed.R, macRed.G, macRed.B, _muteHovered ? 0.36f : 0.22f)
+            : (dark
+                ? (_muteHovered ? new Color4(1f, 1f, 1f, 0.18f) : new Color4(1f, 1f, 1f, 0.08f))
+                : (_muteHovered ? new Color4(0f, 0f, 0f, 0.12f) : new Color4(0f, 0f, 0f, 0.06f)));
+
+        using (var cBrush = dc.CreateSolidColorBrush(circleBg))
+            dc.FillEllipse(new Ellipse(new Vector2(bcx, bcy), 13f, 13f), cBrush);
+
+        using (var spkBrush = dc.CreateSolidColorBrush(_audio.IsMuted ? macRed : primary))
         {
             float sx = bcx - 1.5f;
             float sy = bcy;
@@ -481,12 +543,12 @@ internal sealed class GlassPopupWindow : IDisposable
             {
                 using (var sink = cone.Open())
                 {
-                    sink.BeginFigure(new Vector2(sx - 5.2f, sy - 2.3f), FigureBegin.Filled);
-                    sink.AddLine(new Vector2(sx - 2.4f, sy - 2.3f));
-                    sink.AddLine(new Vector2(sx + 1.2f, sy - 5.3f));
-                    sink.AddLine(new Vector2(sx + 1.2f, sy + 5.3f));
-                    sink.AddLine(new Vector2(sx - 2.4f, sy + 2.3f));
-                    sink.AddLine(new Vector2(sx - 5.2f, sy + 2.3f));
+                    sink.BeginFigure(new Vector2(sx - 5.0f, sy - 2.2f), FigureBegin.Filled);
+                    sink.AddLine(new Vector2(sx - 2.2f, sy - 2.2f));
+                    sink.AddLine(new Vector2(sx + 1.2f, sy - 5.1f));
+                    sink.AddLine(new Vector2(sx + 1.2f, sy + 5.1f));
+                    sink.AddLine(new Vector2(sx - 2.2f, sy + 2.2f));
+                    sink.AddLine(new Vector2(sx - 5.0f, sy + 2.2f));
                     sink.EndFigure(FigureEnd.Closed);
                     sink.Close();
                 }
@@ -495,59 +557,32 @@ internal sealed class GlassPopupWindow : IDisposable
 
             if (_audio.IsMuted || _audio.VolumePercent == 0)
             {
-                dc.DrawLine(new Vector2(sx + 3.6f, sy - 2.5f), new Vector2(sx + 7.4f, sy + 2.5f), spkBrush, 1.5f);
-                dc.DrawLine(new Vector2(sx + 7.4f, sy - 2.5f), new Vector2(sx + 3.6f, sy + 2.5f), spkBrush, 1.5f);
+                dc.DrawLine(new Vector2(sx + 3.5f, sy - 2.4f), new Vector2(sx + 7.1f, sy + 2.4f), spkBrush, 1.45f);
+                dc.DrawLine(new Vector2(sx + 7.1f, sy - 2.4f), new Vector2(sx + 3.5f, sy + 2.4f), spkBrush, 1.45f);
             }
             else
             {
-                dc.DrawLine(new Vector2(sx + 3.9f, sy - 2.4f), new Vector2(sx + 3.9f, sy + 2.4f), spkBrush, 1.45f);
+                dc.DrawLine(new Vector2(sx + 3.8f, sy - 2.3f), new Vector2(sx + 3.8f, sy + 2.3f), spkBrush, 1.4f);
                 if (_audio.VolumePercent >= 45)
-                    dc.DrawLine(new Vector2(sx + 6.4f, sy - 4.0f), new Vector2(sx + 6.4f, sy + 4.0f), spkBrush, 1.45f);
+                    dc.DrawLine(new Vector2(sx + 6.2f, sy - 3.9f), new Vector2(sx + 6.2f, sy + 3.9f), spkBrush, 1.4f);
             }
         }
 
-        // Bold title + subtitle
         using var titleBrush = dc.CreateSolidColorBrush(primary);
-        using var subBrush = dc.CreateSolidColorBrush(secondary);
+        using var pctBrush = dc.CreateSolidColorBrush(_audio.IsMuted ? macRed : secondary);
 
         _cardTitleFont.TextAlignment = TextAlignment.Leading;
-        dc.DrawText("Haut-parleurs", _cardTitleFont, new Vortice.Mathematics.Rect(56f, 16f, 150f, 19f), titleBrush);
+        dc.DrawText("Haut-parleurs", _cardTitleFont, new Vortice.Mathematics.Rect(48f, 14f, 150f, 24f), titleBrush);
 
-        _subFont.TextAlignment = TextAlignment.Leading;
-        dc.DrawText(_audio.IsMuted ? "Son coupé · cliquer l'icône" : (_subtitleText ?? "Audio système"), _subFont,
-            new Vortice.Mathematics.Rect(56f, 34f, 165f, 15f), subBrush);
-
+        _cardPctFont.TextAlignment = TextAlignment.Trailing;
         string pctTxt = _audio.IsMuted ? "Muet" : $"{_audio.VolumePercent}%";
-        DrawValuePillBadge(dc, w - 74f, 22f, 54f, 24f, pctTxt, dark, _audio.IsMuted ? macRed : primary, _audio.IsMuted);
+        dc.DrawText(pctTxt, _cardPctFont, new Vortice.Mathematics.Rect(w - 76f, 14f, 62f, 24f), pctBrush);
 
-        // Thick Apple Electric Blue (#0A84FF) Liquid Glass full-pill bar
         float frac = _audio.IsMuted ? 0f : _audio.VolumePercent / 100f;
         Color4 blueFill = _audio.IsMuted
-            ? new Color4(0.45f, 0.48f, 0.54f, 0.85f)
-            : new Color4(0.04f, 0.52f, 1.00f, 0.96f);
+            ? new Color4(0.45f, 0.48f, 0.54f, 0.82f)
+            : new Color4(macBlue.R, macBlue.G, macBlue.B, 0.95f);
         DrawThickPillBar(dc, _pillTrackRect, frac, blueFill, dark);
-    }
-
-    private void DrawValuePillBadge(ID2D1DeviceContext dc, float x, float y, float w, float h, string text, bool dark, Color4 textColor, bool dangerTint)
-    {
-        var rect = new RectangleF(x, y, w, h);
-        Color4 bgCol = dangerTint
-            ? new Color4(1.00f, 0.37f, 0.34f, 0.16f)
-            : (dark ? new Color4(1f, 1f, 1f, 0.08f) : new Color4(0f, 0f, 0f, 0.06f));
-        Color4 rimCol = dangerTint
-            ? new Color4(1.00f, 0.37f, 0.34f, 0.34f)
-            : (dark ? new Color4(1f, 1f, 1f, 0.14f) : new Color4(0f, 0f, 0f, 0.09f));
-
-        using var bg = dc.CreateSolidColorBrush(bgCol);
-        using var rim = dc.CreateSolidColorBrush(rimCol);
-        using var txt = dc.CreateSolidColorBrush(textColor);
-
-        var rr = new RoundedRectangle(rect, h * 0.5f, h * 0.5f);
-        dc.FillRoundedRectangle(rr, bg);
-        dc.DrawRoundedRectangle(rr, rim, 0.75f);
-
-        _cardPctFont.TextAlignment = TextAlignment.Center;
-        dc.DrawText(text, _cardPctFont, new Vortice.Mathematics.Rect(x, y, w, h), txt);
     }
 
     private void DrawThickPillBar(ID2D1DeviceContext dc, RectangleF track, float fraction, Color4 fillColor, bool dark)
@@ -555,12 +590,11 @@ internal sealed class GlassPopupWindow : IDisposable
         float r = track.Height * 0.5f;
         fraction = Math.Clamp(fraction, 0f, 1f);
 
-        // Recessed translucent Liquid Glass track with crisp specular hairline rim
         Color4 trackCol = dark
-            ? (_sliderHovered || _isDraggingSlider ? new Color4(1f, 1f, 1f, 0.18f) : new Color4(1f, 1f, 1f, 0.12f))
+            ? (_sliderHovered || _isDraggingSlider ? new Color4(1f, 1f, 1f, 0.20f) : new Color4(1f, 1f, 1f, 0.13f))
             : new Color4(0f, 0f, 0f, 0.10f);
         Color4 trackRim = dark
-            ? new Color4(1f, 1f, 1f, 0.17f)
+            ? new Color4(1f, 1f, 1f, 0.18f)
             : new Color4(0f, 0f, 0f, 0.12f);
 
         using var clipGeo = _d2d.D2DFactory.CreateRoundedRectangleGeometry(new RoundedRectangle(track, r, r));
@@ -584,12 +618,12 @@ internal sealed class GlassPopupWindow : IDisposable
             using (var fillBrush = dc.CreateSolidColorBrush(fillColor))
                 dc.FillRectangle(new Vortice.RawRectF(track.X, track.Y, track.X + fillW, track.Bottom), fillBrush);
 
-            // Subtle top specular Liquid Glass sheen on the filled pill bar
+            // Soft Liquid Glass top sheen on the active pill fill
             GradientStop[] sheenStops =
             [
-                new GradientStop(0.0f, new Color4(1f, 1f, 1f, 0.28f)),
-                new GradientStop(0.5f, new Color4(1f, 1f, 1f, 0.04f)),
-                new GradientStop(1.0f, new Color4(0f, 0f, 0f, 0.08f))
+                new GradientStop(0.0f, new Color4(1f, 1f, 1f, 0.24f)),
+                new GradientStop(0.55f, new Color4(1f, 1f, 1f, 0.02f)),
+                new GradientStop(1.0f, new Color4(0f, 0f, 0f, 0.06f))
             ];
             using (var stopCol = dc.CreateGradientStopCollection(sheenStops))
             using (var sheen = dc.CreateLinearGradientBrush(
@@ -605,205 +639,6 @@ internal sealed class GlassPopupWindow : IDisposable
             dc.DrawRoundedRectangle(new RoundedRectangle(track, r, r), rimBrush, 0.85f);
     }
 
-    private void DrawMenuContent(
-        ID2D1DeviceContext dc, float w, bool dark,
-        Color4 primary, Color4 secondary, Color4 macBlue, Color4 macRed)
-    {
-        using var primaryBrush = dc.CreateSolidColorBrush(primary);
-        using var secondaryBrush = dc.CreateSolidColorBrush(secondary);
-        using var whiteBrush = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.98f));
-        using var blueBrush = dc.CreateSolidColorBrush(macBlue);
-        using var dangerBrush = dc.CreateSolidColorBrush(macRed);
-        using var blueSelBrush = dc.CreateSolidColorBrush(new Color4(macBlue.R, macBlue.G, macBlue.B, dark ? 0.82f : 0.90f));
-        using var dangerSelBrush = dc.CreateSolidColorBrush(new Color4(macRed.R, macRed.G, macRed.B, dark ? 0.82f : 0.88f));
-
-        // Optional macOS frosted header strip (shows real app icon when right-clicking an app!)
-        if (!string.IsNullOrWhiteSpace(_menuHeader))
-        {
-            float hx = 14f;
-            float hy = 12f;
-            float textStartX = hx;
-
-            if (_headerIconHandle != 0)
-            {
-                var iconBox = new RectangleF(hx, hy + 1f, 24f, 24f);
-                using (var ibg = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.09f) : new Color4(1f, 1f, 1f, 0.55f)))
-                    dc.FillRoundedRectangle(new RoundedRectangle(iconBox, 7f, 7f), ibg);
-                using (var irim = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.16f) : new Color4(0f, 0f, 0f, 0.08f)))
-                    dc.DrawRoundedRectangle(new RoundedRectangle(iconBox, 7f, 7f), irim, 0.75f);
-
-                using ID2D1Bitmap? appBmp = _d2d.CreateBitmapFromHIcon(dc, _headerIconHandle);
-                if (appBmp is not null)
-                    dc.DrawBitmap(appBmp, new Vortice.RawRectF(iconBox.X + 3f, iconBox.Y + 3f, iconBox.Right - 3f, iconBox.Bottom - 3f),
-                        1f, InterpolationMode.HighQualityCubic, null, null);
-
-                textStartX = iconBox.Right + 10f;
-            }
-
-            _headerFont.TextAlignment = TextAlignment.Leading;
-            dc.DrawText(_menuHeader, _headerFont, new Vortice.Mathematics.Rect(textStartX, hy, w - textStartX - 14f, 26f), primaryBrush);
-        }
-
-        // Draw macOS grouped frosted card containers (identical style to GlassSettingsWindow!)
-        foreach (var groupRect in _menuGroupCards)
-            DrawGroupedCard(dc, groupRect, dark, 11.5f);
-
-        // Draw menu rows inside their grouped cards
-        for (int h = 0; h < _hitRects.Count; h++)
-        {
-            var (rect, itemIdx) = _hitRects[h];
-            GlassMenuEntry item = _menuItems[itemIdx];
-            bool hovered = _hoveredIndex == itemIdx;
-
-            // Subtle hairline divider between items inside the same group card
-            if (h > 0 && _hitRects[h - 1].Index == itemIdx - 1 && !hovered && _hoveredIndex != _hitRects[h - 1].Index)
-                DrawRowDivider(dc, rect.X - 4f, rect.Y - 1f, rect.Width + 8f, dark);
-
-            if (hovered)
-                dc.FillRoundedRectangle(new RoundedRectangle(rect, 8.5f, 8.5f), item.IsDanger ? dangerSelBrush : blueSelBrush);
-
-            ID2D1Brush fgBrush = hovered ? whiteBrush : (item.IsDanger ? dangerBrush : primaryBrush);
-            ID2D1Brush iconBrush = hovered ? whiteBrush : (item.IsDanger ? dangerBrush : (item.IsChecked ? blueBrush : secondaryBrush));
-
-            // Left check mark or crisp Direct2D vector icon
-            float iconCx = rect.X + 16f;
-            float iconCy = rect.Y + rect.Height * 0.5f;
-            if (item.IsChecked)
-            {
-                dc.DrawLine(new Vector2(iconCx - 4.0f, iconCy + 0.2f), new Vector2(iconCx - 1.0f, iconCy + 3.2f), hovered ? whiteBrush : blueBrush, 1.8f);
-                dc.DrawLine(new Vector2(iconCx - 1.0f, iconCy + 3.2f), new Vector2(iconCx + 4.4f, iconCy - 3.2f), hovered ? whiteBrush : blueBrush, 1.8f);
-            }
-            else if (item.Icon != GlassMenuIcon.None)
-            {
-                DrawMenuVectorIcon(dc, item.Icon, iconCx, iconCy, iconBrush);
-            }
-
-            float textLeft = rect.X + (item.Icon != GlassMenuIcon.None || item.IsChecked ? 32f : 14f);
-            float rightReserve = string.IsNullOrEmpty(item.Shortcut) ? 12f : 102f;
-
-            _itemFont.TextAlignment = TextAlignment.Leading;
-            dc.DrawText(
-                item.Label,
-                _itemFont,
-                new Vortice.Mathematics.Rect(textLeft, rect.Y, rect.Width - (textLeft - rect.X) - rightReserve, rect.Height),
-                fgBrush);
-
-            if (!string.IsNullOrEmpty(item.Shortcut))
-            {
-                float pillW = MathF.Min(92f, MathF.Max(46f, item.Shortcut.Length * 5.8f + 14f));
-                var pillRect = new RectangleF(rect.Right - pillW - 6f, rect.Y + 5f, pillW, rect.Height - 10f);
-                using var pillBg = dc.CreateSolidColorBrush(hovered
-                    ? new Color4(1f, 1f, 1f, 0.20f)
-                    : (dark ? new Color4(1f, 1f, 1f, 0.07f) : new Color4(0f, 0f, 0f, 0.06f)));
-                dc.FillRoundedRectangle(new RoundedRectangle(pillRect, 6f, 6f), pillBg);
-
-                _subFont.TextAlignment = TextAlignment.Center;
-                dc.DrawText(item.Shortcut, _subFont,
-                    new Vortice.Mathematics.Rect(pillRect.X, pillRect.Y, pillRect.Width, pillRect.Height),
-                    hovered ? whiteBrush : secondaryBrush);
-            }
-        }
-    }
-
-    private static void DrawMenuVectorIcon(ID2D1DeviceContext dc, GlassMenuIcon icon, float cx, float cy, ID2D1Brush brush)
-    {
-        switch (icon)
-        {
-            case GlassMenuIcon.Window:
-                dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(cx - 5.5f, cy - 4.5f, 11f, 9f), 2f, 2f), brush, 1.3f);
-                dc.DrawLine(new Vector2(cx - 5.2f, cy - 1.5f), new Vector2(cx + 5.2f, cy - 1.5f), brush, 1.1f);
-                break;
-
-            case GlassMenuIcon.Launch:
-                dc.DrawLine(new Vector2(cx - 4f, cy + 4f), new Vector2(cx + 4f, cy - 4f), brush, 1.45f);
-                dc.DrawLine(new Vector2(cx - 0.5f, cy - 4f), new Vector2(cx + 4f, cy - 4f), brush, 1.45f);
-                dc.DrawLine(new Vector2(cx + 4f, cy - 4f), new Vector2(cx + 4f, cy + 0.5f), brush, 1.45f);
-                break;
-
-            case GlassMenuIcon.Close:
-                dc.DrawLine(new Vector2(cx - 4f, cy - 4f), new Vector2(cx + 4f, cy + 4f), brush, 1.55f);
-                dc.DrawLine(new Vector2(cx + 4f, cy - 4f), new Vector2(cx - 4f, cy + 4f), brush, 1.55f);
-                break;
-
-            case GlassMenuIcon.MoveLeft:
-                dc.DrawLine(new Vector2(cx + 4.5f, cy), new Vector2(cx - 4.5f, cy), brush, 1.45f);
-                dc.DrawLine(new Vector2(cx - 1.2f, cy - 3.4f), new Vector2(cx - 4.6f, cy), brush, 1.45f);
-                dc.DrawLine(new Vector2(cx - 1.2f, cy + 3.4f), new Vector2(cx - 4.6f, cy), brush, 1.45f);
-                break;
-
-            case GlassMenuIcon.MoveRight:
-                dc.DrawLine(new Vector2(cx - 4.5f, cy), new Vector2(cx + 4.5f, cy), brush, 1.45f);
-                dc.DrawLine(new Vector2(cx + 1.2f, cy - 3.4f), new Vector2(cx + 4.6f, cy), brush, 1.45f);
-                dc.DrawLine(new Vector2(cx + 1.2f, cy + 3.4f), new Vector2(cx + 4.6f, cy), brush, 1.45f);
-                break;
-
-            case GlassMenuIcon.Unpin:
-                dc.DrawEllipse(new Ellipse(new Vector2(cx, cy), 4.8f, 4.8f), brush, 1.35f);
-                dc.DrawLine(new Vector2(cx - 2.6f, cy), new Vector2(cx + 2.6f, cy), brush, 1.45f);
-                break;
-
-            case GlassMenuIcon.Pin:
-                dc.DrawEllipse(new Ellipse(new Vector2(cx, cy), 4.8f, 4.8f), brush, 1.35f);
-                dc.DrawLine(new Vector2(cx - 2.6f, cy), new Vector2(cx + 2.6f, cy), brush, 1.4f);
-                dc.DrawLine(new Vector2(cx, cy - 2.6f), new Vector2(cx, cy + 2.6f), brush, 1.4f);
-                break;
-
-            case GlassMenuIcon.Settings:
-                dc.DrawLine(new Vector2(cx - 5f, cy - 2.4f), new Vector2(cx + 5f, cy - 2.4f), brush, 1.3f);
-                dc.FillEllipse(new Ellipse(new Vector2(cx + 1.8f, cy - 2.4f), 2.0f, 2.0f), brush);
-                dc.DrawLine(new Vector2(cx - 5f, cy + 2.4f), new Vector2(cx + 5f, cy + 2.4f), brush, 1.3f);
-                dc.FillEllipse(new Ellipse(new Vector2(cx - 1.8f, cy + 2.4f), 2.0f, 2.0f), brush);
-                break;
-
-            case GlassMenuIcon.Theme:
-                dc.DrawEllipse(new Ellipse(new Vector2(cx - 1.8f, cy - 1.2f), 3.2f, 3.2f), brush, 1.25f);
-                dc.FillEllipse(new Ellipse(new Vector2(cx + 1.8f, cy + 1.2f), 3.0f, 3.0f), brush);
-                break;
-
-            case GlassMenuIcon.Compact:
-                dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(cx - 5.5f, cy - 2.6f, 11f, 5.2f), 2.6f, 2.6f), brush, 1.3f);
-                break;
-
-            case GlassMenuIcon.Taskbar:
-            case GlassMenuIcon.Monitor:
-                dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(cx - 5.5f, cy - 4.4f, 11f, 8.8f), 1.8f, 1.8f), brush, 1.25f);
-                dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(cx - 3.2f, cy + 1.4f, 6.4f, 1.6f), 0.8f, 0.8f), brush);
-                break;
-
-            case GlassMenuIcon.Calendar:
-                dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(cx - 5f, cy - 4.5f, 10f, 9f), 1.8f, 1.8f), brush, 1.25f);
-                dc.DrawLine(new Vector2(cx - 5f, cy - 1.5f), new Vector2(cx + 5f, cy - 1.5f), brush, 1.1f);
-                dc.FillEllipse(new Ellipse(new Vector2(cx, cy + 1.8f), 1.3f, 1.3f), brush);
-                break;
-
-            case GlassMenuIcon.Paste:
-                dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(cx - 4.2f, cy - 4.6f, 8.4f, 9.6f), 1.6f, 1.6f), brush, 1.25f);
-                dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(cx - 2.2f, cy - 5.8f, 4.4f, 2.2f), 0.9f, 0.9f), brush);
-                break;
-
-            case GlassMenuIcon.Globe:
-                dc.DrawEllipse(new Ellipse(new Vector2(cx, cy), 4.8f, 4.8f), brush, 1.25f);
-                dc.DrawLine(new Vector2(cx - 4.6f, cy), new Vector2(cx + 4.6f, cy), brush, 1.0f);
-                dc.DrawEllipse(new Ellipse(new Vector2(cx, cy), 2.2f, 4.8f), brush, 1.0f);
-                break;
-
-            case GlassMenuIcon.Refresh:
-                dc.DrawEllipse(new Ellipse(new Vector2(cx, cy), 4.4f, 4.4f), brush, 1.35f);
-                dc.FillEllipse(new Ellipse(new Vector2(cx + 3.2f, cy - 3.0f), 1.6f, 1.6f), brush);
-                break;
-
-            case GlassMenuIcon.Folder:
-                dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(cx - 5.4f, cy - 3.4f, 10.8f, 7.6f), 1.6f, 1.6f), brush, 1.25f);
-                dc.DrawLine(new Vector2(cx - 5.2f, cy - 3.4f), new Vector2(cx - 1.2f, cy - 5.0f), brush, 1.25f);
-                break;
-
-            case GlassMenuIcon.Power:
-                dc.DrawEllipse(new Ellipse(new Vector2(cx, cy + 0.6f), 4.4f, 4.4f), brush, 1.35f);
-                dc.DrawLine(new Vector2(cx, cy - 5.2f), new Vector2(cx, cy + 0.2f), brush, 1.5f);
-                break;
-        }
-    }
-
     private void DrawBackgroundAppsContent(
         ID2D1DeviceContext dc, float w, bool dark,
         Color4 primary, Color4 secondary, Color4 macBlue)
@@ -811,22 +646,19 @@ internal sealed class GlassPopupWindow : IDisposable
         using var primaryBrush = dc.CreateSolidColorBrush(primary);
         using var secondaryBrush = dc.CreateSolidColorBrush(secondary);
         using var whiteBrush = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.98f));
-        using var blueBrush = dc.CreateSolidColorBrush(new Color4(macBlue.R, macBlue.G, macBlue.B, dark ? 0.80f : 0.88f));
-        using var tileBg = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.055f) : new Color4(1f, 1f, 1f, 0.42f));
-        using var tileRim = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.11f) : new Color4(0f, 0f, 0f, 0.08f));
+        using var blueBrush = dc.CreateSolidColorBrush(new Color4(macBlue.R, macBlue.G, macBlue.B, dark ? 0.84f : 0.90f));
+        using var tileHoverBg = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.10f) : new Color4(0f, 0f, 0f, 0.06f));
+        using var sepBrush = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.12f) : new Color4(0f, 0f, 0f, 0.10f));
 
         _headerFont.TextAlignment = TextAlignment.Leading;
-        dc.DrawText("Arrière-plan", _headerFont, new Vortice.Mathematics.Rect(14f, 10f, w - 64f, 20f), primaryBrush);
-        DrawValuePillBadge(dc, w - 44f, 10f, 32f, 20f, $"{_bgApps.Count}", dark, primary, false);
-
-        // macOS grouped frosted card around the tile grid
-        DrawGroupedCard(dc, _bgGridCardRect, dark, 12f);
+        dc.DrawText("Applications en arrière-plan", _headerFont, new Vortice.Mathematics.Rect(12f, 8f, w - 50f, 20f), secondaryBrush);
+        _subFont.TextAlignment = TextAlignment.Trailing;
+        dc.DrawText($"{_bgApps.Count}", _subFont, new Vortice.Mathematics.Rect(w - 42f, 8f, 30f, 20f), secondaryBrush);
 
         if (_bgApps.Count == 0)
         {
             _subFont.TextAlignment = TextAlignment.Center;
-            dc.DrawText("Aucune app en arrière-plan détectée", _subFont,
-                new Vortice.Mathematics.Rect(_bgGridCardRect.X + 8f, _bgGridCardRect.Y + 10f, _bgGridCardRect.Width - 16f, 26f), secondaryBrush);
+            dc.DrawText("Aucune app en arrière-plan", _subFont, new Vortice.Mathematics.Rect(10f, 36f, w - 20f, 24f), secondaryBrush);
         }
         else
         {
@@ -836,13 +668,12 @@ internal sealed class GlassPopupWindow : IDisposable
                 var app = _bgApps[appIdx];
                 bool hovered = _hoveredIndex == appIdx;
 
-                var rr = new RoundedRectangle(rect, 10f, 10f);
-                dc.FillRoundedRectangle(rr, hovered ? blueBrush : tileBg);
-                dc.DrawRoundedRectangle(rr, tileRim, 0.75f);
+                if (hovered)
+                    dc.FillRoundedRectangle(new RoundedRectangle(rect, 9f, 9f), tileHoverBg);
 
                 float iconSize = 24f;
                 float ix = rect.X + (rect.Width - iconSize) * 0.5f;
-                float iy = rect.Y + 8f;
+                float iy = rect.Y + 7f;
                 using ID2D1Bitmap? bmp = _d2d.CreateBitmapFromHIcon(dc, app.IconHandle);
                 if (bmp is not null)
                     dc.DrawBitmap(bmp, new Vortice.RawRectF(ix, iy, ix + iconSize, iy + iconSize), 1f, InterpolationMode.HighQualityCubic, null, null);
@@ -850,23 +681,26 @@ internal sealed class GlassPopupWindow : IDisposable
                 string shortName = app.Name.Length <= 8 ? app.Name : app.Name[..7] + "…";
                 _subFont.TextAlignment = TextAlignment.Center;
                 dc.DrawText(shortName, _subFont,
-                    new Vortice.Mathematics.Rect(rect.X + 2f, rect.Bottom - 18f, rect.Width - 4f, 15f),
-                    hovered ? whiteBrush : secondaryBrush);
+                    new Vortice.Mathematics.Rect(rect.X + 2f, rect.Bottom - 17f, rect.Width - 4f, 14f),
+                    hovered ? primaryBrush : secondaryBrush);
             }
         }
 
-        // macOS Liquid Glass footer pill button ("Réglages GlassBar…")
-        var fRr = new RoundedRectangle(_footerBtnRect, 10f, 10f);
-        dc.FillRoundedRectangle(fRr, _footerHovered ? blueBrush : tileBg);
-        dc.DrawRoundedRectangle(fRr, tileRim, 0.8f);
+        dc.DrawLine(new Vector2(12f, _footerBtnRect.Y - 5f), new Vector2(w - 12f, _footerBtnRect.Y - 5f), sepBrush, 0.9f);
+        if (_footerHovered)
+            dc.FillRoundedRectangle(new RoundedRectangle(_footerBtnRect, 6f, 6f), blueBrush);
 
-        DrawMenuVectorIcon(dc, GlassMenuIcon.Settings, _footerBtnRect.X + 22f, _footerBtnRect.Y + _footerBtnRect.Height * 0.5f,
-            _footerHovered ? whiteBrush : primaryBrush);
-
-        _itemFont.TextAlignment = TextAlignment.Center;
+        _itemFont.TextAlignment = TextAlignment.Leading;
         dc.DrawText("Réglages GlassBar…", _itemFont,
-            new Vortice.Mathematics.Rect(_footerBtnRect.X + 12f, _footerBtnRect.Y, _footerBtnRect.Width - 12f, _footerBtnRect.Height),
+            new Vortice.Mathematics.Rect(_footerBtnRect.X + 8f, _footerBtnRect.Y, _footerBtnRect.Width - 28f, _footerBtnRect.Height),
             _footerHovered ? whiteBrush : primaryBrush);
+
+        // macOS chevron on right
+        float cx = _footerBtnRect.Right - 10f;
+        float cy = _footerBtnRect.Y + _footerBtnRect.Height * 0.5f;
+        var chevBrush = _footerHovered ? whiteBrush : secondaryBrush;
+        dc.DrawLine(new Vector2(cx - 2.4f, cy - 3.6f), new Vector2(cx + 1.6f, cy), chevBrush, 1.45f);
+        dc.DrawLine(new Vector2(cx + 1.6f, cy), new Vector2(cx - 2.4f, cy + 3.6f), chevBrush, 1.45f);
     }
 
     public nint HandleMessage(uint msg, nint wParam, nint lParam)
@@ -1092,10 +926,11 @@ internal sealed class GlassPopupWindow : IDisposable
         _rootVisual.Dispose();
         _target.Dispose();
         _itemFont.Dispose();
-        _subFont.Dispose();
+        _shortcutFont.Dispose();
         _headerFont.Dispose();
         _cardTitleFont.Dispose();
         _cardPctFont.Dispose();
+        _subFont.Dispose();
         HostWin32.DestroyWindow(Hwnd);
     }
 }
