@@ -9,9 +9,12 @@ internal static class HostWin32
     public const uint WM_MOUSEACTIVATE = 0x0021;
     public const uint WM_DISPLAYCHANGE = 0x007E;
     public const uint WM_KEYDOWN = 0x0100;
+    public const uint WM_CHAR = 0x0102;
     public const uint WM_TIMER = 0x0113;
 
     public const int WA_INACTIVE = 0;
+    public const int VK_BACK = 0x08;
+    public const int VK_RETURN = 0x0D;
     public const int VK_ESCAPE = 0x1B;
     public const uint WM_MOUSEMOVE = 0x0200;
     public const uint WM_LBUTTONDOWN = 0x0201;

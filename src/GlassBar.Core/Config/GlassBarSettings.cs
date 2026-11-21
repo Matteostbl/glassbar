@@ -12,6 +12,13 @@ public sealed class GlassBarSettings
     public bool PerformanceMode { get; set; } = false;
     public bool HideNativeTaskbar { get; set; } = true;
     public bool StartWithWindows { get; set; } = false;
+    public bool UseGlassStartMenu { get; set; } = true;
+
+    // Draggable / customizable order of navbar elements
+    public static readonly string[] DefaultSectionOrder =
+        ["start", "apps", "gemini", "media", "bgapps", "network", "brightness", "volume", "clock"];
+
+    public List<string> SectionOrder { get; set; } = [.. DefaultSectionOrder];
 
     // Live customizable Liquid Glass overrides
     public float BlurRadius { get; set; } = 26.0f;
@@ -74,6 +81,43 @@ public sealed class GlassBarSettings
         CornerRadius = Math.Clamp(CornerRadius, 10f, 28f);
         IconSize = Math.Clamp(IconSize, 22f, 36f);
         HoverScale = Math.Clamp(HoverScale, 1.05f, 1.65f);
+        NormalizeSectionOrder();
+    }
+
+    public void NormalizeSectionOrder()
+    {
+        var normalized = new List<string>(DefaultSectionOrder.Length);
+        if (SectionOrder is not null)
+        {
+            foreach (var id in SectionOrder)
+            {
+                if (DefaultSectionOrder.Contains(id) && !normalized.Contains(id))
+                    normalized.Add(id);
+            }
+        }
+        foreach (var id in DefaultSectionOrder)
+        {
+            if (!normalized.Contains(id))
+                normalized.Add(id);
+        }
+        SectionOrder = normalized;
+    }
+
+    public bool MoveSection(string sourceId, string targetId)
+    {
+        NormalizeSectionOrder();
+        int from = SectionOrder.IndexOf(sourceId);
+        int to = SectionOrder.IndexOf(targetId);
+        if (from < 0 || to < 0 || from == to) return false;
+
+        SectionOrder.RemoveAt(from);
+        SectionOrder.Insert(to, sourceId);
+        return true;
+    }
+
+    public void ResetSectionOrder()
+    {
+        SectionOrder = [.. DefaultSectionOrder];
     }
 
     public void ResetAppearanceDefaults()

@@ -70,11 +70,18 @@ public sealed class PinnedAppsStore
         int idx = _items.FindIndex(x => PathEquals(x.ExecutablePath, exePath));
         if (idx < 0) return false;
         int next = Math.Clamp(idx + delta, 0, _items.Count - 1);
-        if (next == idx) return false;
+        return MoveTo(idx, next);
+    }
 
-        var item = _items[idx];
-        _items.RemoveAt(idx);
-        _items.Insert(next, item);
+    public bool MoveTo(int fromIndex, int toIndex)
+    {
+        if (fromIndex < 0 || fromIndex >= _items.Count) return false;
+        toIndex = Math.Clamp(toIndex, 0, _items.Count - 1);
+        if (fromIndex == toIndex) return false;
+
+        var item = _items[fromIndex];
+        _items.RemoveAt(fromIndex);
+        _items.Insert(toIndex, item);
         Save();
         return true;
     }

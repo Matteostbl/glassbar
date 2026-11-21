@@ -49,6 +49,7 @@ public sealed class LiquidGlassCapsule : IDisposable
     public float Y { get; private set; }
     public float WidthDip => _widthDip;
     public float HeightDip => _heightDip;
+    public float TintOpacityMultiplier { get; set; } = 1.0f;
 
     public LiquidGlassCapsule(
         Compositor compositor,
@@ -100,7 +101,8 @@ public sealed class LiquidGlassCapsule : IDisposable
     {
         _theme = theme;
         var tint = RgbaColor.ParseHex(theme.Glass.TintColor);
-        _tintBrush.Color = Direct2DContext.ToWinColor(tint);
+        byte scaledAlpha = (byte)Math.Clamp(MathF.Round(tint.A * TintOpacityMultiplier), 0f, 255f);
+        _tintBrush.Color = Windows.UI.Color.FromArgb(scaledAlpha, tint.R, tint.G, tint.B);
 
         byte shadowAlpha = (byte)Math.Clamp(theme.Glass.ShadowOpacity * 255f, 0f, 255f);
         _dropShadow.Color = Windows.UI.Color.FromArgb(shadowAlpha, 4, 8, 18);

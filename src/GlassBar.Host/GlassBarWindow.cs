@@ -42,6 +42,10 @@ internal sealed class GlassBarWindow : IDisposable
     private readonly Action<GlassBarWindow, int, int> _onShowAudioFlyout;
     private readonly Action<GlassBarWindow, int, int> _onShowBrightnessFlyout;
     private readonly Action<GlassBarWindow, int, int> _onShowCalendarFlyout;
+    private readonly Action<GlassBarWindow, int, int> _onShowStartMenu;
+    private readonly Action<int, int> _onReorderPinnedApp;
+    private readonly Action<string, string> _onReorderSection;
+    private readonly Action _onSectionOrderCommitted;
     private readonly Action _onToggleTheme;
     private readonly Action _onOpenGeminiDashboard;
     private readonly Action<int> _onAdjustGeminiPercent;
@@ -87,7 +91,17 @@ internal sealed class GlassBarWindow : IDisposable
 
     private readonly record struct HitZone(string Id, float X, float Y, float W, float H, int AppIndex = -1);
     private readonly List<HitZone> _zones = [];
+    private readonly List<(string SectionId, RectangleF Rect)> _sectionBounds = [];
     private string? _hoveredZoneId;
+
+    // Live drag-and-drop state for apps & navbar sections
+    private enum DragMode { None, App, Section }
+    private DragMode _pressMode = DragMode.None;
+    private bool _isDragging;
+    private int _dragAppIndex = -1;
+    private string? _dragSectionId;
+    private float _pressStartClientXDip;
+    private float _dragCursorClientXDip;
 
     // Layout rects (dock-local DIPs)
     private RectangleF _startRect;
@@ -146,6 +160,10 @@ internal sealed class GlassBarWindow : IDisposable
         Action<GlassBarWindow, int, int> onShowAudioFlyout,
         Action<GlassBarWindow, int, int> onShowBrightnessFlyout,
         Action<GlassBarWindow, int, int> onShowCalendarFlyout,
+        Action<GlassBarWindow, int, int> onShowStartMenu,
+        Action<int, int> onReorderPinnedApp,
+        Action<string, string> onReorderSection,
+        Action onSectionOrderCommitted,
         Action onToggleTheme,
         Action onOpenGeminiDashboard,
         Action<int> onAdjustGeminiPercent,
@@ -166,6 +184,10 @@ internal sealed class GlassBarWindow : IDisposable
         _onShowAudioFlyout = onShowAudioFlyout;
         _onShowBrightnessFlyout = onShowBrightnessFlyout;
         _onShowCalendarFlyout = onShowCalendarFlyout;
+        _onShowStartMenu = onShowStartMenu;
+        _onReorderPinnedApp = onReorderPinnedApp;
+        _onReorderSection = onReorderSection;
+        _onSectionOrderCommitted = onSectionOrderCommitted;
         _onToggleTheme = onToggleTheme;
         _onOpenGeminiDashboard = onOpenGeminiDashboard;
         _onAdjustGeminiPercent = onAdjustGeminiPercent;
@@ -399,75 +421,126 @@ internal sealed class GlassBarWindow : IDisposable
 
         _zones.Clear();
         _appSlots.Clear();
+        _sectionBounds.Clear();
+        _hasDivider = false;
+
+        _settings.NormalizeSectionOrder();
+
+        // Determine visible ordered sections so gaps and the macOS divider place cleanly in ANY user order
+        var visibleSections = new List<string>();
+        foreach (string sec in _settings.SectionOrder)
+        {
+            bool visible = sec switch
+            {
+                "start" => true,
+                "apps" => appCount > 0,
+                "gemini" => _showGemini,
+                "media" => _showMedia,
+                "bgapps" => true,
+                "network" => _showSystem,
+                "brightness" => _showSystem,
+                "volume" => _showSystem,
+                "clock" => _showClock,
+                _ => false
+            };
+            if (visible) visibleSections.Add(sec);
+        }
+
+        static bool IsCircleBtn(string id) => id is "bgapps" or "network" or "brightness" or "volume";
 
         float cursor = padX;
-
-        // 1. Start / Launchpad Frosted Pill (far left)
-        _startRect = new RectangleF(cursor, tilePadY, startW, tileH);
-        _zones.Add(new HitZone("start", cursor, tilePadY, startW, tileH));
-        cursor += startW + gap + 2f;
-
-        // 2. FIXED PINNED APPS (frameless macOS Dock icons floating directly on the glass!)
-        for (int i = 0; i < appCount; i++)
+        for (int sIdx = 0; sIdx < visibleSections.Count; sIdx++)
         {
-            var r = new RectangleF(cursor, tilePadY, appSlotW, tileH);
-            _appSlots.Add((r, _dockApps[i]));
-            _zones.Add(new HitZone($"app_{i}", r.X, r.Y, r.Width, r.Height, AppIndex: i));
-            cursor += appSlotW + (i < appCount - 1 ? appGap : gap);
+            string sec = visibleSections[sIdx];
+            string? nextSec = sIdx + 1 < visibleSections.Count ? visibleSections[sIdx + 1] : null;
+            float nextGap = nextSec is null ? 0f : (IsCircleBtn(sec) && IsCircleBtn(nextSec) ? circleGap : gap);
+
+            switch (sec)
+            {
+                case "start":
+                    _startRect = new RectangleF(cursor, tilePadY, startW, tileH);
+                    _zones.Add(new HitZone("start", cursor, tilePadY, startW, tileH));
+                    _sectionBounds.Add(("start", _startRect));
+                    cursor += startW + (nextSec == "apps" ? gap + 2f : nextGap);
+                    break;
+
+                case "apps":
+                {
+                    float appsLeft = cursor;
+                    for (int i = 0; i < appCount; i++)
+                    {
+                        var r = new RectangleF(cursor, tilePadY, appSlotW, tileH);
+                        _appSlots.Add((r, _dockApps[i]));
+                        _zones.Add(new HitZone($"app_{i}", r.X, r.Y, r.Width, r.Height, AppIndex: i));
+                        cursor += appSlotW + (i < appCount - 1 ? appGap : 0f);
+                    }
+                    _sectionBounds.Add(("apps", new RectangleF(appsLeft, tilePadY, cursor - appsLeft, tileH)));
+
+                    if (nextSec is not null && nextSec != "start")
+                    {
+                        _hasDivider = true;
+                        _dividerX = cursor + gap + 2f;
+                        cursor += gap + dividerSpace;
+                    }
+                    else
+                    {
+                        cursor += nextGap;
+                    }
+                    break;
+                }
+
+                case "gemini":
+                    _geminiRect = new RectangleF(cursor, tilePadY, geminiW, tileH);
+                    _zones.Add(new HitZone("gemini", cursor, tilePadY, geminiW, tileH));
+                    _sectionBounds.Add(("gemini", _geminiRect));
+                    cursor += geminiW + nextGap;
+                    break;
+
+                case "media":
+                    _mediaRect = new RectangleF(cursor, tilePadY, mediaW, tileH);
+                    _zones.Add(new HitZone("media", cursor, tilePadY, mediaW, tileH));
+                    _sectionBounds.Add(("media", _mediaRect));
+                    cursor += mediaW + nextGap;
+                    break;
+
+                case "bgapps":
+                    _bgAppsRect = new RectangleF(cursor, circlePadY, circleBtnSize, circleBtnSize);
+                    _zones.Add(new HitZone("bgapps", _bgAppsRect.X, _bgAppsRect.Y, _bgAppsRect.Width, _bgAppsRect.Height));
+                    _sectionBounds.Add(("bgapps", _bgAppsRect));
+                    cursor += circleBtnSize + nextGap;
+                    break;
+
+                case "network":
+                    _networkRect = new RectangleF(cursor, circlePadY, circleBtnSize, circleBtnSize);
+                    _zones.Add(new HitZone("network", _networkRect.X, _networkRect.Y, _networkRect.Width, _networkRect.Height));
+                    _sectionBounds.Add(("network", _networkRect));
+                    cursor += circleBtnSize + nextGap;
+                    break;
+
+                case "brightness":
+                    _brightnessRect = new RectangleF(cursor, circlePadY, circleBtnSize, circleBtnSize);
+                    _zones.Add(new HitZone("brightness", _brightnessRect.X, _brightnessRect.Y, _brightnessRect.Width, _brightnessRect.Height));
+                    _sectionBounds.Add(("brightness", _brightnessRect));
+                    cursor += circleBtnSize + nextGap;
+                    break;
+
+                case "volume":
+                    _volumeRect = new RectangleF(cursor, circlePadY, circleBtnSize, circleBtnSize);
+                    _zones.Add(new HitZone("volume", _volumeRect.X, _volumeRect.Y, _volumeRect.Width, _volumeRect.Height));
+                    _sectionBounds.Add(("volume", _volumeRect));
+                    cursor += circleBtnSize + nextGap;
+                    break;
+
+                case "clock":
+                    _clockRect = new RectangleF(cursor, tilePadY, clockW, tileH);
+                    _zones.Add(new HitZone("clock", cursor, tilePadY, clockW, tileH));
+                    _sectionBounds.Add(("clock", _clockRect));
+                    cursor += clockW + nextGap;
+                    break;
+            }
         }
 
-        // Authentic macOS Dock vertical glass divider separating Apps from Right Widgets
-        _hasDivider = anyRightItem && appCount > 0;
-        if (_hasDivider)
-        {
-            _dividerX = cursor + 2f;
-            cursor += dividerSpace;
-        }
-
-        // 3. RIGHT FROSTED GLASS WIDGETS
-        if (_showGemini)
-        {
-            _geminiRect = new RectangleF(cursor, tilePadY, geminiW, tileH);
-            _zones.Add(new HitZone("gemini", cursor, tilePadY, geminiW, tileH));
-            cursor += geminiW + gap;
-        }
-
-        if (_showMedia)
-        {
-            _mediaRect = new RectangleF(cursor, tilePadY, mediaW, tileH);
-            _zones.Add(new HitZone("media", cursor, tilePadY, mediaW, tileH));
-            cursor += mediaW + gap;
-        }
-
-        // Standalone iOS-style circular glass buttons: (^)  (Net)  (Sun)  (Vol)
-        _bgAppsRect = new RectangleF(cursor, circlePadY, circleBtnSize, circleBtnSize);
-        _zones.Add(new HitZone("bgapps", _bgAppsRect.X, _bgAppsRect.Y, _bgAppsRect.Width, _bgAppsRect.Height));
-        cursor += circleBtnSize + circleGap;
-
-        if (_showSystem)
-        {
-            _networkRect = new RectangleF(cursor, circlePadY, circleBtnSize, circleBtnSize);
-            _zones.Add(new HitZone("network", _networkRect.X, _networkRect.Y, _networkRect.Width, _networkRect.Height));
-            cursor += circleBtnSize + circleGap;
-
-            _brightnessRect = new RectangleF(cursor, circlePadY, circleBtnSize, circleBtnSize);
-            _zones.Add(new HitZone("brightness", _brightnessRect.X, _brightnessRect.Y, _brightnessRect.Width, _brightnessRect.Height));
-            cursor += circleBtnSize + circleGap;
-
-            _volumeRect = new RectangleF(cursor, circlePadY, circleBtnSize, circleBtnSize);
-            _zones.Add(new HitZone("volume", _volumeRect.X, _volumeRect.Y, _volumeRect.Width, _volumeRect.Height));
-            cursor += circleBtnSize + gap;
-        }
-
-        // Date & Clock anchored at far right
-        if (_showClock)
-        {
-            _clockRect = new RectangleF(cursor, tilePadY, clockW, tileH);
-            _zones.Add(new HitZone("clock", cursor, tilePadY, clockW, tileH));
-        }
-
-        float exactRight = _showClock ? _clockRect.Right : (_showSystem ? _volumeRect.Right : _bgAppsRect.Right);
-        float totalDockW = exactRight + padX;
+        float totalDockW = cursor + padX;
         float dockX = (_barWidthDip - totalDockW) * 0.5f;
         float dockY = ShadowPadTopDip;
 
@@ -526,6 +599,23 @@ internal sealed class GlassBarWindow : IDisposable
 
             if (_showClock)
                 DrawDateClockCard(dc, _clockRect, tileRadius, dark, primary, secondary);
+
+            // Subtle luminous macOS #0A84FF glass halo on the section currently being dragged
+            if (_isDragging && _pressMode == DragMode.Section && _dragSectionId is not null)
+            {
+                var dragged = _sectionBounds.FirstOrDefault(s => s.SectionId == _dragSectionId);
+                if (dragged.Rect.Width > 0)
+                {
+                    float r = _dragSectionId is "bgapps" or "network" or "brightness" or "volume"
+                        ? dragged.Rect.Height * 0.5f
+                        : tileRadius;
+                    using var haloFill = dc.CreateSolidColorBrush(new Color4(0.04f, 0.52f, 1.00f, 0.16f));
+                    using var haloRim = dc.CreateSolidColorBrush(new Color4(0.24f, 0.68f, 1.00f, 0.85f));
+                    var rr = new RoundedRectangle(dragged.Rect, r, r);
+                    dc.FillRoundedRectangle(rr, haloFill);
+                    dc.DrawRoundedRectangle(rr, haloRim, 1.5f);
+                }
+            }
         });
     }
 
@@ -560,10 +650,13 @@ internal sealed class GlassBarWindow : IDisposable
                 bool isHovered = _hoveredZoneId == $"app_{i}";
                 if (isHovered) hoveredIndex = i;
 
-                float progress = Math.Clamp((scale - 1.0f) / (maxScale - 1.0f), 0f, 1f);
-                float drawSize = baseIcon * scale;
-                float liftY = progress * 13f;
-                float cx = dockX + rect.X + rect.Width * 0.5f;
+                bool isDraggedApp = _isDragging && _pressMode == DragMode.App && _dragAppIndex == i;
+                float progress = isDraggedApp ? 0.55f : Math.Clamp((scale - 1.0f) / (maxScale - 1.0f), 0f, 1f);
+                float drawSize = isDraggedApp ? baseIcon * 1.22f : baseIcon * scale;
+                float liftY = isDraggedApp ? 11f : progress * 13f;
+                float cx = isDraggedApp
+                    ? Math.Clamp(_dragCursorClientXDip, dockX + _appSlots[0].Rect.X, dockX + _appSlots[^1].Rect.Right)
+                    : dockX + rect.X + rect.Width * 0.5f;
                 float cy = dockY + rect.Y + rect.Height * 0.5f - 1.8f - liftY;
                 float ix = cx - drawSize * 0.5f;
                 float iy = cy - drawSize * 0.5f;
@@ -592,7 +685,7 @@ internal sealed class GlassBarWindow : IDisposable
             }
 
             // Frosted macOS Dock floating label pill right above the hovered app icon
-            if (hoveredIndex >= 0 && hoveredIndex < _appSlots.Count)
+            if (!_isDragging && hoveredIndex >= 0 && hoveredIndex < _appSlots.Count)
             {
                 var (rect, app) = _appSlots[hoveredIndex];
                 string tipText = Truncate(app.Name, 24);
@@ -1138,16 +1231,37 @@ internal sealed class GlassBarWindow : IDisposable
                     HostWin32.TrackMouseEvent(ref tme);
                     _trackingMouseLeave = true;
                 }
-                UpdateHoverFromClientPoint((short)(lParam & 0xFFFF), (short)((lParam >> 16) & 0xFFFF));
+                int moveX = (short)(lParam & 0xFFFF);
+                int moveY = (short)((lParam >> 16) & 0xFFFF);
+                if (_pressMode != DragMode.None)
+                {
+                    HandleDragMove(moveX);
+                    return 0;
+                }
+                UpdateHoverFromClientPoint(moveX, moveY);
                 return 0;
 
             case HostWin32.WM_MOUSELEAVE:
                 _trackingMouseLeave = false;
-                ClearHover();
+                if (!_isDragging)
+                    ClearHover();
+                return 0;
+
+            case HostWin32.WM_LBUTTONDOWN:
+                BeginPotentialDrag((short)(lParam & 0xFFFF), (short)((lParam >> 16) & 0xFFFF));
+                return 0;
+
+            case 0x0215: // WM_CAPTURECHANGED
+                FinishDrag(saveSections: true);
                 return 0;
 
             case HostWin32.WM_LBUTTONUP:
-                HandleLeftClick((short)(lParam & 0xFFFF), (short)((lParam >> 16) & 0xFFFF));
+                int upX = (short)(lParam & 0xFFFF);
+                int upY = (short)((lParam >> 16) & 0xFFFF);
+                bool wasDragging = _isDragging;
+                FinishDrag(saveSections: wasDragging);
+                if (!wasDragging)
+                    HandleLeftClick(upX, upY);
                 return 0;
 
             case HostWin32.WM_RBUTTONUP:
@@ -1186,6 +1300,8 @@ internal sealed class GlassBarWindow : IDisposable
 
     private void UpdateClickThroughFromCursor()
     {
+        if (_isDragging) return;
+
         if (!HostWin32.GetCursorPos(out var pt))
             return;
 
@@ -1335,6 +1451,111 @@ internal sealed class GlassBarWindow : IDisposable
         return null;
     }
 
+    private void BeginPotentialDrag(int clientX, int clientY)
+    {
+        float xDip = clientX / _dpiScale;
+        float yDip = clientY / _dpiScale;
+        HitZone? zone = FindZoneAtClientDip(xDip, yDip);
+        if (zone is null)
+        {
+            _pressMode = DragMode.None;
+            return;
+        }
+
+        _pressStartClientXDip = xDip;
+        _dragCursorClientXDip = xDip;
+        _isDragging = false;
+
+        if (zone.Value.AppIndex >= 0 && zone.Value.AppIndex < _appSlots.Count)
+        {
+            _pressMode = DragMode.App;
+            _dragAppIndex = zone.Value.AppIndex;
+            _dragSectionId = null;
+        }
+        else
+        {
+            _pressMode = DragMode.Section;
+            _dragSectionId = zone.Value.Id;
+            _dragAppIndex = -1;
+        }
+    }
+
+    private void HandleDragMove(int clientX)
+    {
+        float xDip = clientX / _dpiScale;
+        _dragCursorClientXDip = xDip;
+
+        float threshold = _pressMode == DragMode.App ? 8f : 12f;
+        if (!_isDragging)
+        {
+            if (MathF.Abs(xDip - _pressStartClientXDip) < threshold)
+                return;
+
+            _isDragging = true;
+            HostWin32.SetCapture(Hwnd);
+            RedrawDock();
+            RedrawMagnifiedIconsOverlay();
+        }
+
+        float localX = xDip - _dockCapsule.X;
+
+        if (_pressMode == DragMode.App && _dragAppIndex >= 0 && _dragAppIndex < _appSlots.Count)
+        {
+            for (int i = 0; i < _appSlots.Count; i++)
+            {
+                if (i == _dragAppIndex) continue;
+                var slot = _appSlots[i].Rect;
+                float center = slot.X + slot.Width * 0.5f;
+                if ((i < _dragAppIndex && localX < center) || (i > _dragAppIndex && localX > center))
+                {
+                    int from = _dragAppIndex;
+                    _dragAppIndex = i;
+                    _onReorderPinnedApp(from, i);
+                    break;
+                }
+            }
+            RedrawMagnifiedIconsOverlay();
+        }
+        else if (_pressMode == DragMode.Section && _dragSectionId is not null)
+        {
+            for (int i = 0; i < _sectionBounds.Count; i++)
+            {
+                var (secId, rect) = _sectionBounds[i];
+                if (secId == _dragSectionId) continue;
+
+                int myIdx = _sectionBounds.FindIndex(s => s.SectionId == _dragSectionId);
+                if (myIdx < 0) break;
+
+                float center = rect.X + rect.Width * 0.5f;
+                if ((i < myIdx && localX < center) || (i > myIdx && localX > center))
+                {
+                    _onReorderSection(_dragSectionId, secId);
+                    break;
+                }
+            }
+        }
+    }
+
+    private void FinishDrag(bool saveSections)
+    {
+        bool hadDrag = _isDragging;
+        bool wasSection = _pressMode == DragMode.Section;
+
+        _pressMode = DragMode.None;
+        _isDragging = false;
+        _dragAppIndex = -1;
+        _dragSectionId = null;
+
+        if (hadDrag)
+        {
+            HostWin32.ReleaseCapture();
+            if (saveSections && wasSection)
+                _onSectionOrderCommitted();
+            RedrawDock();
+            RedrawMagnifiedIconsOverlay();
+        }
+    }
+
     private void HandleLeftClick(int clientX, int clientY)
     {
         HitZone? zone = FindZoneAtClientDip(clientX / _dpiScale, clientY / _dpiScale);
@@ -1343,7 +1564,8 @@ internal sealed class GlassBarWindow : IDisposable
         switch (zone.Value.Id)
         {
             case "start":
-                ShellActions.OpenStartMenu();
+                var (sx, sy) = DockTopAnchorForZone(_startRect);
+                _onShowStartMenu(this, sx, sy);
                 break;
             case "clock":
                 _onToggleTheme();

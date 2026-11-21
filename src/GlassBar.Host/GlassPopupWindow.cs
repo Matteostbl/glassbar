@@ -221,7 +221,11 @@ internal sealed class GlassPopupWindow : IDisposable
         _rootVisual.Size = new Vector2(winWPx, winHPx);
         _target.Root = _rootVisual;
 
-        _card = new LiquidGlassCapsule(_compositor, _d2d, glassBrush, theme);
+        _card = new LiquidGlassCapsule(_compositor, _d2d, glassBrush, theme)
+        {
+            TintOpacityMultiplier = 0.34f
+        };
+        _card.ApplyTheme(theme);
         _rootVisual.Children.InsertAtTop(_card.RootVisual);
         _card.SetBounds(PadDip, PadDip, cardW, cardH, cardRadius, _dpiScale, animatePosition: false);
         Redraw();
@@ -365,10 +369,10 @@ internal sealed class GlassPopupWindow : IDisposable
 
         _card.Redraw((dc, w, h) =>
         {
-            // Whisper-light optical frost ONLY (lets LiquidGlassCapsule's live HostBackdropBrush + _tintVisual shine vividly!)
+            // Ultra-sheer crystal Liquid Glass wash so desktop colors & windows shine clearly through!
             Color4 frostWash = dark
-                ? new Color4(0.11f, 0.13f, 0.18f, 0.14f)
-                : new Color4(0.97f, 0.98f, 1.00f, 0.28f);
+                ? new Color4(0.10f, 0.12f, 0.18f, 0.04f)
+                : new Color4(0.98f, 0.99f, 1.00f, 0.16f);
 
             using (var backing = dc.CreateSolidColorBrush(frostWash))
                 dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(0.5f, 0.5f, w - 1f, h - 1f), radius, radius), backing);

@@ -39,6 +39,7 @@ internal static class Program
     private static MonitorBrightnessProvider? _brightnessProvider;
     private static NetworkStatusProvider? _networkProvider;
     private static GlassPopupWindow? _activePopup;
+    private static GlassStartMenuWindow? _startMenu;
     private static GlassSettingsWindow? _settingsWindow;
     private static uint _taskbarCreatedMsg;
 
@@ -356,6 +357,24 @@ internal static class Program
                 onShowAudioFlyout: ShowAudioFlyout,
                 onShowBrightnessFlyout: ShowBrightnessFlyout,
                 onShowCalendarFlyout: ShowCalendarFlyout,
+                onShowStartMenu: ShowStartMenu,
+                onReorderPinnedApp: (fromIdx, toIdx) =>
+                {
+                    if (_pinnedStore is not null && _pinnedStore.MoveTo(fromIdx, toIdx))
+                    {
+                        RefreshDockAppsOnAllBars();
+                        _settingsWindow?.RefreshUi();
+                    }
+                },
+                onReorderSection: (sourceId, targetId) =>
+                {
+                    if (Settings.MoveSection(sourceId, targetId))
+                    {
+                        foreach (var b in WindowsByHwnd.Values)
+                            b.LayoutAndRender(animateDock: false);
+                    }
+                },
+                onSectionOrderCommitted: () => Settings.Save(),
                 onToggleTheme: ToggleTheme,
                 onOpenGeminiDashboard: () => _geminiProvider?.OpenDashboard(),
                 onAdjustGeminiPercent: delta =>
@@ -392,6 +411,7 @@ internal static class Program
         }
 
         _brightnessProvider?.PrimeMonitorsAsync(monitors.Select(m => m.Handle));
+        _ = Task.Run(() => StartMenuAppsScanner.GetInstalledApps());
 
         RefreshDockAppsOnAllBars();
         PushWidgetSnapshots();
@@ -453,6 +473,45 @@ internal static class Program
             _activePopup = null;
             popup.Dispose();
         }
+        if (_startMenu is not null)
+        {
+            var sm = _startMenu;
+            _startMenu = null;
+            sm.Dispose();
+        }
+    }
+
+    private static void ShowStartMenu(GlassBarWindow sourceBar, int anchorX, int anchorY)
+    {
+        if (!Settings.UseGlassStartMenu)
+        {
+            ShellActions.OpenStartMenu();
+            return;
+        }
+
+        if (_startMenu is not null)
+        {
+            CloseActivePopup();
+            return;
+        }
+
+        if (_compositor is null || _d2d is null || _sharedGlassBrush is null || _pinnedStore is null || _pinnedIcons is null)
+            return;
+
+        CloseActivePopup();
+
+        _startMenu = new GlassStartMenuWindow(
+            WindowClassName, sourceBar.Monitor, anchorX, anchorY,
+            _compositor, _d2d, _sharedGlassBrush, _activeTheme,
+            _pinnedStore, _pinnedIcons,
+            onPinnedChanged: () =>
+            {
+                RefreshDockAppsOnAllBars();
+                _settingsWindow?.RefreshUi();
+            },
+            onOpenSettings: () => OpenSettingsWindow(sourceBar),
+            onOpenNativeStart: ShellActions.OpenStartMenu,
+            onClosed: () => _startMenu = null);
     }
 
     private static void ShowAppContextMenu(GlassBarWindow sourceBar, DockAppItem app, int anchorX, int anchorY)
@@ -805,6 +864,9 @@ internal static class Program
 
         if (_activePopup is not null && hwnd == _activePopup.Hwnd)
             return _activePopup.HandleMessage(msg, wParam, lParam);
+
+        if (_startMenu is not null && hwnd == _startMenu.Hwnd)
+            return _startMenu.HandleMessage(msg, wParam, lParam);
 
         if (_settingsWindow is not null && hwnd == _settingsWindow.Hwnd)
             return _settingsWindow.HandleMessage(msg, wParam, lParam);

@@ -147,7 +147,11 @@ internal sealed class GlassSettingsWindow : IDisposable
         _rootVisual.Size = new Vector2(winW, winH);
         _target.Root = _rootVisual;
 
-        _windowCard = new LiquidGlassCapsule(_compositor, _d2d, sharedGlassBrush, theme);
+        _windowCard = new LiquidGlassCapsule(_compositor, _d2d, sharedGlassBrush, theme)
+        {
+            TintOpacityMultiplier = 0.55f
+        };
+        _windowCard.ApplyTheme(theme);
         _rootVisual.Children.InsertAtTop(_windowCard.RootVisual);
         _windowCard.SetBounds(PadDip, PadDip, CardW, CardH, 18f, _dpiScale, animatePosition: false);
 
@@ -192,9 +196,9 @@ internal sealed class GlassSettingsWindow : IDisposable
 
         _windowCard.Redraw((dc, w, h) =>
         {
-            // Airy translucent macOS System Settings glass base (lets blurred desktop glow behind!)
-            Color4 mainGlass = dark ? new Color4(0.07f, 0.09f, 0.14f, 0.22f) : new Color4(0.95f, 0.97f, 1f, 0.36f);
-            Color4 sidebarGlass = dark ? new Color4(1f, 1f, 1f, 0.045f) : new Color4(1f, 1f, 1f, 0.30f);
+            // Ultra-airy translucent macOS System Settings Liquid Glass base
+            Color4 mainGlass = dark ? new Color4(0.07f, 0.09f, 0.14f, 0.10f) : new Color4(0.95f, 0.97f, 1f, 0.24f);
+            Color4 sidebarGlass = dark ? new Color4(1f, 1f, 1f, 0.04f) : new Color4(1f, 1f, 1f, 0.26f);
             Color4 hairline = dark ? new Color4(1f, 1f, 1f, 0.10f) : new Color4(0f, 0f, 0f, 0.08f);
 
             using (var bg = dc.CreateSolidColorBrush(mainGlass))
@@ -427,33 +431,49 @@ internal sealed class GlassSettingsWindow : IDisposable
 
     private void DrawDockTab(ID2D1DeviceContext dc, float x, float y, float w, bool dark, Color4 primary, Color4 secondary, Color4 accent, Color4 macGreen)
     {
-        DrawGroupedCardBackground(dc, x, y, w, 46f * 4, dark);
-        DrawToggleRow(dc, x, y, w, 46f, "hidewin", "Remplacer la barre Windows native", _settings.HideNativeTaskbar, dark, primary, macGreen,
+        const float rH = 42f;
+        DrawGroupedCardBackground(dc, x, y, w, rH * 5, dark);
+        DrawToggleRow(dc, x, y, w, rH, "hidewin", "Remplacer la barre Windows native", _settings.HideNativeTaskbar, dark, primary, macGreen,
             () => _onToggleNativeTaskbar());
-        DrawRowDivider(dc, x, y + 46f, w, dark);
+        DrawRowDivider(dc, x, y + rH, w, dark);
 
-        DrawToggleRow(dc, x, y + 46f, w, 46f, "allmon", "Afficher sur tous les écrans (3 moniteurs)", _settings.ShowOnAllMonitors, dark, primary, macGreen,
+        DrawToggleRow(dc, x, y + rH, w, rH, "startmenu", "Menu Démarrer Liquid Glass (clic sur Démarrer)", _settings.UseGlassStartMenu, dark, primary, macGreen,
+            () => { _settings.UseGlassStartMenu = !_settings.UseGlassStartMenu; _settings.Save(); Redraw(); });
+        DrawRowDivider(dc, x, y + rH * 2, w, dark);
+
+        DrawToggleRow(dc, x, y + rH * 2, w, rH, "allmon", "Afficher sur tous les écrans (3 moniteurs)", _settings.ShowOnAllMonitors, dark, primary, macGreen,
             () => { _settings.ShowOnAllMonitors = !_settings.ShowOnAllMonitors; _settings.Save(); _onLayoutOrMonitorsChanged(); });
-        DrawRowDivider(dc, x, y + 92f, w, dark);
+        DrawRowDivider(dc, x, y + rH * 3, w, dark);
 
-        DrawToggleRow(dc, x, y + 92f, w, 46f, "compact", "Mode Compact", _settings.IsCompactMode, dark, primary, macGreen,
+        DrawToggleRow(dc, x, y + rH * 3, w, rH, "compact", "Mode Compact", _settings.IsCompactMode, dark, primary, macGreen,
             () => { _settings.IsCompactMode = !_settings.IsCompactMode; _settings.Save(); _onLayoutOrMonitorsChanged(); });
-        DrawRowDivider(dc, x, y + 138f, w, dark);
+        DrawRowDivider(dc, x, y + rH * 4, w, dark);
 
         bool startupOn = StartupManager.IsEnabled();
-        DrawToggleRow(dc, x, y + 138f, w, 46f, "startup", "Lancer automatiquement avec Windows", startupOn, dark, primary, macGreen,
+        DrawToggleRow(dc, x, y + rH * 4, w, rH, "startup", "Lancer automatiquement avec Windows", startupOn, dark, primary, macGreen,
             () => { bool next = !StartupManager.IsEnabled(); StartupManager.SetEnabled(next); _settings.StartWithWindows = next; _settings.Save(); Redraw(); });
 
-        y += 46f * 4 + 14f;
+        y += rH * 5 + 12f;
 
-        DrawGroupedCardBackground(dc, x, y, w, 46f * 2, dark);
-        DrawToggleRow(dc, x, y, w, 46f, "anims", "Grossissement au survol façon macOS", _settings.EnableAnimations, dark, primary, macGreen,
+        DrawGroupedCardBackground(dc, x, y, w, rH * 2, dark);
+        DrawToggleRow(dc, x, y, w, rH, "anims", "Grossissement au survol façon macOS", _settings.EnableAnimations, dark, primary, macGreen,
             () => { _settings.EnableAnimations = !_settings.EnableAnimations; _settings.Save(); _onAppearanceChanged(); });
-        DrawRowDivider(dc, x, y + 46f, w, dark);
+        DrawRowDivider(dc, x, y + rH, w, dark);
 
-        DrawSliderRow(dc, x, y + 46f, w, 46f, "zoom", "Amplitude du grossissement", $"{_settings.HoverScale:0.00}×",
+        DrawSliderRow(dc, x, y + rH, w, rH, "zoom", "Amplitude du grossissement", $"{_settings.HoverScale:0.00}×",
             _settings.HoverScale, 1.10f, 1.65f, dark, primary, secondary, accent,
             v => { float r = MathF.Round(v * 20f) / 20f; if (MathF.Abs(r - _settings.HoverScale) >= 0.01f) { _settings.HoverScale = r; _onAppearanceChanged(); } });
+
+        y += rH * 2 + 12f;
+
+        DrawGroupedCardBackground(dc, x, y, w, rH, dark);
+        DrawRowLabel(dc, x + 14f, y, 310f, rH, "Glissez-déposez les éléments directement sur la barre", secondary);
+        DrawPillButton(dc, x + w - 144f, y + 7f, 130f, 28f, "reset_order", "Réinitialiser l'ordre", dark, primary, false, () =>
+        {
+            _settings.ResetSectionOrder();
+            _settings.Save();
+            _onAppearanceChanged();
+        });
     }
 
     private void DrawPinnedAppsTab(ID2D1DeviceContext dc, float x, float y, float w, bool dark, Color4 primary, Color4 secondary, Color4 accent, Color4 macRed)

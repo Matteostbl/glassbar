@@ -48,6 +48,66 @@ public static class ShellActions
         catch { }
     }
 
+    public static void OpenExplorer()
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo { FileName = "explorer.exe", UseShellExecute = true });
+        }
+        catch { }
+    }
+
+    public static void LockSession()
+    {
+        try { LockWorkStation(); } catch { }
+    }
+
+    public static void SleepComputer()
+    {
+        try { SetSuspendState(hibernate: false, forceCritical: false, disableWakeEvent: false); } catch { }
+    }
+
+    public static void RestartComputer()
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = "shutdown.exe",
+                Arguments = "/r /t 0",
+                CreateNoWindow = true,
+                UseShellExecute = false
+            });
+        }
+        catch { }
+    }
+
+    public static void ShutdownComputer()
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = "shutdown.exe",
+                Arguments = "/s /t 0",
+                CreateNoWindow = true,
+                UseShellExecute = false
+            });
+        }
+        catch { }
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool LockWorkStation();
+
+    [DllImport("powrprof.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetSuspendState(
+        [MarshalAs(UnmanagedType.Bool)] bool hibernate,
+        [MarshalAs(UnmanagedType.Bool)] bool forceCritical,
+        [MarshalAs(UnmanagedType.Bool)] bool disableWakeEvent);
+
     private static NativeWin32.INPUT CreateKeyInput(ushort vk, bool keyUp) => new()
     {
         type = NativeWin32.INPUT_KEYBOARD,
