@@ -57,6 +57,16 @@ public static class ShellActions
         catch { }
     }
 
+    public static void OpenDownloads()
+    {
+        try
+        {
+            string downloads = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+            Process.Start(new ProcessStartInfo { FileName = Directory.Exists(downloads) ? downloads : "explorer.exe", UseShellExecute = true });
+        }
+        catch { }
+    }
+
     public static void LockSession()
     {
         try { LockWorkStation(); } catch { }

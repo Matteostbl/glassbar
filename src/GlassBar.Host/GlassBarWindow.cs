@@ -375,6 +375,13 @@ internal sealed class GlassBarWindow : IDisposable
 
     public (int screenX, int screenY) StartButtonAnchor() => DockTopAnchorForZone(_startRect);
 
+    public (int centerX, int topY, float dockWidthDip) DockAnchorGeometry()
+    {
+        int centerX = _winScreenX + (int)MathF.Round((_dockCapsule.X + _dockCapsule.WidthDip * 0.5f) * _dpiScale);
+        int topY = _winScreenY + (int)MathF.Round(_dockCapsule.Y * _dpiScale);
+        return (centerX, topY, _dockCapsule.WidthDip);
+    }
+
     public void LayoutAndRender(bool animateDock)
     {
         bool compact = _settings.IsCompactMode;

@@ -519,8 +519,8 @@ internal static class Program
                       ?? WindowsByHwnd.Values.FirstOrDefault();
         if (targetBar is null) return;
 
-        var (sx, sy) = targetBar.StartButtonAnchor();
-        ShowStartMenu(targetBar, sx, sy);
+        var (dockCenterX, dockTopY, _) = targetBar.DockAnchorGeometry();
+        ShowStartMenu(targetBar, dockCenterX, dockTopY);
     }
 
     private static void ShowStartMenu(GlassBarWindow sourceBar, int anchorX, int anchorY)
@@ -542,8 +542,9 @@ internal static class Program
 
         CloseActivePopup();
 
+        var (dockCenterX, dockTopY, dockWidthDip) = sourceBar.DockAnchorGeometry();
         _startMenu = new GlassStartMenuWindow(
-            WindowClassName, sourceBar.Monitor, anchorX, anchorY,
+            WindowClassName, sourceBar.Monitor, dockCenterX, dockTopY, dockWidthDip,
             _compositor, _d2d, _sharedGlassBrush, _activeTheme,
             _pinnedStore, _pinnedIcons,
             onPinnedChanged: () =>
