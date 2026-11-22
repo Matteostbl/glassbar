@@ -103,6 +103,8 @@ internal sealed class GlassBarWindow : IDisposable
     // Layout rects (dock-local DIPs)
     private RectangleF _startRect;
     private readonly List<(RectangleF Rect, DockAppItem App)> _appSlots = [];
+    private float _pinnedOpenDividerX;
+    private bool _hasPinnedOpenDivider;
     private float _dividerX;
     private bool _hasDivider;
     private RectangleF _musicRect;
@@ -426,6 +428,7 @@ internal sealed class GlassBarWindow : IDisposable
         _appSlots.Clear();
         _sectionBounds.Clear();
         _hasDivider = false;
+        _hasPinnedOpenDivider = false;
 
         _settings.NormalizeSectionOrder();
 
@@ -472,6 +475,14 @@ internal sealed class GlassBarWindow : IDisposable
                     float appsLeft = cursor;
                     for (int i = 0; i < appCount; i++)
                     {
+                        // Subtle hairline separator between Fixed Pinned Apps and Currently Open Unpinned Apps
+                        if (i > 0 && _dockApps[i - 1].IsPinned && !_dockApps[i].IsPinned)
+                        {
+                            _hasPinnedOpenDivider = true;
+                            _pinnedOpenDividerX = cursor + 3.5f;
+                            cursor += 9f;
+                        }
+
                         var r = new RectangleF(cursor, tilePadY, appSlotW, tileH);
                         _appSlots.Add((r, _dockApps[i]));
                         _zones.Add(new HitZone($"app_{i}", r.X, r.Y, r.Width, r.Height, AppIndex: i));
@@ -583,6 +594,15 @@ internal sealed class GlassBarWindow : IDisposable
             {
                 var (rect, app) = _appSlots[i];
                 DrawMacOsRunningDot(dc, rect, app, dark, primary, accent);
+            }
+
+            // Whisper-subtle hairline separating Pinned Apps (left) from Open Unpinned Apps (right)
+            if (_hasPinnedOpenDivider)
+            {
+                using var pDiv = dc.CreateSolidColorBrush(dark
+                    ? new Color4(1f, 1f, 1f, 0.13f)
+                    : new Color4(0f, 0f, 0f, 0.12f));
+                dc.DrawLine(new Vector2(_pinnedOpenDividerX, 16f), new Vector2(_pinnedOpenDividerX, h - 16f), pDiv, 0.85f);
             }
 
             // Subtle uniform glass divider
@@ -1554,9 +1574,16 @@ internal sealed class GlassBarWindow : IDisposable
 
         if (zone.Value.AppIndex >= 0 && zone.Value.AppIndex < _appSlots.Count)
         {
-            _pressMode = DragMode.App;
-            _dragAppIndex = zone.Value.AppIndex;
-            _dragSectionId = null;
+            if (_appSlots[zone.Value.AppIndex].App.IsPinned)
+            {
+                _pressMode = DragMode.App;
+                _dragAppIndex = zone.Value.AppIndex;
+                _dragSectionId = null;
+            }
+            else
+            {
+                _pressMode = DragMode.None;
+            }
         }
         else
         {
@@ -1589,7 +1616,7 @@ internal sealed class GlassBarWindow : IDisposable
         {
             for (int i = 0; i < _appSlots.Count; i++)
             {
-                if (i == _dragAppIndex) continue;
+                if (i == _dragAppIndex || !_appSlots[i].App.IsPinned) continue;
                 var slot = _appSlots[i].Rect;
                 float center = slot.X + slot.Width * 0.5f;
                 if ((i < _dragAppIndex && localX < center) || (i > _dragAppIndex && localX > center))

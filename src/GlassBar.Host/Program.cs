@@ -19,6 +19,8 @@ internal static class Program
     private const int RestoreHotKeyId = 9002;
 
     private static readonly Dictionary<nint, GlassBarWindow> WindowsByHwnd = [];
+    private static readonly Dictionary<string, int> OpenAppFirstSeenOrder = new(StringComparer.OrdinalIgnoreCase);
+    private static int _openAppOrderCounter;
     private static readonly MonitorManager MonitorManager = new();
     private static GlassBarSettings Settings = new();
 
@@ -422,19 +424,27 @@ internal static class Program
     }
 
     /// <summary>
-    /// Builds the fixed list of Pinned Applications matched with live running/active window status.
-    /// Never adds unpinned temporary/recent apps — your dock stays 100% fixed!
+    /// Builds the dock items list in classic Windows + macOS order:
+    /// 1) Fixed Pinned Applications first (always in user order, matched with live running/active status)
+    /// 2) Currently Open Unpinned Applications right after (in stable first-opened order, auto-removed when closed)
     /// </summary>
-    private static List<DockAppItem> BuildPinnedDockItems()
+    private static List<DockAppItem> BuildDockItems()
     {
         var result = new List<DockAppItem>();
         if (_pinnedStore is null || _pinnedIcons is null) return result;
 
         var openWindows = _windowTracker?.CurrentWindows ?? [];
+        var pinnedExePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var pinnedProcNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
+        // 1. Fixed Pinned Apps (left)
         foreach (var pin in _pinnedStore.Items)
         {
+            pinnedExePaths.Add(pin.ExecutablePath.Trim());
             string pinExeName = Path.GetFileNameWithoutExtension(pin.ExecutablePath);
+            if (!string.IsNullOrWhiteSpace(pinExeName))
+                pinnedProcNames.Add(pinExeName);
+
             TrackedWindow? match =
                 openWindows.FirstOrDefault(w => PinnedAppsStore.PathEquals(w.ExecutablePath, pin.ExecutablePath) && w.IsActive) ??
                 openWindows.FirstOrDefault(w => PinnedAppsStore.PathEquals(w.ExecutablePath, pin.ExecutablePath)) ??
@@ -459,12 +469,70 @@ internal static class Program
             });
         }
 
+        // 2. Currently Open Unpinned Apps (right of pinned apps, stable order!)
+        var unpinnedGroups = new Dictionary<string, TrackedWindow>(StringComparer.OrdinalIgnoreCase);
+        foreach (var win in openWindows)
+        {
+            if (win.ProcessName.Equals("GlassBar.Host", StringComparison.OrdinalIgnoreCase) ||
+                win.ProcessName.Equals("GlassBar.Watchdog", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            bool isAlreadyPinned =
+                (!string.IsNullOrWhiteSpace(win.ExecutablePath) && pinnedExePaths.Contains(win.ExecutablePath.Trim())) ||
+                (!string.IsNullOrWhiteSpace(win.ProcessName) && pinnedProcNames.Contains(win.ProcessName));
+
+            if (isAlreadyPinned)
+                continue;
+
+            bool isUwpHost = win.ProcessName.Equals("ApplicationFrameHost", StringComparison.OrdinalIgnoreCase);
+            string groupKey = isUwpHost
+                ? $"uwp:{win.Title}"
+                : (!string.IsNullOrWhiteSpace(win.ExecutablePath) ? win.ExecutablePath.Trim() : $"proc:{win.ProcessName}:{win.Hwnd}");
+
+            if (!unpinnedGroups.TryGetValue(groupKey, out var existing) || (win.IsActive && !existing.IsActive))
+                unpinnedGroups[groupKey] = win;
+        }
+
+        // Assign stable first-seen order so icons never jump left/right when switching windows
+        foreach (string key in unpinnedGroups.Keys)
+        {
+            if (!OpenAppFirstSeenOrder.ContainsKey(key))
+                OpenAppFirstSeenOrder[key] = ++_openAppOrderCounter;
+        }
+        foreach (string staleKey in OpenAppFirstSeenOrder.Keys.Where(k => !unpinnedGroups.ContainsKey(k)).ToList())
+            OpenAppFirstSeenOrder.Remove(staleKey);
+
+        foreach (var kv in unpinnedGroups.OrderBy(k => OpenAppFirstSeenOrder[k.Key]))
+        {
+            var win = kv.Value;
+            bool isUwpHost = win.ProcessName.Equals("ApplicationFrameHost", StringComparison.OrdinalIgnoreCase);
+            string displayName = isUwpHost
+                ? win.Title
+                : PinnedAppIconService.GetFriendlyAppName(win.ExecutablePath, string.IsNullOrWhiteSpace(win.ProcessName) ? win.Title : win.ProcessName);
+
+            nint icon = win.IconHandle != 0
+                ? win.IconHandle
+                : (!string.IsNullOrWhiteSpace(win.ExecutablePath) ? _pinnedIcons.GetIconForPath(win.ExecutablePath) : 0);
+
+            result.Add(new DockAppItem
+            {
+                Name = displayName,
+                ExecutablePath = isUwpHost ? string.Empty : win.ExecutablePath,
+                IconHandle = icon,
+                IsPinned = false,
+                IsRunning = true,
+                IsActive = win.IsActive,
+                IsMinimized = win.IsMinimized,
+                RunningHwnd = win.Hwnd
+            });
+        }
+
         return result;
     }
 
     private static void RefreshDockAppsOnAllBars()
     {
-        var items = BuildPinnedDockItems();
+        var items = BuildDockItems();
         foreach (var bar in WindowsByHwnd.Values)
             bar.UpdateDockApps(items);
     }
@@ -582,15 +650,29 @@ internal static class Program
         }
 
         items.Add(new(string.Empty, IsSeparator: true));
-        items.Add(new("Déplacer à gauche",
-            OnClick: () => { _pinnedStore.Move(app.ExecutablePath, -1); RefreshDockAppsOnAllBars(); },
-            Icon: GlassMenuIcon.MoveLeft));
-        items.Add(new("Déplacer à droite",
-            OnClick: () => { _pinnedStore.Move(app.ExecutablePath, +1); RefreshDockAppsOnAllBars(); },
-            Icon: GlassMenuIcon.MoveRight));
-        items.Add(new("Désépingler du dock", IsDanger: true,
-            OnClick: () => { _pinnedStore.Unpin(app.ExecutablePath); RefreshDockAppsOnAllBars(); },
-            Icon: GlassMenuIcon.Unpin));
+        if (app.IsPinned)
+        {
+            items.Add(new("Déplacer à gauche",
+                OnClick: () => { _pinnedStore.Move(app.ExecutablePath, -1); RefreshDockAppsOnAllBars(); },
+                Icon: GlassMenuIcon.MoveLeft));
+            items.Add(new("Déplacer à droite",
+                OnClick: () => { _pinnedStore.Move(app.ExecutablePath, +1); RefreshDockAppsOnAllBars(); },
+                Icon: GlassMenuIcon.MoveRight));
+            items.Add(new("Désépingler du dock", IsDanger: true,
+                OnClick: () => { _pinnedStore.Unpin(app.ExecutablePath); RefreshDockAppsOnAllBars(); },
+                Icon: GlassMenuIcon.Unpin));
+        }
+        else if (!string.IsNullOrWhiteSpace(app.ExecutablePath))
+        {
+            items.Add(new("Épingler au dock",
+                OnClick: () =>
+                {
+                    _pinnedStore.Pin(new PinnedAppEntry(app.Name, app.ExecutablePath));
+                    RefreshDockAppsOnAllBars();
+                    _settingsWindow?.RefreshUi();
+                },
+                Icon: GlassMenuIcon.Pin));
+        }
         items.Add(new(string.Empty, IsSeparator: true));
         items.Add(new("Épingler une application…",
             OnClick: () => ShowPinAppMenu(sourceBar, anchorX, anchorY),
