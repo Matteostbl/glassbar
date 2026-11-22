@@ -47,8 +47,6 @@ internal sealed class GlassBarWindow : IDisposable
     private readonly Action<string, string> _onReorderSection;
     private readonly Action _onSectionOrderCommitted;
     private readonly Action _onToggleTheme;
-    private readonly Action _onOpenGeminiDashboard;
-    private readonly Action<int> _onAdjustGeminiPercent;
     private readonly Action _onMediaPlayPause;
     private readonly Action<bool> _onMediaSkip;
     private readonly Action<int> _onVolumeScroll;
@@ -67,7 +65,6 @@ internal sealed class GlassBarWindow : IDisposable
 
     private GlassTheme _theme;
     private IReadOnlyList<DockAppItem> _dockApps = [];
-    private GeminiUsageSnapshot _gemini = new(0, 0, "0m", "Lun", false);
     private MediaSnapshot _media = new(false, string.Empty, string.Empty, false, null, 0);
     private CalendarSnapshot _calendar = new(false, 0, null, [], null);
     private AudioSnapshot _audio = new(75, false, true);
@@ -108,10 +105,12 @@ internal sealed class GlassBarWindow : IDisposable
     private readonly List<(RectangleF Rect, DockAppItem App)> _appSlots = [];
     private float _dividerX;
     private bool _hasDivider;
-    private RectangleF _geminiRect;
-    private bool _showGemini;
-    private RectangleF _mediaRect;
-    private bool _showMedia;
+    private RectangleF _musicRect;
+    private RectangleF _musicPlayRect;
+    private RectangleF _musicNextRect;
+    private bool _showMusic;
+    private RectangleF _calendarRect;
+    private bool _showCalendar;
     private RectangleF _bgAppsRect;
     private RectangleF _networkRect;
     private RectangleF _brightnessRect;
@@ -165,8 +164,6 @@ internal sealed class GlassBarWindow : IDisposable
         Action<string, string> onReorderSection,
         Action onSectionOrderCommitted,
         Action onToggleTheme,
-        Action onOpenGeminiDashboard,
-        Action<int> onAdjustGeminiPercent,
         Action onMediaPlayPause,
         Action<bool> onMediaSkip,
         Action<int> onVolumeScroll,
@@ -189,8 +186,6 @@ internal sealed class GlassBarWindow : IDisposable
         _onReorderSection = onReorderSection;
         _onSectionOrderCommitted = onSectionOrderCommitted;
         _onToggleTheme = onToggleTheme;
-        _onOpenGeminiDashboard = onOpenGeminiDashboard;
-        _onAdjustGeminiPercent = onAdjustGeminiPercent;
         _onMediaPlayPause = onMediaPlayPause;
         _onMediaSkip = onMediaSkip;
         _onVolumeScroll = onVolumeScroll;
@@ -356,9 +351,8 @@ internal sealed class GlassBarWindow : IDisposable
         LayoutAndRender(animateDock: _settings.EnableAnimations);
     }
 
-    public void UpdateWidgets(GeminiUsageSnapshot gemini, MediaSnapshot media, CalendarSnapshot calendar, AudioSnapshot audio, NetworkSnapshot network)
+    public void UpdateWidgets(MediaSnapshot media, CalendarSnapshot calendar, AudioSnapshot audio, NetworkSnapshot network)
     {
-        _gemini = gemini;
         _media = media;
         _calendar = calendar;
         _audio = audio;
@@ -396,8 +390,8 @@ internal sealed class GlassBarWindow : IDisposable
         bool isNarrow = _barWidthDip < 1200f || _monitor.IsPortrait;
 
         float startW = tileH;
-        float geminiW = compact ? 186f : 210f;
-        float mediaW = compact ? 172f : 196f;
+        float musicW = compact ? 204f : 236f;
+        float calendarW = compact ? 156f : 178f;
         float circleBtnSize = tileH - 4f; // Crisp standalone iOS Control Center circular glass buttons
         float circlePadY = tilePadY + 2f;
         float circleGap = compact ? 5f : 6f;
@@ -406,15 +400,15 @@ internal sealed class GlassBarWindow : IDisposable
         float appSlotW = compact ? 38f : _theme.Layout.IconSlotWidth;
         float appGap = compact ? 3f : _theme.Layout.IconSlotGap;
 
-        _showGemini = _settings.ShowGeminiWidget && !isNarrow;
-        _showMedia = _settings.ShowMediaCardWidget && !isNarrow;
+        _showMusic = _settings.ShowMusicWidget && !isNarrow;
+        _showCalendar = _settings.ShowCalendarWidget && !isNarrow;
         _showSystem = _settings.ShowSystemClusterWidget;
         _showClock = _settings.ShowClockWidget;
 
-        bool anyRightItem = _showGemini || _showMedia || _showSystem || _showClock;
+        bool anyRightItem = _showMusic || _showCalendar || _showSystem || _showClock;
         float fixedWidth = padX * 2f + startW + gap + circleBtnSize + circleGap;
-        if (_showGemini) fixedWidth += geminiW + gap;
-        if (_showMedia) fixedWidth += mediaW + gap;
+        if (_showMusic) fixedWidth += musicW + gap;
+        if (_showCalendar) fixedWidth += calendarW + gap;
         if (_showSystem) fixedWidth += (circleBtnSize + circleGap) * 3f;
         if (_showClock) fixedWidth += clockW;
         if (anyRightItem) fixedWidth += dividerSpace;
@@ -443,8 +437,8 @@ internal sealed class GlassBarWindow : IDisposable
             {
                 "start" => true,
                 "apps" => appCount > 0,
-                "gemini" => _showGemini,
-                "media" => _showMedia,
+                "music" => _showMusic,
+                "calendar" => _showCalendar,
                 "bgapps" => true,
                 "network" => _showSystem,
                 "brightness" => _showSystem,
@@ -498,18 +492,28 @@ internal sealed class GlassBarWindow : IDisposable
                     break;
                 }
 
-                case "gemini":
-                    _geminiRect = new RectangleF(cursor, tilePadY, geminiW, tileH);
-                    _zones.Add(new HitZone("gemini", cursor, tilePadY, geminiW, tileH));
-                    _sectionBounds.Add(("gemini", _geminiRect));
-                    cursor += geminiW + nextGap;
-                    break;
+                case "music":
+                {
+                    _musicRect = new RectangleF(cursor, tilePadY, musicW, tileH);
+                    float nextBtnSize = 22f;
+                    float playBtnSize = MathF.Min(28f, tileH - 12f);
+                    _musicNextRect = new RectangleF(_musicRect.Right - nextBtnSize - 6f, _musicRect.Y + (_musicRect.Height - nextBtnSize) * 0.5f, nextBtnSize, nextBtnSize);
+                    _musicPlayRect = new RectangleF(_musicNextRect.X - playBtnSize - 5f, _musicRect.Y + (_musicRect.Height - playBtnSize) * 0.5f, playBtnSize, playBtnSize);
 
-                case "media":
-                    _mediaRect = new RectangleF(cursor, tilePadY, mediaW, tileH);
-                    _zones.Add(new HitZone("media", cursor, tilePadY, mediaW, tileH));
-                    _sectionBounds.Add(("media", _mediaRect));
-                    cursor += mediaW + nextGap;
+                    // Register interactive play & next buttons first so they take priority over body hit
+                    _zones.Add(new HitZone("music_play", _musicPlayRect.X, _musicPlayRect.Y, _musicPlayRect.Width, _musicPlayRect.Height));
+                    _zones.Add(new HitZone("music_next", _musicNextRect.X, _musicNextRect.Y, _musicNextRect.Width, _musicNextRect.Height));
+                    _zones.Add(new HitZone("music", cursor, tilePadY, musicW, tileH));
+                    _sectionBounds.Add(("music", _musicRect));
+                    cursor += musicW + nextGap;
+                    break;
+                }
+
+                case "calendar":
+                    _calendarRect = new RectangleF(cursor, tilePadY, calendarW, tileH);
+                    _zones.Add(new HitZone("calendar", cursor, tilePadY, calendarW, tileH));
+                    _sectionBounds.Add(("calendar", _calendarRect));
+                    cursor += calendarW + nextGap;
                     break;
 
                 case "bgapps":
@@ -591,11 +595,11 @@ internal sealed class GlassBarWindow : IDisposable
             }
 
             // 3. Right iOS-style Frosted Glass Widget Pills
-            if (_showGemini)
-                DrawGeminiUsageCard(dc, _geminiRect, tileRadius, dark, primary, secondary);
+            if (_showMusic)
+                DrawNowPlayingCard(dc, _musicRect, tileRadius, dark, primary, secondary);
 
-            if (_showMedia)
-                DrawMediaOrCalendarCard(dc, _mediaRect, tileRadius, dark, primary, secondary);
+            if (_showCalendar)
+                DrawCalendarCard(dc, _calendarRect, tileRadius, dark, primary, secondary);
 
             DrawBgAppsCircleButton(dc, _bgAppsRect, dark, primary, accent);
 
@@ -798,169 +802,188 @@ internal sealed class GlassBarWindow : IDisposable
         dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(dx, dy, dotW, dotH), dotH * 0.5f, dotH * 0.5f), dotBrush);
     }
 
-    private void DrawGeminiUsageCard(ID2D1DeviceContext dc, RectangleF r, float radius, bool dark, Color4 primary, Color4 secondary)
+    /// <summary>
+    /// Dedicated macOS / iOS Liquid Glass "Now Playing Bar" inspired by the reference:
+    /// [Rounded Artwork / Glossy Vinyl] [Bold Title / Muted Artist / Live White Progress Bar] [(▶/⏸) (⏭)]
+    /// </summary>
+    private void DrawNowPlayingCard(ID2D1DeviceContext dc, RectangleF r, float radius, bool dark, Color4 primary, Color4 secondary)
     {
-        bool hovered = _hoveredZoneId == "gemini";
+        bool hovered = _hoveredZoneId is "music" or "music_play" or "music_next";
         DrawGlassTile(dc, r, radius, dark, hovered, emphasize: true);
 
-        // Uniform subtle frosted glass icon badge (matches Calendar/Media left tile — no bright white box!)
-        float badgeSize = r.Height - 10f;
-        var badgeRect = new RectangleF(r.X + 5f, r.Y + 5f, badgeSize, badgeSize);
-        using (var badgeBg = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.08f) : new Color4(1f, 1f, 1f, 0.52f)))
-        using (var badgeRim = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.12f) : new Color4(0f, 0f, 0f, 0.08f)))
+        float artSize = r.Height - 10f;
+        var artRect = new RectangleF(r.X + 5f, r.Y + 5f, artSize, artSize);
+        float artRadius = 9f;
+
+        // 1. Left Album Artwork — live album cover or sleek monochrome glossy vinyl disc matching reference!
+        using var artClip = _d2d.D2DFactory.CreateRoundedRectangleGeometry(new RoundedRectangle(artRect, artRadius, artRadius));
+        var artLayer = new LayerParameters1
         {
-            var brr = new RoundedRectangle(badgeRect, 9.5f, 9.5f);
-            dc.FillRoundedRectangle(brr, badgeBg);
-            dc.DrawRoundedRectangle(brr, badgeRim, 0.75f);
+            ContentBounds = new Vortice.RawRectF(artRect.X, artRect.Y, artRect.Right, artRect.Bottom),
+            GeometricMask = artClip,
+            MaskAntialiasMode = AntialiasMode.PerPrimitive,
+            MaskTransform = Matrix3x2.Identity,
+            Opacity = 1.0f,
+            LayerOptions = LayerOptions1.None
+        };
+        dc.PushLayer(artLayer, null!);
+
+        using ID2D1Bitmap? cover = _media.HasSession ? _d2d.CreateBitmapFromBytes(dc, _media.ThumbnailBytes) : null;
+        if (cover is not null)
+        {
+            dc.DrawBitmap(cover, new Vortice.RawRectF(artRect.X, artRect.Y, artRect.Right, artRect.Bottom), 1f, InterpolationMode.HighQualityCubic, null, null);
         }
-
-        float cx = badgeRect.X + badgeRect.Width * 0.5f;
-        float cy = badgeRect.Y + badgeRect.Height * 0.5f;
-        float outerR = badgeSize * 0.36f;
-        float ctrl = outerR * 0.20f;
-
-        using (var starGeo = _d2d.D2DFactory.CreatePathGeometry())
+        else
         {
-            using (var sink = starGeo.Open())
-            {
-                sink.BeginFigure(new Vector2(cx, cy - outerR), FigureBegin.Filled);
-                sink.AddQuadraticBezier(new QuadraticBezierSegment { Point1 = new Vector2(cx + ctrl, cy - ctrl), Point2 = new Vector2(cx + outerR, cy) });
-                sink.AddQuadraticBezier(new QuadraticBezierSegment { Point1 = new Vector2(cx + ctrl, cy + ctrl), Point2 = new Vector2(cx, cy + outerR) });
-                sink.AddQuadraticBezier(new QuadraticBezierSegment { Point1 = new Vector2(cx - ctrl, cy + ctrl), Point2 = new Vector2(cx - outerR, cy) });
-                sink.AddQuadraticBezier(new QuadraticBezierSegment { Point1 = new Vector2(cx - ctrl, cy - ctrl), Point2 = new Vector2(cx, cy - outerR) });
-                sink.EndFigure(FigureEnd.Closed);
-                sink.Close();
-            }
-
-            GradientStop[] gemStops =
+            // Faithful glossy pearl-to-obsidian radial disc with delicate white ring + center dot (reference match)
+            var lightOrigin = new Vector2(artRect.X + artSize * 0.28f, artRect.Y + artSize * 0.24f);
+            GradientStop[] discStops =
             [
-                new GradientStop(0.00f, new Color4(0.24f, 0.55f, 1.00f, 1f)),
-                new GradientStop(0.55f, new Color4(0.58f, 0.38f, 0.98f, 1f)),
-                new GradientStop(1.00f, new Color4(0.18f, 0.80f, 0.96f, 1f))
+                new GradientStop(0.00f, dark ? new Color4(0.86f, 0.88f, 0.92f, 0.96f) : new Color4(0.95f, 0.96f, 0.98f, 0.98f)),
+                new GradientStop(0.45f, dark ? new Color4(0.32f, 0.34f, 0.38f, 0.94f) : new Color4(0.62f, 0.65f, 0.70f, 0.92f)),
+                new GradientStop(1.00f, dark ? new Color4(0.06f, 0.07f, 0.09f, 0.98f) : new Color4(0.30f, 0.33f, 0.40f, 0.95f))
             ];
-            using var gemStopCol = dc.CreateGradientStopCollection(gemStops);
-            using var gemBrush = dc.CreateLinearGradientBrush(
-                new LinearGradientBrushProperties(new Vector2(cx - outerR, cy - outerR), new Vector2(cx + outerR, cy + outerR)),
-                gemStopCol);
-            dc.FillGeometry(starGeo, gemBrush);
+            using var stopCol = dc.CreateGradientStopCollection(discStops);
+            using var radBrush = dc.CreateRadialGradientBrush(
+                new RadialGradientBrushProperties(lightOrigin, Vector2.Zero, artSize * 0.88f, artSize * 0.88f), stopCol);
+            dc.FillRectangle(new Vortice.RawRectF(artRect.X, artRect.Y, artRect.Right, artRect.Bottom), radBrush);
+
+            var center = new Vector2(artRect.X + artSize * 0.5f, artRect.Y + artSize * 0.5f);
+            using var ringBrush = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.58f));
+            dc.DrawEllipse(new Ellipse(center, artSize * 0.28f, artSize * 0.28f), ringBrush, 0.95f);
+
+            using var dotBrush = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.95f));
+            dc.FillEllipse(new Ellipse(center, 1.65f, 1.65f), dotBrush);
         }
 
-        if (_gemini.IsGeminiActiveNow)
-        {
-            using var liveDot = dc.CreateSolidColorBrush(new Color4(0.20f, 0.86f, 0.45f, 1f));
-            dc.FillEllipse(new Ellipse(new Vector2(badgeRect.Right - 4f, badgeRect.Top + 4f), 2.8f, 2.8f), liveDot);
-        }
+        dc.PopLayer();
 
-        float contentX = badgeRect.Right + 8f;
-        float contentW = r.Right - contentX - 9f;
-        float rowH = (r.Height - 10f) * 0.5f;
-        float row1Y = r.Y + 5f;
-        float row2Y = row1Y + rowH;
+        using (var artRim = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.14f) : new Color4(0f, 0f, 0f, 0.10f)))
+            dc.DrawRoundedRectangle(new RoundedRectangle(artRect, artRadius, artRadius), artRim, 0.7f);
 
-        DrawGeminiRow(dc, contentX, row1Y, contentW, rowH, "Session", _gemini.SessionPercent, _gemini.SessionSublabel, primary, secondary, dark);
-        DrawGeminiRow(dc, contentX, row2Y, contentW, rowH, "Semaine", _gemini.WeeklyPercent, _gemini.WeeklySublabel, primary, secondary, dark);
-    }
+        // 2. Center Track Title, Artist, and Live Horizontal Progress Bar
+        float textX = artRect.Right + 9f;
+        float textW = MathF.Max(40f, _musicPlayRect.X - textX - 8f);
 
-    private void DrawGeminiRow(
-        ID2D1DeviceContext dc, float x, float y, float w, float h,
-        string label, int percent, string subLabel,
-        Color4 primary, Color4 secondary, bool dark)
-    {
-        float labelW = 46f;
-        float pctW = 30f;
-        float subW = 38f;
-        float barX = x + labelW + 2f;
-        float barW = MathF.Max(22f, w - labelW - subW - pctW - 8f);
-        float barH = 4.2f;
-        float barY = y + (h - barH) * 0.5f;
+        string title = _media.HasSession ? Truncate(_media.Title, 16) : "Musique";
+        string artist = _media.HasSession
+            ? (string.IsNullOrWhiteSpace(_media.Artist) ? "Lecture en cours" : Truncate(_media.Artist, 18))
+            : "Aucune lecture";
 
         using var pBrush = dc.CreateSolidColorBrush(primary);
         using var sBrush = dc.CreateSolidColorBrush(secondary);
 
+        float titleY = r.Y + 4.5f;
+        float artistY = r.Y + 17.5f;
         _bold11.TextAlignment = TextAlignment.Leading;
-        dc.DrawText(label, _bold11, new Vortice.Mathematics.Rect(x, y, labelW, h), pBrush);
+        dc.DrawText(title, _bold11, new Vortice.Mathematics.Rect(textX, titleY, textW, 14f), pBrush);
 
-        using (var trackBrush = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.18f) : new Color4(0f, 0f, 0f, 0.14f)))
-            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(barX, barY, barW, barH), barH * 0.5f, barH * 0.5f), trackBrush);
+        _regular10.TextAlignment = TextAlignment.Leading;
+        dc.DrawText(artist, _regular10, new Vortice.Mathematics.Rect(textX, artistY, textW, 12.5f), sBrush);
 
-        Color4 fillCol = percent >= 88
-            ? new Color4(0.96f, 0.30f, 0.34f, 1f)
-            : percent >= 70
-                ? new Color4(0.98f, 0.72f, 0.18f, 1f)
-                : new Color4(0.22f, 0.88f, 0.48f, 1f);
+        // Live white pill progress bar (reference match)
+        float barH = 3.0f;
+        float barY = r.Bottom - 8.0f;
+        using (var trackBrush = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.18f) : new Color4(0f, 0f, 0f, 0.15f)))
+            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(textX, barY, textW, barH), barH * 0.5f, barH * 0.5f), trackBrush);
 
-        float fillW = MathF.Max(barH, barW * Math.Clamp(percent / 100f, 0.04f, 1f));
-        using (var fillBrush = dc.CreateSolidColorBrush(fillCol))
-            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(barX, barY, fillW, barH), barH * 0.5f, barH * 0.5f), fillBrush);
+        float progress = _media.HasSession ? _media.GetCurrentProgress() : 0f;
+        if (progress > 0.008f)
+        {
+            float fillW = MathF.Max(barH, textW * progress);
+            using var fillBrush = dc.CreateSolidColorBrush(dark ? new Color4(0.96f, 0.97f, 0.99f, 0.96f) : new Color4(0.10f, 0.12f, 0.18f, 0.90f));
+            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(textX, barY, fillW, barH), barH * 0.5f, barH * 0.5f), fillBrush);
+        }
 
-        _regular10.TextAlignment = TextAlignment.Trailing;
-        dc.DrawText(subLabel, _regular10, new Vortice.Mathematics.Rect(barX + barW + 2f, y, subW, h), sBrush);
+        // 3. Right Circular Play/Pause Button (frosted circle + crisp solid ▶ / ⏸)
+        bool playHov = _hoveredZoneId == "music_play";
+        float pcx = _musicPlayRect.X + _musicPlayRect.Width * 0.5f;
+        float pcy = _musicPlayRect.Y + _musicPlayRect.Height * 0.5f;
+        float pr = _musicPlayRect.Width * 0.5f;
 
-        _bold11.TextAlignment = TextAlignment.Trailing;
-        dc.DrawText($"{percent}%", _bold11, new Vortice.Mathematics.Rect(x + w - pctW, y, pctW, h), pBrush);
+        Color4 playBg = dark
+            ? (playHov ? new Color4(1f, 1f, 1f, 0.22f) : new Color4(1f, 1f, 1f, 0.11f))
+            : (playHov ? new Color4(0f, 0f, 0f, 0.15f) : new Color4(0f, 0f, 0f, 0.08f));
+        using (var pb = dc.CreateSolidColorBrush(playBg))
+            dc.FillEllipse(new Ellipse(new Vector2(pcx, pcy), pr, pr), pb);
+
+        if (_media.HasSession && _media.IsPlaying)
+        {
+            // Crisp dual Pause bars
+            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(pcx - 3.6f, pcy - 4.4f, 2.4f, 8.8f), 1.0f, 1.0f), pBrush);
+            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(pcx + 1.2f, pcy - 4.4f, 2.4f, 8.8f), 1.0f, 1.0f), pBrush);
+        }
+        else
+        {
+            // Crisp solid Play triangle (exact reference match)
+            using var tri = _d2d.D2DFactory.CreatePathGeometry();
+            using (var sink = tri.Open())
+            {
+                sink.BeginFigure(new Vector2(pcx - 2.6f, pcy - 4.5f), FigureBegin.Filled);
+                sink.AddLine(new Vector2(pcx + 4.4f, pcy));
+                sink.AddLine(new Vector2(pcx - 2.6f, pcy + 4.5f));
+                sink.EndFigure(FigureEnd.Closed);
+                sink.Close();
+            }
+            dc.FillGeometry(tri, pBrush);
+        }
+
+        // 4. Far-Right Next Track Button (crisp outlined ⏭ icon matching reference!)
+        bool nextHov = _hoveredZoneId == "music_next";
+        float ncx = _musicNextRect.X + _musicNextRect.Width * 0.5f;
+        float ncy = _musicNextRect.Y + _musicNextRect.Height * 0.5f;
+
+        if (nextHov)
+        {
+            using var nhb = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.12f) : new Color4(0f, 0f, 0f, 0.08f));
+            dc.FillEllipse(new Ellipse(new Vector2(ncx, ncy), 10.5f, 10.5f), nhb);
+        }
+
+        using var nextBrush = dc.CreateSolidColorBrush(nextHov ? primary : new Color4(primary.R, primary.G, primary.B, 0.85f));
+        using (var nextTri = _d2d.D2DFactory.CreatePathGeometry())
+        {
+            using (var sink = nextTri.Open())
+            {
+                sink.BeginFigure(new Vector2(ncx - 4.4f, ncy - 4.0f), FigureBegin.Hollow);
+                sink.AddLine(new Vector2(ncx + 1.6f, ncy));
+                sink.AddLine(new Vector2(ncx - 4.4f, ncy + 4.0f));
+                sink.EndFigure(FigureEnd.Closed);
+                sink.Close();
+            }
+            dc.DrawGeometry(nextTri, nextBrush, 1.45f);
+        }
+        dc.DrawLine(new Vector2(ncx + 3.4f, ncy - 4.1f), new Vector2(ncx + 3.4f, ncy + 4.1f), nextBrush, 1.55f);
     }
 
-    private void DrawMediaOrCalendarCard(ID2D1DeviceContext dc, RectangleF r, float radius, bool dark, Color4 primary, Color4 secondary)
+    private void DrawCalendarCard(ID2D1DeviceContext dc, RectangleF r, float radius, bool dark, Color4 primary, Color4 secondary)
     {
-        bool hovered = _hoveredZoneId == "media";
+        bool hovered = _hoveredZoneId == "calendar";
         DrawGlassTile(dc, r, radius, dark, hovered, emphasize: true);
 
         float thumbSize = r.Height - 10f;
         var leftTile = new RectangleF(r.X + 5f, r.Y + 5f, thumbSize, thumbSize);
-        bool showLiveMedia = _media.HasSession && _media.IsPlaying;
 
-        if (showLiveMedia)
+        using (var calBg = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.08f) : new Color4(1f, 1f, 1f, 0.52f)))
+        using (var calRim = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.12f) : new Color4(0f, 0f, 0f, 0.08f)))
         {
-            using ID2D1Bitmap? cover = _d2d.CreateBitmapFromBytes(dc, _media.ThumbnailBytes);
-            if (cover is not null)
-            {
-                using var clipGeo = _d2d.D2DFactory.CreateRoundedRectangleGeometry(new RoundedRectangle(leftTile, 9.5f, 9.5f));
-                var lp = new LayerParameters1
-                {
-                    ContentBounds = new Vortice.RawRectF(leftTile.X, leftTile.Y, leftTile.Right, leftTile.Bottom),
-                    GeometricMask = clipGeo,
-                    MaskAntialiasMode = AntialiasMode.PerPrimitive,
-                    MaskTransform = Matrix3x2.Identity,
-                    Opacity = 1.0f,
-                    LayerOptions = LayerOptions1.None
-                };
-                dc.PushLayer(lp, null!);
-                dc.DrawBitmap(cover, new Vortice.RawRectF(leftTile.X, leftTile.Y, leftTile.Right, leftTile.Bottom), 1f, InterpolationMode.HighQualityCubic, null, null);
-                dc.PopLayer();
-            }
-            else
-            {
-                using var bg = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.12f));
-                dc.FillRoundedRectangle(new RoundedRectangle(leftTile, 9.5f, 9.5f), bg);
-                using var noteBrush = dc.CreateSolidColorBrush(primary);
-                _bold13.TextAlignment = TextAlignment.Center;
-                dc.DrawText("♫", _bold13, new Vortice.Mathematics.Rect(leftTile.X, leftTile.Y, leftTile.Width, leftTile.Height), noteBrush);
-            }
+            var crr = new RoundedRectangle(leftTile, 9.5f, 9.5f);
+            dc.FillRoundedRectangle(crr, calBg);
+            dc.DrawRoundedRectangle(crr, calRim, 0.75f);
         }
-        else
-        {
-            using (var calBg = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.08f) : new Color4(1f, 1f, 1f, 0.52f)))
-            using (var calRim = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.12f) : new Color4(0f, 0f, 0f, 0.08f)))
-            {
-                var crr = new RoundedRectangle(leftTile, 9.5f, 9.5f);
-                dc.FillRoundedRectangle(crr, calBg);
-                dc.DrawRoundedRectangle(crr, calRim, 0.75f);
-            }
 
-            var fr = CultureInfo.GetCultureInfo("fr-FR");
-            DateTime tileDate = _calendar.NextEvent?.StartLocal ?? DateTime.Now;
-            string shortDay = tileDate.ToString("ddd", fr).TrimEnd('.').ToUpperInvariant();
-            string dayNum = tileDate.ToString("dd", fr);
+        var fr = CultureInfo.GetCultureInfo("fr-FR");
+        DateTime tileDate = _calendar.NextEvent?.StartLocal ?? DateTime.Now;
+        string shortDay = tileDate.ToString("ddd", fr).TrimEnd('.').ToUpperInvariant();
+        string dayNum = tileDate.ToString("dd", fr);
 
-            using var redBrush = dc.CreateSolidColorBrush(new Color4(1.00f, 0.35f, 0.32f, 1f));
-            using var whiteBrush = dc.CreateSolidColorBrush(primary);
+        using var redBrush = dc.CreateSolidColorBrush(new Color4(1.00f, 0.35f, 0.32f, 1f));
+        using var whiteBrush = dc.CreateSolidColorBrush(primary);
 
-            _microBold9.TextAlignment = TextAlignment.Center;
-            dc.DrawText(shortDay, _microBold9, new Vortice.Mathematics.Rect(leftTile.X, leftTile.Y + 2f, leftTile.Width, 12f), redBrush);
+        _microBold9.TextAlignment = TextAlignment.Center;
+        dc.DrawText(shortDay, _microBold9, new Vortice.Mathematics.Rect(leftTile.X, leftTile.Y + 2f, leftTile.Width, 12f), redBrush);
 
-            _bold15.TextAlignment = TextAlignment.Center;
-            dc.DrawText(dayNum, _bold15, new Vortice.Mathematics.Rect(leftTile.X, leftTile.Y + 12f, leftTile.Width, leftTile.Height - 13f), whiteBrush);
-        }
+        _bold15.TextAlignment = TextAlignment.Center;
+        dc.DrawText(dayNum, _bold15, new Vortice.Mathematics.Rect(leftTile.X, leftTile.Y + 12f, leftTile.Width, leftTile.Height - 13f), whiteBrush);
 
         float textX = leftTile.Right + 8f;
         float textW = r.Right - textX - 8f;
@@ -971,23 +994,17 @@ internal sealed class GlassBarWindow : IDisposable
         string title;
         string subtitle;
 
-        if (showLiveMedia)
-        {
-            accentBarColor = new Color4(0.22f, 0.88f, 0.48f, 1f);
-            title = Truncate(_media.Title, 18);
-            subtitle = $"▶ {Truncate(string.IsNullOrEmpty(_media.Artist) ? "Lecture en cours" : _media.Artist, 17)}";
-        }
-        else if (_calendar.NextEvent is not null)
+        if (_calendar.NextEvent is not null)
         {
             accentBarColor = Direct2DContext.ToColor4(RgbaColor.ParseHex(_calendar.NextEvent.AccentColorHex));
-            title = Truncate(_calendar.NextEvent.Title, 18);
-            subtitle = Truncate(_calendar.NextEvent.FormatSubtitle(DateTime.Now), 20);
+            title = Truncate(_calendar.NextEvent.Title, 16);
+            subtitle = Truncate(_calendar.NextEvent.FormatSubtitle(DateTime.Now), 18);
         }
         else if (_calendar.HasConfiguredCalendars)
         {
             accentBarColor = new Color4(0.22f, 0.88f, 0.48f, 1f);
             title = "Agenda à jour";
-            subtitle = "Aucun événement proche";
+            subtitle = "Aucun événement";
         }
         else
         {
@@ -1287,9 +1304,7 @@ internal sealed class GlassBarWindow : IDisposable
                     _onVolumeScroll(delta > 0 ? 4 : -4);
                 else if (_hoveredZoneId == "brightness")
                     _onBrightnessScroll(_monitor.Handle, delta > 0 ? 5 : -5);
-                else if (_hoveredZoneId == "gemini")
-                    _onAdjustGeminiPercent(delta > 0 ? 5 : -5);
-                else if (_hoveredZoneId == "media" && _media.HasSession)
+                else if (_hoveredZoneId is "music" or "music_play" or "music_next" && _media.HasSession)
                     _onMediaSkip(delta > 0);
                 return 0;
 
@@ -1484,7 +1499,7 @@ internal sealed class GlassBarWindow : IDisposable
         else
         {
             _pressMode = DragMode.Section;
-            _dragSectionId = zone.Value.Id;
+            _dragSectionId = zone.Value.Id is "music_play" or "music_next" ? "music" : zone.Value.Id;
             _dragAppIndex = -1;
         }
     }
@@ -1579,19 +1594,16 @@ internal sealed class GlassBarWindow : IDisposable
             case "clock":
                 _onToggleTheme();
                 break;
-            case "gemini":
-                _onOpenGeminiDashboard();
+            case "music":
+            case "music_play":
+                _onMediaPlayPause();
                 break;
-            case "media":
-                if (_media.HasSession && _media.IsPlaying)
-                {
-                    _onMediaPlayPause();
-                }
-                else
-                {
-                    var (mx, my) = DockTopAnchorForZone(_mediaRect);
-                    _onShowCalendarFlyout(this, mx, my);
-                }
+            case "music_next":
+                _onMediaSkip(true);
+                break;
+            case "calendar":
+                var (mx, my) = DockTopAnchorForZone(_calendarRect);
+                _onShowCalendarFlyout(this, mx, my);
                 break;
             case "bgapps":
                 var (ax, ay) = DockTopAnchorForZone(_bgAppsRect);

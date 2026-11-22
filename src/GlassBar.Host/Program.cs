@@ -33,7 +33,6 @@ internal static class Program
     private static PinnedAppsStore? _pinnedStore;
     private static PinnedAppIconService? _pinnedIcons;
     private static BackgroundAppsScanner? _bgAppsScanner;
-    private static GeminiUsageProvider? _geminiProvider;
     private static MediaSessionProvider? _mediaProvider;
     private static GoogleCalendarProvider? _calendarProvider;
     private static CoreAudioProvider? _audioProvider;
@@ -86,7 +85,6 @@ internal static class Program
             _pinnedStore = new PinnedAppsStore();
             _pinnedIcons = new PinnedAppIconService();
             _bgAppsScanner = new BackgroundAppsScanner();
-            _geminiProvider = new GeminiUsageProvider();
             _audioProvider = new CoreAudioProvider();
             _brightnessProvider = new MonitorBrightnessProvider();
             _networkProvider = new NetworkStatusProvider();
@@ -285,7 +283,6 @@ internal static class Program
             onLayoutOrMonitorsChanged: RebuildMonitorBars,
             onToggleNativeTaskbar: ToggleNativeTaskbar,
             onPinnedAppsChanged: RefreshDockAppsOnAllBars,
-            onResetGemini: () => { _geminiProvider?.ResetSession(); PushWidgetSnapshots(); },
             onPasteCalendarIcs: PasteCalendarFromClipboard,
             onQuit: () => HostWin32.PostQuitMessage(0),
             onClosed: () => _settingsWindow = null);
@@ -388,12 +385,6 @@ internal static class Program
                 },
                 onSectionOrderCommitted: () => Settings.Save(),
                 onToggleTheme: ToggleTheme,
-                onOpenGeminiDashboard: () => _geminiProvider?.OpenDashboard(),
-                onAdjustGeminiPercent: delta =>
-                {
-                    _geminiProvider?.AdjustSessionPercent(delta);
-                    PushWidgetSnapshots();
-                },
                 onMediaPlayPause: () => _mediaProvider?.TogglePlayPause(),
                 onMediaSkip: next =>
                 {
@@ -832,13 +823,6 @@ internal static class Program
 
     private static void PushWidgetSnapshots()
     {
-        var allWindows = _windowTracker?.CurrentWindows ?? [];
-        nint fgHwnd = NativeWin32.GetForegroundWindow();
-        var activeWin = allWindows.FirstOrDefault(w => w.Hwnd == fgHwnd) ?? allWindows.FirstOrDefault(w => w.IsActive);
-        bool anyGeminiOpen = allWindows.Any(w => GeminiUsageProvider.IsGeminiWindow(w.Title, w.ProcessName));
-
-        var gemini = _geminiProvider?.Tick(activeWin?.Title, activeWin?.ProcessName, anyGeminiOpen)
-                     ?? new GeminiUsageSnapshot(0, 0, "0m", "Lun", false);
         var media = _mediaProvider?.Current
                     ?? new MediaSnapshot(false, string.Empty, string.Empty, false, null, 0);
         var calendar = _calendarProvider?.Current
@@ -849,7 +833,7 @@ internal static class Program
                     ?? new NetworkSnapshot(NetworkKind.Offline, "Hors ligne", false);
 
         foreach (var bar in WindowsByHwnd.Values)
-            bar.UpdateWidgets(gemini, media, calendar, audio, network);
+            bar.UpdateWidgets(media, calendar, audio, network);
 
         _activePopup?.UpdateAudioSnapshot(audio);
     }
@@ -888,8 +872,8 @@ internal static class Program
         switch (widgetKey)
         {
             case "clock": Settings.ShowClockWidget = !Settings.ShowClockWidget; break;
-            case "gemini": Settings.ShowGeminiWidget = !Settings.ShowGeminiWidget; break;
-            case "media": Settings.ShowMediaCardWidget = !Settings.ShowMediaCardWidget; break;
+            case "music": Settings.ShowMusicWidget = !Settings.ShowMusicWidget; break;
+            case "calendar": Settings.ShowCalendarWidget = !Settings.ShowCalendarWidget; break;
             case "system": Settings.ShowSystemClusterWidget = !Settings.ShowSystemClusterWidget; break;
         }
 
@@ -963,7 +947,6 @@ internal static class Program
         _settingsWindow?.Dispose();
         _settingsWindow = null;
         Settings.Save();
-        _geminiProvider?.Save();
         _windowTracker?.Dispose();
         _winKeyInterceptor?.Dispose();
         _winKeyInterceptor = null;

@@ -16,7 +16,7 @@ public sealed class GlassBarSettings
 
     // Draggable / customizable order of navbar elements
     public static readonly string[] DefaultSectionOrder =
-        ["start", "apps", "gemini", "media", "bgapps", "network", "brightness", "volume", "clock"];
+        ["start", "apps", "music", "calendar", "bgapps", "network", "brightness", "volume", "clock"];
 
     public List<string> SectionOrder { get; set; } = [.. DefaultSectionOrder];
 
@@ -31,8 +31,8 @@ public sealed class GlassBarSettings
 
     // Modular widgets
     public bool ShowClockWidget { get; set; } = true;
-    public bool ShowGeminiWidget { get; set; } = true;
-    public bool ShowMediaCardWidget { get; set; } = true;
+    public bool ShowMusicWidget { get; set; } = true;
+    public bool ShowCalendarWidget { get; set; } = true;
     public bool ShowSystemClusterWidget { get; set; } = true;
 
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
@@ -89,8 +89,14 @@ public sealed class GlassBarSettings
         var normalized = new List<string>(DefaultSectionOrder.Length);
         if (SectionOrder is not null)
         {
-            foreach (var id in SectionOrder)
+            foreach (var raw in SectionOrder)
             {
+                string id = raw switch
+                {
+                    "gemini" => "music",
+                    "media" => "calendar",
+                    _ => raw
+                };
                 if (DefaultSectionOrder.Contains(id) && !normalized.Contains(id))
                     normalized.Add(id);
             }

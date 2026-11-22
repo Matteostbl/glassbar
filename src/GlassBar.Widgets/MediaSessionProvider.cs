@@ -9,11 +9,32 @@ public sealed record MediaSnapshot(
     string Artist,
     bool IsPlaying,
     byte[]? ThumbnailBytes,
-    int ThumbnailVersion);
+    int ThumbnailVersion,
+    double PositionSeconds = 0,
+    double DurationSeconds = 0,
+    DateTimeOffset TimelineUpdatedUtc = default)
+{
+    public float GetCurrentProgress()
+    {
+        if (!HasSession || DurationSeconds <= 0.5)
+            return 0f;
+
+        double elapsed = PositionSeconds;
+        if (IsPlaying && TimelineUpdatedUtc != default)
+        {
+            double delta = (DateTimeOffset.UtcNow - TimelineUpdatedUtc).TotalSeconds;
+            if (delta > 0 && delta < 3600)
+                elapsed += delta;
+        }
+
+        return (float)Math.Clamp(elapsed / DurationSeconds, 0.0, 1.0);
+    }
+}
 
 /// <summary>
 /// Event-driven Windows 11 Global System Media Transport Controls (GSMTC) integration.
-/// Detects Spotify, YouTube/Chrome, Apple Music, VLC, etc., with live album art and playback controls.
+/// Detects Spotify, YouTube/Brave/Chrome, Apple Music, VLC, etc., with live album art,
+/// real-time playback timeline progress, and transport controls.
 /// </summary>
 public sealed class MediaSessionProvider : IDisposable
 {
@@ -56,6 +77,7 @@ public sealed class MediaSessionProvider : IDisposable
         {
             _currentSession.MediaPropertiesChanged -= OnMediaPropertiesChanged;
             _currentSession.PlaybackInfoChanged -= OnPlaybackInfoChanged;
+            _currentSession.TimelinePropertiesChanged -= OnTimelinePropertiesChanged;
         }
 
         _currentSession = session;
@@ -64,6 +86,7 @@ public sealed class MediaSessionProvider : IDisposable
         {
             _currentSession.MediaPropertiesChanged += OnMediaPropertiesChanged;
             _currentSession.PlaybackInfoChanged += OnPlaybackInfoChanged;
+            _currentSession.TimelinePropertiesChanged += OnTimelinePropertiesChanged;
         }
     }
 
@@ -77,6 +100,31 @@ public sealed class MediaSessionProvider : IDisposable
     {
         if (_disposed) return;
         _ = RefreshPropertiesAsync();
+    }
+
+    private void OnTimelinePropertiesChanged(GlobalSystemMediaTransportControlsSession sender, TimelinePropertiesChangedEventArgs args)
+    {
+        if (_disposed) return;
+        RefreshTimelineOnly();
+    }
+
+    private void RefreshTimelineOnly()
+    {
+        var session = _currentSession;
+        if (session is null || !Current.HasSession) return;
+
+        try
+        {
+            var (pos, dur, updated) = ReadTimeline(session);
+            Current = Current with
+            {
+                PositionSeconds = pos,
+                DurationSeconds = dur,
+                TimelineUpdatedUtc = updated
+            };
+            MediaChanged?.Invoke();
+        }
+        catch { }
     }
 
     private async Task RefreshPropertiesAsync()
@@ -119,12 +167,37 @@ public sealed class MediaSessionProvider : IDisposable
                 _thumbVersion++;
             }
 
-            Current = new MediaSnapshot(true, title, artist, isPlaying, thumbBytes, _thumbVersion);
+            var (pos, dur, updated) = ReadTimeline(session);
+
+            Current = new MediaSnapshot(true, title, artist, isPlaying, thumbBytes, _thumbVersion, pos, dur, updated);
             MediaChanged?.Invoke();
         }
         catch
         {
             // Session may have just closed
+        }
+    }
+
+    private static (double posSeconds, double durSeconds, DateTimeOffset updatedUtc) ReadTimeline(
+        GlobalSystemMediaTransportControlsSession session)
+    {
+        try
+        {
+            var tl = session.GetTimelineProperties();
+            if (tl is null) return (0, 0, DateTimeOffset.UtcNow);
+
+            double start = tl.StartTime.TotalSeconds;
+            double end = tl.EndTime.TotalSeconds;
+            double dur = Math.Max(0, end - start);
+            double pos = Math.Max(0, tl.Position.TotalSeconds - start);
+            DateTimeOffset updated = tl.LastUpdatedTime.Year > 2000
+                ? tl.LastUpdatedTime.ToUniversalTime()
+                : DateTimeOffset.UtcNow;
+            return (pos, dur, updated);
+        }
+        catch
+        {
+            return (0, 0, DateTimeOffset.UtcNow);
         }
     }
 

@@ -39,7 +39,6 @@ internal sealed class GlassSettingsWindow : IDisposable
     private readonly Action _onLayoutOrMonitorsChanged;
     private readonly Action _onToggleNativeTaskbar;
     private readonly Action _onPinnedAppsChanged;
-    private readonly Action _onResetGemini;
     private readonly Action _onPasteCalendarIcs;
     private readonly Action _onQuit;
     private readonly Action _onClosed;
@@ -94,7 +93,6 @@ internal sealed class GlassSettingsWindow : IDisposable
         Action onLayoutOrMonitorsChanged,
         Action onToggleNativeTaskbar,
         Action onPinnedAppsChanged,
-        Action onResetGemini,
         Action onPasteCalendarIcs,
         Action onQuit,
         Action onClosed)
@@ -110,7 +108,6 @@ internal sealed class GlassSettingsWindow : IDisposable
         _onLayoutOrMonitorsChanged = onLayoutOrMonitorsChanged;
         _onToggleNativeTaskbar = onToggleNativeTaskbar;
         _onPinnedAppsChanged = onPinnedAppsChanged;
-        _onResetGemini = onResetGemini;
         _onPasteCalendarIcs = onPasteCalendarIcs;
         _onQuit = onQuit;
         _onClosed = onClosed;
@@ -530,12 +527,12 @@ internal sealed class GlassSettingsWindow : IDisposable
     private void DrawWidgetsTab(ID2D1DeviceContext dc, float x, float y, float w, bool dark, Color4 primary, Color4 secondary, Color4 accent, Color4 macGreen)
     {
         DrawGroupedCardBackground(dc, x, y, w, 46f * 4, dark);
-        DrawToggleRow(dc, x, y, w, 46f, "w_gemini", "Widget : Usage IA / Gemini", _settings.ShowGeminiWidget, dark, primary, macGreen,
-            () => { _settings.ShowGeminiWidget = !_settings.ShowGeminiWidget; _settings.Save(); _onAppearanceChanged(); });
+        DrawToggleRow(dc, x, y, w, 46f, "w_music", "Widget : Lecteur Musique (Now Playing)", _settings.ShowMusicWidget, dark, primary, macGreen,
+            () => { _settings.ShowMusicWidget = !_settings.ShowMusicWidget; _settings.Save(); _onAppearanceChanged(); });
         DrawRowDivider(dc, x, y + 46f, w, dark);
 
-        DrawToggleRow(dc, x, y + 46f, w, 46f, "w_media", "Widget : Google Calendar & Lecteur Média", _settings.ShowMediaCardWidget, dark, primary, macGreen,
-            () => { _settings.ShowMediaCardWidget = !_settings.ShowMediaCardWidget; _settings.Save(); _onAppearanceChanged(); });
+        DrawToggleRow(dc, x, y + 46f, w, 46f, "w_cal", "Widget : Google Calendar", _settings.ShowCalendarWidget, dark, primary, macGreen,
+            () => { _settings.ShowCalendarWidget = !_settings.ShowCalendarWidget; _settings.Save(); _onAppearanceChanged(); });
         DrawRowDivider(dc, x, y + 92f, w, dark);
 
         DrawToggleRow(dc, x, y + 92f, w, 46f, "w_sys", "Boutons rapides (Réseau · Luminosité · Son)", _settings.ShowSystemClusterWidget, dark, primary, macGreen,
@@ -561,9 +558,6 @@ internal sealed class GlassSettingsWindow : IDisposable
         });
         DrawPillButton(dc, x + 248f, y + 46f, 176f, 34f, "cal_open", "🌐  Ouvrir Google Calendar", dark, primary, false,
             () => ShellActions.OpenSettingsUri("https://calendar.google.com/calendar/u/0/r/settings"));
-
-        y += 110f;
-        DrawPillButton(dc, x, y, 220f, 32f, "reset_gem", "Réinitialiser la session IA (0 %)", dark, secondary, false, () => _onResetGemini());
     }
 
     private void DrawSystemTab(ID2D1DeviceContext dc, float x, float y, float w, bool dark, Color4 primary, Color4 secondary, Color4 accent, Color4 macGreen, Color4 macRed)
