@@ -326,59 +326,32 @@ internal sealed class GlassAudioWindow : IDisposable
 
         using var innerGeo = _d2d.D2DFactory.CreateRoundedRectangleGeometry(new RoundedRectangle(innerRect, innerR, innerR));
 
-        // Smoky luminous glass fill inside inner pill
+        // Silky Frosted Glass fill matching the outer Frosted style (clean matte satin gradient, no glowing blob!)
         GradientStop[] fillStops =
         [
-            new GradientStop(0.0f, dark ? new Color4(0.20f, 0.22f, 0.26f, 0.52f) : new Color4(1f, 1f, 1f, 0.82f)),
-            new GradientStop(0.65f, dark ? new Color4(0.14f, 0.16f, 0.20f, 0.44f) : new Color4(0.92f, 0.95f, 1f, 0.72f)),
-            new GradientStop(1.0f, dark ? new Color4(0.24f, 0.28f, 0.35f, 0.50f) : new Color4(0.86f, 0.92f, 1f, 0.80f))
+            new GradientStop(0.00f, dark ? new Color4(0.92f, 0.94f, 0.97f, 0.22f) : new Color4(1f, 1f, 1f, 0.84f)),
+            new GradientStop(0.48f, dark ? new Color4(0.84f, 0.86f, 0.90f, 0.13f) : new Color4(0.95f, 0.97f, 1f, 0.72f)),
+            new GradientStop(1.00f, dark ? new Color4(0.88f, 0.90f, 0.94f, 0.17f) : new Color4(0.96f, 0.98f, 1f, 0.78f))
         ];
         using (var fCol = dc.CreateGradientStopCollection(fillStops))
         using (var fBrush = dc.CreateLinearGradientBrush(
-            new LinearGradientBrushProperties(new Vector2(innerRect.X, innerRect.Y), new Vector2(innerRect.Right, innerRect.Bottom)), fCol))
+            new LinearGradientBrushProperties(new Vector2(innerRect.X, innerRect.Y), new Vector2(innerRect.X + innerW * 0.25f, innerRect.Bottom)), fCol))
         {
             dc.FillGeometry(innerGeo, fBrush);
         }
 
-        // Signature curved specular highlight glowing inside the right tip of the inner glass pill (Image 2 signature!)
-        var lp = new LayerParameters1
-        {
-            ContentBounds = new Vortice.RawRectF(innerRect.X, innerRect.Y, innerRect.Right, innerRect.Bottom),
-            GeometricMask = innerGeo,
-            MaskAntialiasMode = AntialiasMode.PerPrimitive,
-            MaskTransform = Matrix3x2.Identity,
-            Opacity = 1.0f,
-            LayerOptions = LayerOptions1.None
-        };
-        dc.PushLayer(lp, null!);
-        {
-            float gx = innerRect.Right - innerR * 0.62f;
-            float gy = innerRect.Y + innerH * 0.28f;
-            GradientStop[] glintStops =
-            [
-                new GradientStop(0.00f, new Color4(0.84f, 0.93f, 1.00f, isMuted ? 0.16f : 0.62f)),
-                new GradientStop(0.48f, new Color4(0.45f, 0.74f, 1.00f, isMuted ? 0.06f : 0.26f)),
-                new GradientStop(1.00f, new Color4(1f, 1f, 1f, 0.00f))
-            ];
-            using var gCol = dc.CreateGradientStopCollection(glintStops);
-            using var rad = dc.CreateRadialGradientBrush(
-                new RadialGradientBrushProperties(new Vector2(gx, gy), Vector2.Zero, innerR * 0.95f, innerR * 0.72f), gCol);
-            dc.FillEllipse(new Ellipse(new Vector2(gx, gy), innerR * 0.95f, innerR * 0.72f), rad);
-        }
-        dc.PopLayer();
-
-        // Crisp luminous optical border around the inner glass pill (brighter on right curve!)
+        // Clean crisp frosted hairline rim matching the outer Frosted Glass edge
         GradientStop[] innerRimStops =
         [
-            new GradientStop(0.00f, new Color4(1f, 1f, 1f, dark ? 0.32f : 0.65f)),
-            new GradientStop(0.65f, new Color4(1f, 1f, 1f, dark ? 0.42f : 0.72f)),
-            new GradientStop(1.00f, new Color4(0.84f, 0.94f, 1.00f, dark ? 0.82f : 0.92f))
+            new GradientStop(0.00f, new Color4(1f, 1f, 1f, dark ? 0.50f : 0.78f)),
+            new GradientStop(0.50f, new Color4(1f, 1f, 1f, dark ? 0.24f : 0.45f)),
+            new GradientStop(1.00f, new Color4(1f, 1f, 1f, dark ? 0.38f : 0.62f))
         ];
         using (var irCol = dc.CreateGradientStopCollection(innerRimStops))
         using (var irBrush = dc.CreateLinearGradientBrush(
-            new LinearGradientBrushProperties(new Vector2(innerRect.X, innerRect.Y), new Vector2(innerRect.Right, innerRect.Y)), irCol))
+            new LinearGradientBrushProperties(new Vector2(innerRect.X, innerRect.Y), new Vector2(innerRect.Right, innerRect.Bottom)), irCol))
         {
-            dc.DrawRoundedRectangle(new RoundedRectangle(innerRect, innerR, innerR), irBrush, isMini ? 0.95f : 1.15f);
+            dc.DrawRoundedRectangle(new RoundedRectangle(innerRect, innerR, innerR), irBrush, isMini ? 0.9f : 1.05f);
         }
 
         // Speaker icon + numeric volume inside the left of the inner pill (exact Image 2 typography!)
