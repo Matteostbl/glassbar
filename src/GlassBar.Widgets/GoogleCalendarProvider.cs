@@ -13,8 +13,32 @@ public sealed record CalendarEventItem(
     string AccentColorHex,
     DateTime StartLocal,
     DateTime EndLocal,
-    bool IsAllDay)
+    bool IsAllDay,
+    string? MeetingUrl = null,
+    string? Location = null)
 {
+    public bool IsHappeningNow(DateTime now) => !IsAllDay && StartLocal <= now && EndLocal > now;
+
+    public bool IsImminent(DateTime now)
+    {
+        if (IsAllDay || StartLocal <= now) return false;
+        return (StartLocal - now).TotalMinutes <= 15.0;
+    }
+
+    public float GetProgress(DateTime now)
+    {
+        if (!IsHappeningNow(now)) return 0f;
+        double total = (EndLocal - StartLocal).TotalSeconds;
+        if (total <= 1.0) return 0f;
+        return (float)Math.Clamp((now - StartLocal).TotalSeconds / total, 0.0, 1.0);
+    }
+
+    public string FormatTimeRange()
+    {
+        if (IsAllDay) return "Journée";
+        return $"{StartLocal:HH:mm} – {EndLocal:HH:mm}";
+    }
+
     public string FormatSubtitle(DateTime now)
     {
         if (IsAllDay)
@@ -29,21 +53,21 @@ public sealed record CalendarEventItem(
         if (StartLocal <= now && EndLocal > now)
         {
             int leftMin = Math.Max(1, (int)Math.Ceiling((EndLocal - now).TotalMinutes));
-            return $"{timeStr} · en cours ({leftMin}m)";
+            return $"En cours · {leftMin} min";
         }
 
         TimeSpan until = StartLocal - now;
         if (until.TotalMinutes < 60)
         {
-            int m = Math.Max(0, (int)Math.Ceiling(until.TotalMinutes));
-            return $"{timeStr} · dans {m} min";
+            int m = Math.Max(1, (int)Math.Ceiling(until.TotalMinutes));
+            return $"Dans {m} min · {timeStr}";
         }
 
         if (StartLocal.Date == now.Date)
         {
             int h = (int)until.TotalHours;
             int m = until.Minutes;
-            return m > 0 ? $"{timeStr} · dans {h}h{m:D2}" : $"{timeStr} · dans {h}h";
+            return m > 0 ? $"Dans {h}h{m:D2} · {timeStr}" : $"Dans {h}h · {timeStr}";
         }
 
         if (StartLocal.Date == now.Date.AddDays(1))
@@ -60,7 +84,9 @@ public sealed record CalendarSnapshot(
     int CalendarCount,
     CalendarEventItem? NextEvent,
     IReadOnlyList<CalendarEventItem> UpcomingEvents,
-    string? LastError);
+    string? LastError,
+    CalendarEventItem? CurrentEvent = null,
+    DateTime? LastSyncedLocal = null);
 
 /// <summary>
 /// Synchronizes multiple Google Calendars cleanly via their official private iCal (.ics) URLs.
@@ -144,11 +170,48 @@ public sealed class GoogleCalendarProvider : IDisposable
         return (true, $"Calendrier « {detectedName} » synchronisé !");
     }
 
+    private List<CalendarEventItem> _cachedEvents = [];
+    private DateTime? _lastSyncedLocal;
+    private string? _lastError;
+
+    public CalendarSnapshot GetLiveSnapshot(DateTime now)
+    {
+        int count;
+        List<CalendarEventItem> events;
+        DateTime? synced;
+        string? err;
+        lock (_syncLock)
+        {
+            count = _sources.Count;
+            events = _cachedEvents;
+            synced = _lastSyncedLocal;
+            err = _lastError;
+        }
+
+        if (count == 0)
+            return new CalendarSnapshot(false, 0, null, [], null, null, synced);
+
+        var upcoming = events
+            .Where(e => e.EndLocal > now || (e.IsAllDay && e.StartLocal.Date >= now.Date))
+            .OrderBy(e => e.StartLocal)
+            .ThenBy(e => e.IsAllDay ? 1 : 0)
+            .Take(24)
+            .ToList();
+
+        CalendarEventItem? current = upcoming.FirstOrDefault(e => e.IsHappeningNow(now));
+        CalendarEventItem? next = current ?? upcoming.FirstOrDefault(e => !e.IsAllDay) ?? upcoming.FirstOrDefault();
+
+        return new CalendarSnapshot(true, count, next, upcoming, err, current, synced);
+    }
+
     public void RemoveAllCalendars()
     {
         lock (_syncLock)
         {
             _sources.Clear();
+            _cachedEvents = [];
+            _lastSyncedLocal = null;
+            _lastError = null;
             SaveSources();
         }
         Current = new CalendarSnapshot(false, 0, null, [], null);
@@ -189,20 +252,14 @@ public sealed class GoogleCalendarProvider : IDisposable
             }
         }
 
-        var upcoming = allEvents
-            .Where(e => e.EndLocal > now || (e.IsAllDay && e.StartLocal.Date >= now.Date))
-            .OrderBy(e => e.StartLocal)
-            .ThenBy(e => e.IsAllDay ? 1 : 0)
-            .Take(8)
-            .ToList();
+        lock (_syncLock)
+        {
+            _cachedEvents = allEvents;
+            _lastSyncedLocal = DateTime.Now;
+            _lastError = lastError;
+        }
 
-        // Prefer timed events occurring now or upcoming today over distant all-day banners
-        CalendarEventItem? next =
-            upcoming.FirstOrDefault(e => !e.IsAllDay && e.StartLocal <= now && e.EndLocal > now) ??
-            upcoming.FirstOrDefault(e => !e.IsAllDay) ??
-            upcoming.FirstOrDefault();
-
-        Current = new CalendarSnapshot(true, snapshotSources.Count, next, upcoming, lastError);
+        Current = GetLiveSnapshot(DateTime.Now);
         CalendarChanged?.Invoke();
     }
 
@@ -228,6 +285,8 @@ public sealed class GoogleCalendarProvider : IDisposable
         var results = new List<CalendarEventItem>();
         bool inEvent = false;
         string summary = string.Empty;
+        string? location = null;
+        string? meetingUrl = null;
         DateTime? dtStart = null;
         DateTime? dtEnd = null;
         bool isAllDay = false;
@@ -240,6 +299,8 @@ public sealed class GoogleCalendarProvider : IDisposable
             {
                 inEvent = true;
                 summary = string.Empty;
+                location = null;
+                meetingUrl = null;
                 dtStart = null;
                 dtEnd = null;
                 isAllDay = false;
@@ -259,11 +320,11 @@ public sealed class GoogleCalendarProvider : IDisposable
                     if (string.IsNullOrWhiteSpace(rrule))
                     {
                         if (end > now && start <= windowEnd)
-                            results.Add(new CalendarEventItem(summary, calName, accentHex, start, end, isAllDay));
+                            results.Add(new CalendarEventItem(summary, calName, accentHex, start, end, isAllDay, meetingUrl, location));
                     }
                     else
                     {
-                        ExpandRecurringEvent(summary, calName, accentHex, start, duration, isAllDay, rrule, exDates, now, windowEnd, results);
+                        ExpandRecurringEvent(summary, calName, accentHex, start, duration, isAllDay, meetingUrl, location, rrule, exDates, now, windowEnd, results);
                     }
                 }
                 inEvent = false;
@@ -283,6 +344,17 @@ public sealed class GoogleCalendarProvider : IDisposable
             {
                 case "SUMMARY":
                     summary = UnescapeIcsText(valuePart);
+                    break;
+                case "LOCATION":
+                    location = UnescapeIcsText(valuePart);
+                    meetingUrl ??= TryExtractMeetingUrl(location);
+                    break;
+                case "X-GOOGLE-CONFERENCE":
+                case "URL":
+                    meetingUrl ??= TryExtractMeetingUrl(UnescapeIcsText(valuePart));
+                    break;
+                case "DESCRIPTION":
+                    meetingUrl ??= TryExtractMeetingUrl(UnescapeIcsText(valuePart));
                     break;
                 case "DTSTART":
                     if (TryParseIcsDate(keyPart, valuePart, out DateTime s, out bool allDay))
@@ -311,9 +383,28 @@ public sealed class GoogleCalendarProvider : IDisposable
         return results;
     }
 
+    private static string? TryExtractMeetingUrl(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        string[] hosts = ["https://meet.google.com/", "https://zoom.us/", "https://us0", "https://teams.microsoft.com/", "https://discord.gg/"];
+        foreach (string h in hosts)
+        {
+            int idx = text.IndexOf(h, StringComparison.OrdinalIgnoreCase);
+            if (idx < 0) continue;
+            int end = idx;
+            while (end < text.Length && !char.IsWhiteSpace(text[end]) && text[end] is not '<' and not '>' and not '"' and not '\'' and not ')')
+                end++;
+            string candidate = text[idx..end].TrimEnd('.', ',', ';');
+            if (Uri.TryCreate(candidate, UriKind.Absolute, out _))
+                return candidate;
+        }
+        return null;
+    }
+
     private static void ExpandRecurringEvent(
         string summary, string calName, string accentHex,
         DateTime start, TimeSpan duration, bool isAllDay,
+        string? meetingUrl, string? location,
         string rrule, HashSet<DateTime> exDates,
         DateTime now, DateTime windowEnd,
         List<CalendarEventItem> results)
@@ -385,7 +476,7 @@ public sealed class GoogleCalendarProvider : IDisposable
                     if (occurrences > maxCount) break;
                     DateTime candEnd = candidate + duration;
                     if (!exDates.Contains(candidate.Date) && candEnd > now && candidate <= windowEnd)
-                        results.Add(new CalendarEventItem(summary, calName, accentHex, candidate, candEnd, isAllDay));
+                        results.Add(new CalendarEventItem(summary, calName, accentHex, candidate, candEnd, isAllDay, meetingUrl, location));
                 }
                 cur = cur.AddDays(7 * interval);
             }
@@ -394,7 +485,7 @@ public sealed class GoogleCalendarProvider : IDisposable
                 occurrences++;
                 DateTime curEnd = cur + duration;
                 if (!exDates.Contains(cur.Date) && curEnd > now && cur <= windowEnd)
-                    results.Add(new CalendarEventItem(summary, calName, accentHex, cur, curEnd, isAllDay));
+                    results.Add(new CalendarEventItem(summary, calName, accentHex, cur, curEnd, isAllDay, meetingUrl, location));
 
                 cur = freq.ToUpperInvariant() switch
                 {

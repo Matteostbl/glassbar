@@ -40,6 +40,7 @@ internal static class Program
     private static NetworkStatusProvider? _networkProvider;
     private static GlassPopupWindow? _activePopup;
     private static GlassStartMenuWindow? _startMenu;
+    private static GlassAgendaWindow? _agendaWindow;
     private static GlassSettingsWindow? _settingsWindow;
     private static uint _taskbarCreatedMsg;
 
@@ -105,7 +106,7 @@ internal static class Program
             _ = _calendarProvider.RefreshAsync();
 
             HostWin32.SetTimer(_messageHwnd, WidgetTimerId, 1000, 0);
-            HostWin32.SetTimer(_messageHwnd, CalendarTimerId, 300_000, 0); // Sync Google Calendars every 5 min
+            HostWin32.SetTimer(_messageHwnd, CalendarTimerId, 90_000, 0); // Sync Google Calendars live every 90s
 
             _windowTracker = new WindowTracker();
             _windowTracker.WindowsChanged += OnWindowsChanged;
@@ -482,6 +483,12 @@ internal static class Program
             _startMenu = null;
             sm.Dispose();
         }
+        if (_agendaWindow is not null)
+        {
+            var ag = _agendaWindow;
+            _agendaWindow = null;
+            ag.Dispose();
+        }
     }
 
     private static void ToggleStartMenuOnCursorMonitor()
@@ -678,66 +685,19 @@ internal static class Program
         if (_compositor is null || _d2d is null || _sharedGlassBrush is null || _calendarProvider is null)
             return;
 
+        if (_agendaWindow is not null)
+        {
+            CloseActivePopup();
+            return;
+        }
+
         CloseActivePopup();
 
-        var snap = _calendarProvider.Current;
-        var now = DateTime.Now;
-        var items = new List<GlassMenuEntry>();
-
-        if (snap.UpcomingEvents.Count > 0)
-        {
-            foreach (var ev in snap.UpcomingEvents.Take(6))
-            {
-                string title = ev.Title.Length > 24 ? ev.Title[..23] + "…" : ev.Title;
-                items.Add(new(title, Shortcut: ev.FormatSubtitle(now),
-                    OnClick: () => ShellActions.OpenSettingsUri("https://calendar.google.com"),
-                    Icon: GlassMenuIcon.Calendar));
-            }
-            items.Add(new(string.Empty, IsSeparator: true));
-        }
-        else if (snap.HasConfiguredCalendars)
-        {
-            items.Add(new("Aucun événement dans les 14 jours",
-                OnClick: () => ShellActions.OpenSettingsUri("https://calendar.google.com"),
-                Icon: GlassMenuIcon.Calendar));
-            items.Add(new(string.Empty, IsSeparator: true));
-        }
-
-        items.Add(new("Coller un lien Google Calendar (.ics)", OnClick: () =>
-        {
-            string? clip = HostWin32.ReadClipboardText();
-            if (!string.IsNullOrWhiteSpace(clip))
-            {
-                _ = Task.Run(async () =>
-                {
-                    var res = await _calendarProvider.AddCalendarUrlAsync(clip);
-                    Log(Path.Combine(AppContext.BaseDirectory, "glassbar.log"), $"Calendar sync: {res.Message}");
-                });
-            }
-        }, Icon: GlassMenuIcon.Paste));
-
-        items.Add(new("Ouvrir Google Calendar (lien iCal)",
-            OnClick: () => ShellActions.OpenSettingsUri("https://calendar.google.com/calendar/u/0/r/settings"),
-            Icon: GlassMenuIcon.Globe));
-
-        if (snap.HasConfiguredCalendars)
-        {
-            items.Add(new("Actualiser les calendriers",
-                OnClick: () => _ = _calendarProvider.RefreshAsync(),
-                Icon: GlassMenuIcon.Refresh));
-            items.Add(new($"Déconnecter les calendriers ({snap.CalendarCount})", IsDanger: true,
-                OnClick: () => _calendarProvider.RemoveAllCalendars(),
-                Icon: GlassMenuIcon.Unpin));
-        }
-
-        string header = snap.HasConfiguredCalendars
-            ? $"Google Calendar ({snap.CalendarCount} agenda{(snap.CalendarCount > 1 ? "s" : "")})"
-            : "Synchroniser Google Calendar";
-
-        _activePopup = GlassPopupWindow.ShowMenu(
+        _agendaWindow = new GlassAgendaWindow(
             WindowClassName, sourceBar.Monitor, anchorX, anchorY,
             _compositor, _d2d, _sharedGlassBrush, _activeTheme,
-            items, onClosed: () => _activePopup = null, headerTitle: header);
+            _calendarProvider,
+            onClosed: () => _agendaWindow = null);
     }
 
     private static void ShowBrightnessFlyout(GlassBarWindow sourceBar, int anchorX, int anchorY)
@@ -825,7 +785,7 @@ internal static class Program
     {
         var media = _mediaProvider?.Current
                     ?? new MediaSnapshot(false, string.Empty, string.Empty, false, null, 0);
-        var calendar = _calendarProvider?.Current
+        var calendar = _calendarProvider?.GetLiveSnapshot(DateTime.Now)
                     ?? new CalendarSnapshot(false, 0, null, [], null);
         var audio = _audioProvider?.Sample()
                     ?? new AudioSnapshot(0, true, false);
@@ -836,6 +796,7 @@ internal static class Program
             bar.UpdateWidgets(media, calendar, audio, network);
 
         _activePopup?.UpdateAudioSnapshot(audio);
+        _agendaWindow?.UpdateSnapshot(calendar);
     }
 
     private static void ToggleTheme()
@@ -894,6 +855,9 @@ internal static class Program
 
         if (_startMenu is not null && hwnd == _startMenu.Hwnd)
             return _startMenu.HandleMessage(msg, wParam, lParam);
+
+        if (_agendaWindow is not null && hwnd == _agendaWindow.Hwnd)
+            return _agendaWindow.HandleMessage(msg, wParam, lParam);
 
         if (_settingsWindow is not null && hwnd == _settingsWindow.Hwnd)
             return _settingsWindow.HandleMessage(msg, wParam, lParam);

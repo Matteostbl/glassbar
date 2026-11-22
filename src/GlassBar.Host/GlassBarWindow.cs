@@ -957,8 +957,30 @@ internal sealed class GlassBarWindow : IDisposable
 
     private void DrawCalendarCard(ID2D1DeviceContext dc, RectangleF r, float radius, bool dark, Color4 primary, Color4 secondary)
     {
+        DateTime now = DateTime.Now;
+        var ev = _calendar.CurrentEvent ?? _calendar.NextEvent;
+        bool isLive = ev is not null && ev.IsHappeningNow(now);
+        bool isImminent = !isLive && ev is not null && ev.IsImminent(now);
+
         bool hovered = _hoveredZoneId == "calendar";
         DrawGlassTile(dc, r, radius, dark, hovered, emphasize: true);
+
+        // Live adaptive glow wash when an event is happening right now or starts within 15 min
+        if (isLive || isImminent)
+        {
+            Color4 liveTint = isLive
+                ? new Color4(0.18f, 0.84f, 0.45f, dark ? 0.14f : 0.12f)
+                : new Color4(0.98f, 0.66f, 0.16f, dark ? 0.13f : 0.11f);
+            Color4 liveRim = isLive
+                ? new Color4(0.22f, 0.88f, 0.50f, 0.36f)
+                : new Color4(0.98f, 0.68f, 0.20f, 0.34f);
+
+            using var tb = dc.CreateSolidColorBrush(liveTint);
+            using var rb = dc.CreateSolidColorBrush(liveRim);
+            var rr = new RoundedRectangle(r, radius, radius);
+            dc.FillRoundedRectangle(rr, tb);
+            dc.DrawRoundedRectangle(rr, rb, 0.85f);
+        }
 
         float thumbSize = r.Height - 10f;
         var leftTile = new RectangleF(r.X + 5f, r.Y + 5f, thumbSize, thumbSize);
@@ -972,7 +994,7 @@ internal sealed class GlassBarWindow : IDisposable
         }
 
         var fr = CultureInfo.GetCultureInfo("fr-FR");
-        DateTime tileDate = _calendar.NextEvent?.StartLocal ?? DateTime.Now;
+        DateTime tileDate = ev?.StartLocal ?? now;
         string shortDay = tileDate.ToString("ddd", fr).TrimEnd('.').ToUpperInvariant();
         string dayNum = tileDate.ToString("dd", fr);
 
@@ -985,45 +1007,85 @@ internal sealed class GlassBarWindow : IDisposable
         _bold15.TextAlignment = TextAlignment.Center;
         dc.DrawText(dayNum, _bold15, new Vortice.Mathematics.Rect(leftTile.X, leftTile.Y + 12f, leftTile.Width, leftTile.Height - 13f), whiteBrush);
 
+        // Glowing live status dot on corner of mini calendar badge when active or imminent
+        if (isLive || isImminent)
+        {
+            using var dotCol = dc.CreateSolidColorBrush(isLive
+                ? new Color4(0.20f, 0.88f, 0.48f, 1f)
+                : new Color4(0.98f, 0.68f, 0.16f, 1f));
+            dc.FillEllipse(new Ellipse(new Vector2(leftTile.Right - 3.5f, leftTile.Top + 3.5f), 3.0f, 3.0f), dotCol);
+        }
+
         float textX = leftTile.Right + 8f;
-        float textW = r.Right - textX - 8f;
-        float line1Y = r.Y + 7f;
-        float line2Y = r.Y + r.Height * 0.50f;
+        float textW = r.Right - textX - 9f;
 
         Color4 accentBarColor;
         string title;
         string subtitle;
 
-        if (_calendar.NextEvent is not null)
+        if (ev is not null)
         {
-            accentBarColor = Direct2DContext.ToColor4(RgbaColor.ParseHex(_calendar.NextEvent.AccentColorHex));
-            title = Truncate(_calendar.NextEvent.Title, 16);
-            subtitle = Truncate(_calendar.NextEvent.FormatSubtitle(DateTime.Now), 18);
+            accentBarColor = isLive
+                ? new Color4(0.20f, 0.88f, 0.48f, 1f)
+                : Direct2DContext.ToColor4(RgbaColor.ParseHex(ev.AccentColorHex));
+            title = Truncate(ev.Title, 16);
+            subtitle = Truncate(ev.FormatSubtitle(now), 19);
         }
         else if (_calendar.HasConfiguredCalendars)
         {
             accentBarColor = new Color4(0.22f, 0.88f, 0.48f, 1f);
-            title = "Agenda à jour";
+            title = "Agenda libre";
             subtitle = "Aucun événement";
         }
         else
         {
-            accentBarColor = new Color4(0.98f, 0.66f, 0.18f, 1f);
-            title = "Google Calendar";
+            accentBarColor = new Color4(0.04f, 0.52f, 1.00f, 1f);
+            title = "Agenda en direct";
             subtitle = "Cliquer pour lier";
         }
 
-        using (var barBrush = dc.CreateSolidColorBrush(accentBarColor))
-            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(textX, line1Y + 2f, 2.5f, 12.5f), 1.25f, 1.25f), barBrush);
-
         using var pBrush = dc.CreateSolidColorBrush(primary);
-        using var sBrush = dc.CreateSolidColorBrush(secondary);
+        using var sBrush = dc.CreateSolidColorBrush(isLive || isImminent ? primary : secondary);
 
-        _bold11.TextAlignment = TextAlignment.Leading;
-        dc.DrawText(title, _bold11, new Vortice.Mathematics.Rect(textX + 6.5f, line1Y, textW - 6.5f, 16f), pBrush);
+        if (isLive && ev is not null)
+        {
+            // Live active layout: Title + remaining time + real-time meeting progress bar (matches Music Bar!)
+            float titleY = r.Y + 4.5f;
+            float subY = r.Y + 17.5f;
 
-        _regular10.TextAlignment = TextAlignment.Leading;
-        dc.DrawText(subtitle, _regular10, new Vortice.Mathematics.Rect(textX, line2Y, textW, 15f), sBrush);
+            using (var barBrush = dc.CreateSolidColorBrush(accentBarColor))
+                dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(textX, titleY + 2f, 2.5f, 10.5f), 1.25f, 1.25f), barBrush);
+
+            _bold11.TextAlignment = TextAlignment.Leading;
+            dc.DrawText(title, _bold11, new Vortice.Mathematics.Rect(textX + 6f, titleY, textW - 6f, 14f), pBrush);
+
+            _regular10.TextAlignment = TextAlignment.Leading;
+            dc.DrawText(subtitle, _regular10, new Vortice.Mathematics.Rect(textX, subY, textW, 12.5f), sBrush);
+
+            float barH = 3.0f;
+            float barY = r.Bottom - 8.0f;
+            using (var trackBrush = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.18f) : new Color4(0f, 0f, 0f, 0.14f)))
+                dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(textX, barY, textW, barH), barH * 0.5f, barH * 0.5f), trackBrush);
+
+            float progress = ev.GetProgress(now);
+            float fillW = MathF.Max(barH, textW * Math.Clamp(progress, 0.04f, 1f));
+            using (var fillBrush = dc.CreateSolidColorBrush(accentBarColor))
+                dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(textX, barY, fillW, barH), barH * 0.5f, barH * 0.5f), fillBrush);
+        }
+        else
+        {
+            float line1Y = r.Y + 7f;
+            float line2Y = r.Y + r.Height * 0.50f;
+
+            using (var barBrush = dc.CreateSolidColorBrush(accentBarColor))
+                dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(textX, line1Y + 2f, 2.5f, 12.5f), 1.25f, 1.25f), barBrush);
+
+            _bold11.TextAlignment = TextAlignment.Leading;
+            dc.DrawText(title, _bold11, new Vortice.Mathematics.Rect(textX + 6.5f, line1Y, textW - 6.5f, 16f), pBrush);
+
+            _regular10.TextAlignment = TextAlignment.Leading;
+            dc.DrawText(subtitle, _regular10, new Vortice.Mathematics.Rect(textX, line2Y, textW, 15f), sBrush);
+        }
     }
 
     private static void DrawCircularQuickToggle(ID2D1DeviceContext dc, RectangleF r, bool dark, bool hovered, bool activeBlue = false, bool alertRed = false)
