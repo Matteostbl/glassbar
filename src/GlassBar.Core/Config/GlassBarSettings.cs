@@ -34,6 +34,7 @@ public sealed class GlassBarSettings
     public bool ShowMusicWidget { get; set; } = true;
     public bool ShowCalendarWidget { get; set; } = true;
     public bool ShowSystemClusterWidget { get; set; } = true;
+    public bool EnableCalendarNotifications { get; set; } = true;
 
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 

@@ -40,6 +40,7 @@ internal sealed class GlassSettingsWindow : IDisposable
     private readonly Action _onToggleNativeTaskbar;
     private readonly Action _onPinnedAppsChanged;
     private readonly Action _onPasteCalendarIcs;
+    private readonly Action _onTestCalendarToast;
     private readonly Action _onQuit;
     private readonly Action _onClosed;
 
@@ -94,6 +95,7 @@ internal sealed class GlassSettingsWindow : IDisposable
         Action onToggleNativeTaskbar,
         Action onPinnedAppsChanged,
         Action onPasteCalendarIcs,
+        Action onTestCalendarToast,
         Action onQuit,
         Action onClosed)
     {
@@ -109,6 +111,7 @@ internal sealed class GlassSettingsWindow : IDisposable
         _onToggleNativeTaskbar = onToggleNativeTaskbar;
         _onPinnedAppsChanged = onPinnedAppsChanged;
         _onPasteCalendarIcs = onPasteCalendarIcs;
+        _onTestCalendarToast = onTestCalendarToast;
         _onQuit = onQuit;
         _onClosed = onClosed;
         _dpiScale = monitor.ScaleFactor;
@@ -526,37 +529,44 @@ internal sealed class GlassSettingsWindow : IDisposable
 
     private void DrawWidgetsTab(ID2D1DeviceContext dc, float x, float y, float w, bool dark, Color4 primary, Color4 secondary, Color4 accent, Color4 macGreen)
     {
-        DrawGroupedCardBackground(dc, x, y, w, 46f * 4, dark);
-        DrawToggleRow(dc, x, y, w, 46f, "w_music", "Widget : Lecteur Musique (Now Playing)", _settings.ShowMusicWidget, dark, primary, macGreen,
+        const float rH = 42f;
+        DrawGroupedCardBackground(dc, x, y, w, rH * 5, dark);
+        DrawToggleRow(dc, x, y, w, rH, "w_music", "Widget : Lecteur Musique (Now Playing)", _settings.ShowMusicWidget, dark, primary, macGreen,
             () => { _settings.ShowMusicWidget = !_settings.ShowMusicWidget; _settings.Save(); _onAppearanceChanged(); });
-        DrawRowDivider(dc, x, y + 46f, w, dark);
+        DrawRowDivider(dc, x, y + rH, w, dark);
 
-        DrawToggleRow(dc, x, y + 46f, w, 46f, "w_cal", "Widget : Google Calendar", _settings.ShowCalendarWidget, dark, primary, macGreen,
+        DrawToggleRow(dc, x, y + rH, w, rH, "w_cal", "Widget : Agenda en direct (Google Calendar)", _settings.ShowCalendarWidget, dark, primary, macGreen,
             () => { _settings.ShowCalendarWidget = !_settings.ShowCalendarWidget; _settings.Save(); _onAppearanceChanged(); });
-        DrawRowDivider(dc, x, y + 92f, w, dark);
+        DrawRowDivider(dc, x, y + rH * 2, w, dark);
 
-        DrawToggleRow(dc, x, y + 92f, w, 46f, "w_sys", "Boutons rapides (Réseau · Luminosité · Son)", _settings.ShowSystemClusterWidget, dark, primary, macGreen,
+        DrawToggleRow(dc, x, y + rH * 2, w, rH, "w_calnotif", "Notification pop-up 15 min avant un événement", _settings.EnableCalendarNotifications, dark, primary, macGreen,
+            () => { _settings.EnableCalendarNotifications = !_settings.EnableCalendarNotifications; _settings.Save(); Redraw(); });
+        DrawRowDivider(dc, x, y + rH * 3, w, dark);
+
+        DrawToggleRow(dc, x, y + rH * 3, w, rH, "w_sys", "Boutons rapides (Réseau · Luminosité · Son)", _settings.ShowSystemClusterWidget, dark, primary, macGreen,
             () => { _settings.ShowSystemClusterWidget = !_settings.ShowSystemClusterWidget; _settings.Save(); _onAppearanceChanged(); });
-        DrawRowDivider(dc, x, y + 138f, w, dark);
+        DrawRowDivider(dc, x, y + rH * 4, w, dark);
 
-        DrawToggleRow(dc, x, y + 138f, w, 46f, "w_clock", "Widget : Date & Heure", _settings.ShowClockWidget, dark, primary, macGreen,
+        DrawToggleRow(dc, x, y + rH * 4, w, rH, "w_clock", "Widget : Date & Heure", _settings.ShowClockWidget, dark, primary, macGreen,
             () => { _settings.ShowClockWidget = !_settings.ShowClockWidget; _settings.Save(); _onAppearanceChanged(); });
 
-        y += 46f * 4 + 16f;
+        y += rH * 5 + 14f;
 
         // Google Calendar quick sync card
         int calCount = _calendarProvider.Current.CalendarCount;
-        DrawGroupedCardBackground(dc, x, y, w, 96f, dark);
-        DrawRowLabel(dc, x + 14f, y + 4f, w - 28f, 32f,
+        DrawGroupedCardBackground(dc, x, y, w, 92f, dark);
+        DrawRowLabel(dc, x + 14f, y + 4f, w - 148f, 32f,
             calCount > 0 ? $"Google Calendar · {calCount} agenda(s) connecté(s)" : "Google Calendar · Aucun agenda lié",
             primary);
+        DrawPillButton(dc, x + w - 134f, y + 7f, 120f, 26f, "test_notif", "Tester la notif", dark, primary, false,
+            () => _onTestCalendarToast());
 
-        DrawPillButton(dc, x + 14f, y + 46f, 224f, 34f, "cal_paste", "📋  Coller un lien iCal (.ics)", dark, primary, true, () =>
+        DrawPillButton(dc, x + 14f, y + 46f, 224f, 32f, "cal_paste", "Coller un lien iCal (.ics)", dark, primary, true, () =>
         {
             _onPasteCalendarIcs();
             Redraw();
         });
-        DrawPillButton(dc, x + 248f, y + 46f, 176f, 34f, "cal_open", "🌐  Ouvrir Google Calendar", dark, primary, false,
+        DrawPillButton(dc, x + 248f, y + 46f, 196f, 32f, "cal_open", "Ouvrir Google Calendar", dark, primary, false,
             () => ShellActions.OpenSettingsUri("https://calendar.google.com/calendar/u/0/r/settings"));
     }
 

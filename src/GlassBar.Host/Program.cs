@@ -43,7 +43,9 @@ internal static class Program
     private static GlassPopupWindow? _activePopup;
     private static GlassStartMenuWindow? _startMenu;
     private static GlassAgendaWindow? _agendaWindow;
+    private static GlassNotificationToast? _activeToast;
     private static GlassSettingsWindow? _settingsWindow;
+    private static readonly HashSet<string> NotifiedEventKeys = new(StringComparer.OrdinalIgnoreCase);
     private static uint _taskbarCreatedMsg;
 
     private static GlassTheme _darkTheme = GlassTheme.CreateDarkDefault();
@@ -291,6 +293,7 @@ internal static class Program
             onToggleNativeTaskbar: ToggleNativeTaskbar,
             onPinnedAppsChanged: RefreshDockAppsOnAllBars,
             onPasteCalendarIcs: PasteCalendarFromClipboard,
+            onTestCalendarToast: ShowTestCalendarNotification,
             onQuit: () => HostWin32.PostQuitMessage(0),
             onClosed: () => _settingsWindow = null);
     }
@@ -883,6 +886,69 @@ internal static class Program
 
         _activePopup?.UpdateAudioSnapshot(audio);
         _agendaWindow?.UpdateSnapshot(calendar);
+
+        CheckCalendarNotifications(calendar);
+    }
+
+    private static void CheckCalendarNotifications(CalendarSnapshot calendar)
+    {
+        if (!Settings.EnableCalendarNotifications || !calendar.HasConfiguredCalendars)
+            return;
+
+        DateTime now = DateTime.Now;
+        foreach (var ev in calendar.UpcomingEvents)
+        {
+            if (ev.IsAllDay) continue;
+            double minsUntil = (ev.StartLocal - now).TotalMinutes;
+            if (minsUntil > 0 && minsUntil <= 15.0)
+            {
+                string key = $"{ev.Title}|{ev.StartLocal:yyyyMMddHHmm}";
+                if (NotifiedEventKeys.Add(key))
+                {
+                    ShowCalendarNotification(ev);
+                    break;
+                }
+            }
+        }
+    }
+
+    private static void ShowTestCalendarNotification()
+    {
+        DateTime now = DateTime.Now;
+        var sample = _calendarProvider?.GetLiveSnapshot(now).NextEvent ?? new CalendarEventItem(
+            Title: "Réunion Design · Aperçu",
+            CalendarName: "Google Calendar",
+            AccentColorHex: "#FF0A84FF",
+            StartLocal: now.AddMinutes(15),
+            EndLocal: now.AddMinutes(60),
+            IsAllDay: false,
+            MeetingUrl: "https://calendar.google.com",
+            Location: "Visio");
+
+        ShowCalendarNotification(sample);
+    }
+
+    private static void ShowCalendarNotification(CalendarEventItem ev)
+    {
+        if (_compositor is null || _d2d is null || _sharedGlassBrush is null)
+            return;
+
+        if (_activeToast is not null)
+        {
+            var prev = _activeToast;
+            _activeToast = null;
+            prev.Dispose();
+        }
+
+        var primaryMon = WindowsByHwnd.Values.FirstOrDefault(b => b.Monitor.IsPrimary)?.Monitor
+                         ?? WindowsByHwnd.Values.FirstOrDefault()?.Monitor;
+        if (primaryMon is null) return;
+
+        _activeToast = new GlassNotificationToast(
+            WindowClassName, primaryMon,
+            _compositor, _d2d, _sharedGlassBrush, _activeTheme,
+            ev,
+            onClosed: () => _activeToast = null);
     }
 
     private static void ToggleTheme()
@@ -945,6 +1011,9 @@ internal static class Program
         if (_agendaWindow is not null && hwnd == _agendaWindow.Hwnd)
             return _agendaWindow.HandleMessage(msg, wParam, lParam);
 
+        if (_activeToast is not null && hwnd == _activeToast.Hwnd)
+            return _activeToast.HandleMessage(msg, wParam, lParam);
+
         if (_settingsWindow is not null && hwnd == _settingsWindow.Hwnd)
             return _settingsWindow.HandleMessage(msg, wParam, lParam);
 
@@ -994,6 +1063,8 @@ internal static class Program
     private static void Shutdown()
     {
         CloseActivePopup();
+        _activeToast?.Dispose();
+        _activeToast = null;
         _settingsWindow?.Dispose();
         _settingsWindow = null;
         Settings.Save();
