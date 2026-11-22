@@ -33,6 +33,7 @@ internal static class Program
     private static WindowsKeyInterceptor? _winKeyInterceptor;
     private static NativeTaskbarController? _taskbarController;
     private static PinnedAppsStore? _pinnedStore;
+    private static StartFavoritesStore? _startFavoritesStore;
     private static PinnedAppIconService? _pinnedIcons;
     private static BackgroundAppsScanner? _bgAppsScanner;
     private static MediaSessionProvider? _mediaProvider;
@@ -92,6 +93,7 @@ internal static class Program
             }
 
             _pinnedStore = new PinnedAppsStore();
+            _startFavoritesStore = new StartFavoritesStore();
             _pinnedIcons = new PinnedAppIconService();
             _bgAppsScanner = new BackgroundAppsScanner();
             _audioProvider = new CoreAudioProvider();
@@ -610,7 +612,8 @@ internal static class Program
             return;
         }
 
-        if (_compositor is null || _d2d is null || _sharedGlassBrush is null || _pinnedStore is null || _pinnedIcons is null)
+        if (_compositor is null || _d2d is null || _sharedGlassBrush is null ||
+            _pinnedStore is null || _startFavoritesStore is null || _pinnedIcons is null)
             return;
 
         CloseActivePopup();
@@ -619,12 +622,7 @@ internal static class Program
         _startMenu = new GlassStartMenuWindow(
             WindowClassName, sourceBar.Monitor, dockCenterX, dockTopY, dockWidthDip,
             _compositor, _d2d, _sharedGlassBrush, _activeTheme,
-            _pinnedStore, _pinnedIcons,
-            onPinnedChanged: () =>
-            {
-                RefreshDockAppsOnAllBars();
-                _settingsWindow?.RefreshUi();
-            },
+            _pinnedStore, _startFavoritesStore, _pinnedIcons,
             onOpenSettings: () => OpenSettingsWindow(sourceBar),
             onOpenNativeStart: ShellActions.OpenStartMenu,
             onClosed: () => _startMenu = null);
