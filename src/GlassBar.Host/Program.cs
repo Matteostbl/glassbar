@@ -45,6 +45,8 @@ internal static class Program
     private static GlassStartMenuWindow? _startMenu;
     private static GlassAgendaWindow? _agendaWindow;
     private static GlassAudioWindow? _audioWindow;
+    private static GlassBrightnessWindow? _brightnessWindow;
+    private static GlassNetworkWindow? _networkWindow;
     private static GlassNotificationToast? _activeToast;
     private static GlassSettingsWindow? _settingsWindow;
     private static readonly HashSet<string> NotifiedEventKeys = new(StringComparer.OrdinalIgnoreCase);
@@ -376,6 +378,7 @@ internal static class Program
                 onShowThemedMenu: ShowThemedContextMenu,
                 onShowAppContextMenu: ShowAppContextMenu,
                 onShowBackgroundApps: ShowBackgroundAppsFlyout,
+                onShowNetworkFlyout: ShowNetworkFlyout,
                 onShowAudioFlyout: ShowAudioFlyout,
                 onShowBrightnessFlyout: ShowBrightnessFlyout,
                 onShowCalendarFlyout: ShowCalendarFlyout,
@@ -572,6 +575,18 @@ internal static class Program
             var au = _audioWindow;
             _audioWindow = null;
             au.Dispose();
+        }
+        if (_brightnessWindow is not null)
+        {
+            var br = _brightnessWindow;
+            _brightnessWindow = null;
+            br.Dispose();
+        }
+        if (_networkWindow is not null)
+        {
+            var nw = _networkWindow;
+            _networkWindow = null;
+            nw.Dispose();
         }
     }
 
@@ -791,24 +806,52 @@ internal static class Program
             onClosed: () => _agendaWindow = null);
     }
 
-    private static void ShowBrightnessFlyout(GlassBarWindow sourceBar, int anchorX, int anchorY)
+    private static void ShowBrightnessFlyout(GlassBarWindow sourceBar, int anchorX, int anchorY, bool openAllMonitors)
     {
         if (_compositor is null || _d2d is null || _sharedGlassBrush is null || _brightnessProvider is null)
             return;
 
+        if (_brightnessWindow is not null && !openAllMonitors)
+        {
+            CloseActivePopup();
+            return;
+        }
+
         CloseActivePopup();
 
-        nint hMon = sourceBar.Monitor.Handle;
-        int current = _brightnessProvider.GetBrightness(hMon);
-        string monLabel = sourceBar.Monitor.IsPrimary ? "Écran principal · DDC/CI" : $"{sourceBar.Monitor.FriendlyName} · DDC/CI";
+        var allMonitors = WindowsByHwnd.Values
+            .Select(b => b.Monitor)
+            .OrderByDescending(m => m.IsPrimary)
+            .ThenBy(m => m.Bounds.Left)
+            .ToList();
 
-        _activePopup = GlassPopupWindow.ShowBrightnessControl(
+        _brightnessWindow = new GlassBrightnessWindow(
+            WindowClassName, sourceBar.Monitor, allMonitors, anchorX, anchorY,
+            _compositor, _d2d, _sharedGlassBrush, _activeTheme,
+            _brightnessProvider,
+            onClosed: () => _brightnessWindow = null,
+            initialView: openAllMonitors ? BrightnessPopupView.AllMonitorsMixer : BrightnessPopupView.Compact);
+    }
+
+    private static void ShowNetworkFlyout(GlassBarWindow sourceBar, int anchorX, int anchorY, bool openDetails)
+    {
+        if (_compositor is null || _d2d is null || _sharedGlassBrush is null || _networkProvider is null)
+            return;
+
+        if (_networkWindow is not null && !openDetails)
+        {
+            CloseActivePopup();
+            return;
+        }
+
+        CloseActivePopup();
+
+        _networkWindow = new GlassNetworkWindow(
             WindowClassName, sourceBar.Monitor, anchorX, anchorY,
             _compositor, _d2d, _sharedGlassBrush, _activeTheme,
-            current,
-            onSetBrightness: pct => _brightnessProvider.SetBrightness(hMon, pct),
-            onClosed: () => _activePopup = null,
-            monitorSubtitle: monLabel);
+            _networkProvider,
+            onClosed: () => _networkWindow = null,
+            initialView: openDetails ? NetworkPopupView.Details : NetworkPopupView.Compact);
     }
 
     private static void ShowBackgroundAppsFlyout(GlassBarWindow sourceBar, int anchorX, int anchorY)
@@ -888,6 +931,7 @@ internal static class Program
 
         _activePopup?.UpdateAudioSnapshot(audio);
         _audioWindow?.UpdateAudioSnapshot(audio);
+        _networkWindow?.RefreshIfNeeded();
         _agendaWindow?.UpdateSnapshot(calendar);
 
         CheckCalendarNotifications(calendar);
@@ -1016,6 +1060,12 @@ internal static class Program
 
         if (_audioWindow is not null && hwnd == _audioWindow.Hwnd)
             return _audioWindow.HandleMessage(msg, wParam, lParam);
+
+        if (_brightnessWindow is not null && hwnd == _brightnessWindow.Hwnd)
+            return _brightnessWindow.HandleMessage(msg, wParam, lParam);
+
+        if (_networkWindow is not null && hwnd == _networkWindow.Hwnd)
+            return _networkWindow.HandleMessage(msg, wParam, lParam);
 
         if (_activeToast is not null && hwnd == _activeToast.Hwnd)
             return _activeToast.HandleMessage(msg, wParam, lParam);

@@ -39,8 +39,9 @@ internal sealed class GlassBarWindow : IDisposable
     private readonly Action<GlassBarWindow, int, int> _onShowThemedMenu;
     private readonly Action<GlassBarWindow, DockAppItem, int, int> _onShowAppContextMenu;
     private readonly Action<GlassBarWindow, int, int> _onShowBackgroundApps;
+    private readonly Action<GlassBarWindow, int, int, bool> _onShowNetworkFlyout;
     private readonly Action<GlassBarWindow, int, int, bool> _onShowAudioFlyout;
-    private readonly Action<GlassBarWindow, int, int> _onShowBrightnessFlyout;
+    private readonly Action<GlassBarWindow, int, int, bool> _onShowBrightnessFlyout;
     private readonly Action<GlassBarWindow, int, int> _onShowCalendarFlyout;
     private readonly Action<GlassBarWindow, int, int> _onShowStartMenu;
     private readonly Action<int, int> _onReorderPinnedApp;
@@ -158,8 +159,9 @@ internal sealed class GlassBarWindow : IDisposable
         Action<GlassBarWindow, int, int> onShowThemedMenu,
         Action<GlassBarWindow, DockAppItem, int, int> onShowAppContextMenu,
         Action<GlassBarWindow, int, int> onShowBackgroundApps,
+        Action<GlassBarWindow, int, int, bool> onShowNetworkFlyout,
         Action<GlassBarWindow, int, int, bool> onShowAudioFlyout,
-        Action<GlassBarWindow, int, int> onShowBrightnessFlyout,
+        Action<GlassBarWindow, int, int, bool> onShowBrightnessFlyout,
         Action<GlassBarWindow, int, int> onShowCalendarFlyout,
         Action<GlassBarWindow, int, int> onShowStartMenu,
         Action<int, int> onReorderPinnedApp,
@@ -180,6 +182,7 @@ internal sealed class GlassBarWindow : IDisposable
         _onShowThemedMenu = onShowThemedMenu;
         _onShowAppContextMenu = onShowAppContextMenu;
         _onShowBackgroundApps = onShowBackgroundApps;
+        _onShowNetworkFlyout = onShowNetworkFlyout;
         _onShowAudioFlyout = onShowAudioFlyout;
         _onShowBrightnessFlyout = onShowBrightnessFlyout;
         _onShowCalendarFlyout = onShowCalendarFlyout;
@@ -1699,11 +1702,12 @@ internal sealed class GlassBarWindow : IDisposable
                 _onShowBackgroundApps(this, ax, ay);
                 break;
             case "network":
-                ShellActions.OpenWindowsQuickSettings();
+                var (nx, ny) = DockTopAnchorForZone(_networkRect);
+                _onShowNetworkFlyout(this, nx, ny, false);
                 break;
             case "brightness":
                 var (bx, by) = DockTopAnchorForZone(_brightnessRect);
-                _onShowBrightnessFlyout(this, bx, by);
+                _onShowBrightnessFlyout(this, bx, by, false);
                 break;
             case "volume":
                 var (vx, vy) = DockTopAnchorForZone(_volumeRect);
@@ -1732,6 +1736,18 @@ internal sealed class GlassBarWindow : IDisposable
         {
             var (vx, vy) = DockTopAnchorForZone(_volumeRect);
             _onShowAudioFlyout(this, vx, vy, true);
+            return;
+        }
+        if (zone is not null && zone.Value.Id == "brightness")
+        {
+            var (bx, by) = DockTopAnchorForZone(_brightnessRect);
+            _onShowBrightnessFlyout(this, bx, by, true);
+            return;
+        }
+        if (zone is not null && zone.Value.Id == "network")
+        {
+            var (nx, ny) = DockTopAnchorForZone(_networkRect);
+            _onShowNetworkFlyout(this, nx, ny, true);
             return;
         }
         if (zone is not null && zone.Value.AppIndex >= 0 && zone.Value.AppIndex < _appSlots.Count)
