@@ -50,6 +50,7 @@ public sealed class LiquidGlassCapsule : IDisposable
     public float WidthDip => _widthDip;
     public float HeightDip => _heightDip;
     public float TintOpacityMultiplier { get; set; } = 1.0f;
+    public bool UseFrostedStyle { get; set; } = false;
 
     public LiquidGlassCapsule(
         Compositor compositor,
@@ -281,6 +282,22 @@ public sealed class LiquidGlassCapsule : IDisposable
 
     private void DrawLiquidGlassSheen(ID2D1DeviceContext dc, float w, float h, float r)
     {
+        if (UseFrostedStyle)
+        {
+            // Authentic silky Frosted Glass veil (neutral creamy matte frost over blurred desktop colors!)
+            GradientStop[] frostStops =
+            [
+                new GradientStop(0.00f, _theme.IsDark ? new Color4(0.92f, 0.94f, 0.97f, 0.14f) : new Color4(1f, 1f, 1f, 0.42f)),
+                new GradientStop(0.45f, _theme.IsDark ? new Color4(0.84f, 0.86f, 0.90f, 0.08f) : new Color4(0.97f, 0.98f, 1f, 0.30f)),
+                new GradientStop(1.00f, _theme.IsDark ? new Color4(0.88f, 0.90f, 0.94f, 0.11f) : new Color4(0.98f, 0.99f, 1f, 0.36f))
+            ];
+            using var fCol = dc.CreateGradientStopCollection(frostStops);
+            using var fBrush = dc.CreateLinearGradientBrush(
+                new LinearGradientBrushProperties(new Vector2(0, 0), new Vector2(w * 0.3f, h)), fCol);
+            dc.FillRoundedRectangle(new RoundedRectangle(new Rect(0.5f, 0.5f, w - 1f, h - 1f), r, r), fBrush);
+            return;
+        }
+
         var sheenTop = Direct2DContext.ToColor4(RgbaColor.ParseHex(_theme.Glass.InnerSheenTopColor));
         var sheenMid = new Color4(sheenTop.R, sheenTop.G, sheenTop.B, sheenTop.A * 0.14f);
         var sheenBottom = Direct2DContext.ToColor4(RgbaColor.ParseHex(_theme.Glass.InnerSheenBottomColor));
@@ -302,6 +319,28 @@ public sealed class LiquidGlassCapsule : IDisposable
 
     private void DrawLiquidGlassRimAndBevel(ID2D1DeviceContext dc, float w, float h, float r)
     {
+        if (UseFrostedStyle)
+        {
+            // Crisp luminous frosted edge matching the Frosted Concept reference (Image 1)
+            GradientStop[] frostRim =
+            [
+                new GradientStop(0.00f, new Color4(1f, 1f, 1f, _theme.IsDark ? 0.46f : 0.72f)),
+                new GradientStop(0.35f, new Color4(1f, 1f, 1f, _theme.IsDark ? 0.22f : 0.42f)),
+                new GradientStop(0.75f, new Color4(1f, 1f, 1f, _theme.IsDark ? 0.18f : 0.34f)),
+                new GradientStop(1.00f, new Color4(1f, 1f, 1f, _theme.IsDark ? 0.34f : 0.58f))
+            ];
+            float fInset = 0.6f;
+            using var frCol = dc.CreateGradientStopCollection(frostRim);
+            using var frBrush = dc.CreateLinearGradientBrush(
+                new LinearGradientBrushProperties(new Vector2(w * 0.15f, 0f), new Vector2(w * 0.85f, h)), frCol);
+            var fRect = new RoundedRectangle(
+                new Rect(fInset, fInset, w - fInset * 2f, h - fInset * 2f),
+                MathF.Max(1f, r - fInset),
+                MathF.Max(1f, r - fInset));
+            dc.DrawRoundedRectangle(fRect, frBrush, 1.05f);
+            return;
+        }
+
         // 2. Luminous Liquid Glass specular rim border (directional top-left to bottom-right light catch)
         var rimTop = Direct2DContext.ToColor4(RgbaColor.ParseHex(_theme.Glass.RimHighlightTopColor));
         var rimMid = new Color4(rimTop.R, rimTop.G, rimTop.B, rimTop.A * 0.28f);

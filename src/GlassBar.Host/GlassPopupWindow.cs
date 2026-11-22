@@ -223,7 +223,8 @@ internal sealed class GlassPopupWindow : IDisposable
 
         _card = new LiquidGlassCapsule(_compositor, _d2d, glassBrush, theme)
         {
-            TintOpacityMultiplier = 0.34f
+            TintOpacityMultiplier = 0.22f,
+            UseFrostedStyle = true
         };
         _card.ApplyTheme(theme);
         _rootVisual.Children.InsertAtTop(_card.RootVisual);
@@ -369,10 +370,10 @@ internal sealed class GlassPopupWindow : IDisposable
 
         _card.Redraw((dc, w, h) =>
         {
-            // Ultra-sheer crystal Liquid Glass wash so desktop colors & windows shine clearly through!
+            // Pure silky Frosted Glass (handled directly by LiquidGlassCapsule.UseFrostedStyle!)
             Color4 frostWash = dark
-                ? new Color4(0.10f, 0.12f, 0.18f, 0.04f)
-                : new Color4(0.98f, 0.99f, 1.00f, 0.16f);
+                ? new Color4(0.14f, 0.15f, 0.17f, 0.03f)
+                : new Color4(0.98f, 0.99f, 1.00f, 0.08f);
 
             using (var backing = dc.CreateSolidColorBrush(frostWash))
                 dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(0.5f, 0.5f, w - 1f, h - 1f), radius, radius), backing);

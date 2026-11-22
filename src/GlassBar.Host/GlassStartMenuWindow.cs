@@ -165,7 +165,8 @@ internal sealed class GlassStartMenuWindow : IDisposable
 
         _card = new LiquidGlassCapsule(_compositor, _d2d, glassBrush, theme)
         {
-            TintOpacityMultiplier = 0.42f
+            TintOpacityMultiplier = 0.26f,
+            UseFrostedStyle = true
         };
         _card.ApplyTheme(theme);
         _rootVisual.Children.InsertAtTop(_card.RootVisual);
@@ -283,10 +284,10 @@ internal sealed class GlassStartMenuWindow : IDisposable
 
         _card.Redraw((dc, w, h) =>
         {
-            // Signature smoky-translucent dark Liquid Glass base (exact match to Image 2!)
+            // Silky dark Frosted Glass base (Image 1 & Image 2 unified!)
             Color4 glassBase = dark
-                ? new Color4(0.11f, 0.12f, 0.13f, 0.26f)
-                : new Color4(0.95f, 0.97f, 1.00f, 0.30f);
+                ? new Color4(0.12f, 0.13f, 0.14f, 0.14f)
+                : new Color4(0.96f, 0.98f, 1.00f, 0.16f);
             using (var bg = dc.CreateSolidColorBrush(glassBase))
                 dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(0.5f, 0.5f, w - 1f, h - 1f), OuterRadius - 0.5f, OuterRadius - 0.5f), bg);
 

@@ -39,7 +39,7 @@ internal sealed class GlassBarWindow : IDisposable
     private readonly Action<GlassBarWindow, int, int> _onShowThemedMenu;
     private readonly Action<GlassBarWindow, DockAppItem, int, int> _onShowAppContextMenu;
     private readonly Action<GlassBarWindow, int, int> _onShowBackgroundApps;
-    private readonly Action<GlassBarWindow, int, int> _onShowAudioFlyout;
+    private readonly Action<GlassBarWindow, int, int, bool> _onShowAudioFlyout;
     private readonly Action<GlassBarWindow, int, int> _onShowBrightnessFlyout;
     private readonly Action<GlassBarWindow, int, int> _onShowCalendarFlyout;
     private readonly Action<GlassBarWindow, int, int> _onShowStartMenu;
@@ -158,7 +158,7 @@ internal sealed class GlassBarWindow : IDisposable
         Action<GlassBarWindow, int, int> onShowThemedMenu,
         Action<GlassBarWindow, DockAppItem, int, int> onShowAppContextMenu,
         Action<GlassBarWindow, int, int> onShowBackgroundApps,
-        Action<GlassBarWindow, int, int> onShowAudioFlyout,
+        Action<GlassBarWindow, int, int, bool> onShowAudioFlyout,
         Action<GlassBarWindow, int, int> onShowBrightnessFlyout,
         Action<GlassBarWindow, int, int> onShowCalendarFlyout,
         Action<GlassBarWindow, int, int> onShowStartMenu,
@@ -1707,7 +1707,7 @@ internal sealed class GlassBarWindow : IDisposable
                 break;
             case "volume":
                 var (vx, vy) = DockTopAnchorForZone(_volumeRect);
-                _onShowAudioFlyout(this, vx, vy);
+                _onShowAudioFlyout(this, vx, vy, false);
                 break;
             default:
                 if (zone.Value.AppIndex >= 0 && zone.Value.AppIndex < _appSlots.Count)
@@ -1728,6 +1728,12 @@ internal sealed class GlassBarWindow : IDisposable
         int anchorX = _winScreenX + clientX;
 
         HitZone? zone = FindZoneAtClientDip(clientX / _dpiScale, clientY / _dpiScale);
+        if (zone is not null && zone.Value.Id == "volume")
+        {
+            var (vx, vy) = DockTopAnchorForZone(_volumeRect);
+            _onShowAudioFlyout(this, vx, vy, true);
+            return;
+        }
         if (zone is not null && zone.Value.AppIndex >= 0 && zone.Value.AppIndex < _appSlots.Count)
         {
             _onShowAppContextMenu(this, _appSlots[zone.Value.AppIndex].App, anchorX, anchorY);

@@ -149,7 +149,8 @@ internal sealed class GlassSettingsWindow : IDisposable
 
         _windowCard = new LiquidGlassCapsule(_compositor, _d2d, sharedGlassBrush, theme)
         {
-            TintOpacityMultiplier = 0.55f
+            TintOpacityMultiplier = 0.30f,
+            UseFrostedStyle = true
         };
         _windowCard.ApplyTheme(theme);
         _rootVisual.Children.InsertAtTop(_windowCard.RootVisual);

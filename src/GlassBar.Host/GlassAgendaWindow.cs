@@ -119,7 +119,8 @@ internal sealed class GlassAgendaWindow : IDisposable
 
         _card = new LiquidGlassCapsule(_compositor, _d2d, glassBrush, theme)
         {
-            TintOpacityMultiplier = 0.36f
+            TintOpacityMultiplier = 0.24f,
+            UseFrostedStyle = true
         };
         _card.ApplyTheme(theme);
         _rootVisual.Children.InsertAtTop(_card.RootVisual);

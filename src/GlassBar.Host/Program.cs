@@ -44,6 +44,7 @@ internal static class Program
     private static GlassPopupWindow? _activePopup;
     private static GlassStartMenuWindow? _startMenu;
     private static GlassAgendaWindow? _agendaWindow;
+    private static GlassAudioWindow? _audioWindow;
     private static GlassNotificationToast? _activeToast;
     private static GlassSettingsWindow? _settingsWindow;
     private static readonly HashSet<string> NotifiedEventKeys = new(StringComparer.OrdinalIgnoreCase);
@@ -566,6 +567,12 @@ internal static class Program
             _agendaWindow = null;
             ag.Dispose();
         }
+        if (_audioWindow is not null)
+        {
+            var au = _audioWindow;
+            _audioWindow = null;
+            au.Dispose();
+        }
     }
 
     private static void ToggleStartMenuOnCursorMonitor()
@@ -742,29 +749,26 @@ internal static class Program
             items, onClosed: () => _activePopup = null, headerTitle: "Épingler au dock fixe");
     }
 
-    private static void ShowAudioFlyout(GlassBarWindow sourceBar, int anchorX, int anchorY)
+    private static void ShowAudioFlyout(GlassBarWindow sourceBar, int anchorX, int anchorY, bool openMixer)
     {
-        if (_compositor is null || _d2d is null || _sharedGlassBrush is null || _audioProvider is null)
+        if (_compositor is null || _d2d is null || _sharedGlassBrush is null || _audioProvider is null || _pinnedIcons is null)
             return;
+
+        if (_audioWindow is not null && !openMixer)
+        {
+            CloseActivePopup();
+            return;
+        }
 
         CloseActivePopup();
 
-        var snap = _audioProvider.Sample();
-        _activePopup = GlassPopupWindow.ShowAudioControl(
+        _audioWindow = new GlassAudioWindow(
             WindowClassName, sourceBar.Monitor, anchorX, anchorY,
             _compositor, _d2d, _sharedGlassBrush, _activeTheme,
-            snap,
-            onSetVolume: pct =>
-            {
-                _audioProvider.SetVolume(pct);
-                PushWidgetSnapshots();
-            },
-            onToggleMute: () =>
-            {
-                _audioProvider.ToggleMute();
-                PushWidgetSnapshots();
-            },
-            onClosed: () => _activePopup = null);
+            _audioProvider, _pinnedIcons,
+            onVolumeChanged: PushWidgetSnapshots,
+            onClosed: () => _audioWindow = null,
+            initialView: openMixer ? AudioPopupView.AppMixer : AudioPopupView.Compact);
     }
 
     private static void ShowCalendarFlyout(GlassBarWindow sourceBar, int anchorX, int anchorY)
@@ -883,6 +887,7 @@ internal static class Program
             bar.UpdateWidgets(media, calendar, audio, network);
 
         _activePopup?.UpdateAudioSnapshot(audio);
+        _audioWindow?.UpdateAudioSnapshot(audio);
         _agendaWindow?.UpdateSnapshot(calendar);
 
         CheckCalendarNotifications(calendar);
@@ -1008,6 +1013,9 @@ internal static class Program
 
         if (_agendaWindow is not null && hwnd == _agendaWindow.Hwnd)
             return _agendaWindow.HandleMessage(msg, wParam, lParam);
+
+        if (_audioWindow is not null && hwnd == _audioWindow.Hwnd)
+            return _audioWindow.HandleMessage(msg, wParam, lParam);
 
         if (_activeToast is not null && hwnd == _activeToast.Hwnd)
             return _activeToast.HandleMessage(msg, wParam, lParam);
