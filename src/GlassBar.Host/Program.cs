@@ -54,6 +54,10 @@ internal static class Program
     [STAThread]
     private static void Main()
     {
+        using var singleInstanceMutex = new Mutex(initiallyOwned: true, name: @"Local\GlassBar_SingleInstance_Mutex", out bool createdNew);
+        if (!createdNew)
+            return;
+
         string logPath = Path.Combine(AppContext.BaseDirectory, "glassbar.log");
         try
         {
