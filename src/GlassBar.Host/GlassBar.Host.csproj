@@ -3,6 +3,7 @@
     <OutputType>WinExe</OutputType>
     <RootNamespace>GlassBar.Host</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>..\..\assets\glassbar.ico</ApplicationIcon>
     <UseWindowsForms>false</UseWindowsForms>
   </PropertyGroup>
   <ItemGroup>
