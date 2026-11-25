@@ -47,7 +47,7 @@ internal sealed class GlassBarWindow : IDisposable
     private readonly Action<int, int> _onReorderPinnedApp;
     private readonly Action<string, string> _onReorderSection;
     private readonly Action _onSectionOrderCommitted;
-    private readonly Action _onToggleTheme;
+    private readonly Action<GlassBarWindow, int, int> _onShowClockCalendar;
     private readonly Action _onMediaPlayPause;
     private readonly Action<bool> _onMediaSkip;
     private readonly Action<int> _onVolumeScroll;
@@ -175,7 +175,7 @@ internal sealed class GlassBarWindow : IDisposable
         Action<int, int> onReorderPinnedApp,
         Action<string, string> onReorderSection,
         Action onSectionOrderCommitted,
-        Action onToggleTheme,
+        Action<GlassBarWindow, int, int> onShowClockCalendar,
         Action onMediaPlayPause,
         Action<bool> onMediaSkip,
         Action<int> onVolumeScroll,
@@ -198,7 +198,7 @@ internal sealed class GlassBarWindow : IDisposable
         _onReorderPinnedApp = onReorderPinnedApp;
         _onReorderSection = onReorderSection;
         _onSectionOrderCommitted = onSectionOrderCommitted;
-        _onToggleTheme = onToggleTheme;
+        _onShowClockCalendar = onShowClockCalendar;
         _onMediaPlayPause = onMediaPlayPause;
         _onMediaSkip = onMediaSkip;
         _onVolumeScroll = onVolumeScroll;
@@ -1701,7 +1701,8 @@ internal sealed class GlassBarWindow : IDisposable
                 _onShowStartMenu(this, sx, sy);
                 break;
             case "clock":
-                _onToggleTheme();
+                var (cx, cy) = DockTopAnchorForZone(_clockRect);
+                _onShowClockCalendar(this, cx, cy);
                 break;
             case "music":
             case "music_play":

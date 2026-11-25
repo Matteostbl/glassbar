@@ -48,6 +48,7 @@ internal static class Program
     private static GlassBrightnessWindow? _brightnessWindow;
     private static GlassNetworkWindow? _networkWindow;
     private static GlassBackgroundAppsWindow? _bgAppsWindow;
+    private static GlassCalendarWindow? _clockCalendarWindow;
     private static GlassNotificationToast? _activeToast;
     private static GlassSettingsWindow? _settingsWindow;
     private static readonly HashSet<string> NotifiedEventKeys = new(StringComparer.OrdinalIgnoreCase);
@@ -401,7 +402,7 @@ internal static class Program
                     }
                 },
                 onSectionOrderCommitted: () => Settings.Save(),
-                onToggleTheme: ToggleTheme,
+                onShowClockCalendar: ShowClockCalendarFlyout,
                 onMediaPlayPause: () => _mediaProvider?.TogglePlayPause(),
                 onMediaSkip: next =>
                 {
@@ -594,6 +595,12 @@ internal static class Program
             var bg = _bgAppsWindow;
             _bgAppsWindow = null;
             bg.Dispose();
+        }
+        if (_clockCalendarWindow is not null)
+        {
+            var cal = _clockCalendarWindow;
+            _clockCalendarWindow = null;
+            cal.Dispose();
         }
         foreach (var bar in WindowsByHwnd.Values)
             bar.SetBackgroundAppsOpen(false);
@@ -860,6 +867,27 @@ internal static class Program
             onClosed: () => _agendaWindow = null);
     }
 
+    private static void ShowClockCalendarFlyout(GlassBarWindow sourceBar, int anchorX, int anchorY)
+    {
+        if (_compositor is null || _d2d is null || _sharedGlassBrush is null)
+            return;
+
+        if (_clockCalendarWindow is not null)
+        {
+            CloseActivePopup();
+            return;
+        }
+
+        CloseActivePopup();
+
+        _clockCalendarWindow = new GlassCalendarWindow(
+            WindowClassName, sourceBar.Monitor, anchorX, anchorY,
+            _compositor, _d2d, _sharedGlassBrush, _activeTheme,
+            _calendarProvider,
+            onOpenFullAgenda: () => ShowCalendarFlyout(sourceBar, anchorX, anchorY),
+            onClosed: () => _clockCalendarWindow = null);
+    }
+
     private static void ShowBrightnessFlyout(GlassBarWindow sourceBar, int anchorX, int anchorY, bool openAllMonitors)
     {
         if (_compositor is null || _d2d is null || _sharedGlassBrush is null || _brightnessProvider is null)
@@ -1061,6 +1089,7 @@ internal static class Program
         _audioWindow?.UpdateAudioSnapshot(audio);
         _networkWindow?.RefreshIfNeeded();
         _agendaWindow?.UpdateSnapshot(calendar);
+        _clockCalendarWindow?.UpdateSnapshot(calendar);
 
         CheckCalendarNotifications(calendar);
     }
@@ -1197,6 +1226,9 @@ internal static class Program
 
         if (_bgAppsWindow is not null && hwnd == _bgAppsWindow.Hwnd)
             return _bgAppsWindow.HandleMessage(msg, wParam, lParam);
+
+        if (_clockCalendarWindow is not null && hwnd == _clockCalendarWindow.Hwnd)
+            return _clockCalendarWindow.HandleMessage(msg, wParam, lParam);
 
         if (_activeToast is not null && hwnd == _activeToast.Hwnd)
             return _activeToast.HandleMessage(msg, wParam, lParam);
