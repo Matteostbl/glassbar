@@ -119,7 +119,7 @@ internal sealed class GlassAgendaWindow : IDisposable
 
         _card = new LiquidGlassCapsule(_compositor, _d2d, glassBrush, theme)
         {
-            TintOpacityMultiplier = 0.24f,
+            TintOpacityMultiplier = 0.13f,
             UseFrostedStyle = true
         };
         _card.ApplyTheme(theme);
@@ -164,12 +164,6 @@ internal sealed class GlassAgendaWindow : IDisposable
 
         _card.Redraw((dc, w, h) =>
         {
-            Color4 frostWash = dark
-                ? new Color4(0.08f, 0.10f, 0.16f, 0.06f)
-                : new Color4(0.98f, 0.99f, 1.00f, 0.18f);
-            using (var bg = dc.CreateSolidColorBrush(frostWash))
-                dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(0.5f, 0.5f, w - 1f, h - 1f), 17.5f, 17.5f), bg);
-
             DrawHeader(dc, w, now, dark, primary, secondary, macBlue, hairline);
 
             float bodyTop = HeaderH + 6f;

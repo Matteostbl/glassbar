@@ -137,7 +137,7 @@ internal sealed class GlassBackgroundAppsWindow : IDisposable
 
         _card = new LiquidGlassCapsule(_compositor, _d2d, glassBrush, theme)
         {
-            TintOpacityMultiplier = 0.22f,
+            TintOpacityMultiplier = 0.12f,
             UseFrostedStyle = true
         };
         _card.ApplyTheme(theme);
@@ -146,7 +146,7 @@ internal sealed class GlassBackgroundAppsWindow : IDisposable
 
         _tooltipCard = new LiquidGlassCapsule(_compositor, _d2d, glassBrush, theme)
         {
-            TintOpacityMultiplier = 0.28f,
+            TintOpacityMultiplier = 0.16f,
             UseFrostedStyle = true
         };
         _tooltipCard.ApplyTheme(theme);

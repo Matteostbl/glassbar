@@ -149,7 +149,7 @@ internal sealed class GlassSettingsWindow : IDisposable
 
         _windowCard = new LiquidGlassCapsule(_compositor, _d2d, sharedGlassBrush, theme)
         {
-            TintOpacityMultiplier = 0.30f,
+            TintOpacityMultiplier = 0.16f,
             UseFrostedStyle = true
         };
         _windowCard.ApplyTheme(theme);
@@ -197,9 +197,9 @@ internal sealed class GlassSettingsWindow : IDisposable
 
         _windowCard.Redraw((dc, w, h) =>
         {
-            // Ultra-airy translucent macOS System Settings Liquid Glass base
-            Color4 mainGlass = dark ? new Color4(0.07f, 0.09f, 0.14f, 0.10f) : new Color4(0.95f, 0.97f, 1f, 0.24f);
-            Color4 sidebarGlass = dark ? new Color4(1f, 1f, 1f, 0.04f) : new Color4(1f, 1f, 1f, 0.26f);
+            // Ultra-airy translucent macOS System Settings Frosted Glass base
+            Color4 mainGlass = dark ? new Color4(0.07f, 0.09f, 0.14f, 0.02f) : new Color4(0.95f, 0.97f, 1f, 0.06f);
+            Color4 sidebarGlass = dark ? new Color4(1f, 1f, 1f, 0.025f) : new Color4(1f, 1f, 1f, 0.14f);
             Color4 hairline = dark ? new Color4(1f, 1f, 1f, 0.10f) : new Color4(0f, 0f, 0f, 0.08f);
 
             using (var bg = dc.CreateSolidColorBrush(mainGlass))

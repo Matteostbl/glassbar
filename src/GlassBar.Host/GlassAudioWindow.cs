@@ -140,7 +140,7 @@ internal sealed class GlassAudioWindow : IDisposable
 
         _card = new LiquidGlassCapsule(_compositor, _d2d, glassBrush, theme)
         {
-            TintOpacityMultiplier = 0.22f,
+            TintOpacityMultiplier = 0.12f,
             UseFrostedStyle = true
         };
         _card.ApplyTheme(theme);

@@ -223,7 +223,7 @@ internal sealed class GlassPopupWindow : IDisposable
 
         _card = new LiquidGlassCapsule(_compositor, _d2d, glassBrush, theme)
         {
-            TintOpacityMultiplier = 0.22f,
+            TintOpacityMultiplier = 0.12f,
             UseFrostedStyle = true
         };
         _card.ApplyTheme(theme);
@@ -371,14 +371,6 @@ internal sealed class GlassPopupWindow : IDisposable
 
         _card.Redraw((dc, w, h) =>
         {
-            // Pure silky Frosted Glass (handled directly by LiquidGlassCapsule.UseFrostedStyle!)
-            Color4 frostWash = dark
-                ? new Color4(0.14f, 0.15f, 0.17f, 0.03f)
-                : new Color4(0.98f, 0.99f, 1.00f, 0.08f);
-
-            using (var backing = dc.CreateSolidColorBrush(frostWash))
-                dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(0.5f, 0.5f, w - 1f, h - 1f), radius, radius), backing);
-
             switch (_mode)
             {
                 case GlassPopupMode.Menu:

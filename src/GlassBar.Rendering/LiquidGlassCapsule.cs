@@ -284,12 +284,12 @@ public sealed class LiquidGlassCapsule : IDisposable
     {
         if (UseFrostedStyle)
         {
-            // Authentic silky Frosted Glass veil (neutral creamy matte frost over blurred desktop colors!)
+            // Ultra-airy translucent Frosted Glass veil (lets blurred desktop colors shine through cleanly)
             GradientStop[] frostStops =
             [
-                new GradientStop(0.00f, _theme.IsDark ? new Color4(0.92f, 0.94f, 0.97f, 0.14f) : new Color4(1f, 1f, 1f, 0.42f)),
-                new GradientStop(0.45f, _theme.IsDark ? new Color4(0.84f, 0.86f, 0.90f, 0.08f) : new Color4(0.97f, 0.98f, 1f, 0.30f)),
-                new GradientStop(1.00f, _theme.IsDark ? new Color4(0.88f, 0.90f, 0.94f, 0.11f) : new Color4(0.98f, 0.99f, 1f, 0.36f))
+                new GradientStop(0.00f, _theme.IsDark ? new Color4(0.92f, 0.94f, 0.97f, 0.048f) : new Color4(1f, 1f, 1f, 0.16f)),
+                new GradientStop(0.45f, _theme.IsDark ? new Color4(0.84f, 0.86f, 0.90f, 0.018f) : new Color4(0.97f, 0.98f, 1f, 0.09f)),
+                new GradientStop(1.00f, _theme.IsDark ? new Color4(0.88f, 0.90f, 0.94f, 0.032f) : new Color4(0.98f, 0.99f, 1f, 0.12f))
             ];
             using var fCol = dc.CreateGradientStopCollection(frostStops);
             using var fBrush = dc.CreateLinearGradientBrush(

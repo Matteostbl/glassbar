@@ -138,7 +138,7 @@ internal sealed class GlassCalendarWindow : IDisposable
 
         _card = new LiquidGlassCapsule(_compositor, _d2d, glassBrush, theme)
         {
-            TintOpacityMultiplier = 0.24f,
+            TintOpacityMultiplier = 0.13f,
             UseFrostedStyle = true
         };
         _card.ApplyTheme(theme);

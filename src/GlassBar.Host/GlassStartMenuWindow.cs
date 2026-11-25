@@ -165,7 +165,7 @@ internal sealed class GlassStartMenuWindow : IDisposable
 
         _card = new LiquidGlassCapsule(_compositor, _d2d, glassBrush, theme)
         {
-            TintOpacityMultiplier = 0.26f,
+            TintOpacityMultiplier = 0.14f,
             UseFrostedStyle = true
         };
         _card.ApplyTheme(theme);
@@ -284,13 +284,6 @@ internal sealed class GlassStartMenuWindow : IDisposable
 
         _card.Redraw((dc, w, h) =>
         {
-            // Silky dark Frosted Glass base (Image 1 & Image 2 unified!)
-            Color4 glassBase = dark
-                ? new Color4(0.12f, 0.13f, 0.14f, 0.14f)
-                : new Color4(0.96f, 0.98f, 1.00f, 0.16f);
-            using (var bg = dc.CreateSolidColorBrush(glassBase))
-                dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(0.5f, 0.5f, w - 1f, h - 1f), OuterRadius - 0.5f, OuterRadius - 0.5f), bg);
-
             DrawConcentricSearchPill(dc, w, dark, searching);
             DrawCenteredModeIconRow(dc, w, dark, primary, secondary, searching);
 

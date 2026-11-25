@@ -119,7 +119,7 @@ internal sealed class GlassNotificationToast : IDisposable
 
         _card = new LiquidGlassCapsule(_compositor, _d2d, glassBrush, theme)
         {
-            TintOpacityMultiplier = 0.26f,
+            TintOpacityMultiplier = 0.15f,
             UseFrostedStyle = true
         };
         _card.ApplyTheme(theme);
@@ -157,13 +157,6 @@ internal sealed class GlassNotificationToast : IDisposable
 
         _card.Redraw((dc, w, h) =>
         {
-            // Crystal-clear Liquid Glass wash with whisper-warm amber top tint for attention
-            Color4 frostWash = dark
-                ? new Color4(0.08f, 0.10f, 0.16f, 0.08f)
-                : new Color4(0.98f, 0.99f, 1.00f, 0.22f);
-            using (var bg = dc.CreateSolidColorBrush(frostWash))
-                dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(0.5f, 0.5f, w - 1f, h - 1f), 17.5f, 17.5f), bg);
-
             // 1. Left macOS Calendar Icon Badge (44x44)
             var badgeRect = new RectangleF(14f, (h - 46f) * 0.5f, 46f, 46f);
             using (var bBg = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.09f) : new Color4(1f, 1f, 1f, 0.64f)))
