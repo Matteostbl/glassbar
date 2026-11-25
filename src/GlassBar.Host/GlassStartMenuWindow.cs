@@ -326,14 +326,19 @@ internal sealed class GlassStartMenuWindow : IDisposable
 
         float cy = pillRect.Y + pillRect.Height * 0.5f;
 
-        // Left dark minimalist computer/dock icon (matching Image 2!)
+        // Left minimalist magnifying glass (loupe) icon
         float ix = pillRect.X + 24f;
-        using (var iconBrush = dc.CreateSolidColorBrush(new Color4(0.14f, 0.16f, 0.20f, 0.92f)))
+        using (var iconBrush = dc.CreateSolidColorBrush(new Color4(0.14f, 0.16f, 0.20f, 0.90f)))
         {
-            dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(ix - 8f, cy - 6.5f, 16f, 11.5f), 3.0f, 3.0f), iconBrush, 1.7f);
-            dc.DrawLine(new Vector2(ix - 9.5f, cy + 7.2f), new Vector2(ix + 9.5f, cy + 7.2f), iconBrush, 1.7f);
-            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(ix - 3.6f, cy - 2.6f, 2.2f, 4.4f), 0.9f, 0.9f), iconBrush);
-            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(ix + 1.4f, cy - 2.6f, 2.2f, 4.4f), 0.9f, 0.9f), iconBrush);
+            var lensCenter = new Vector2(ix - 1.6f, cy - 1.6f);
+            float lensR = 6.0f;
+            dc.DrawEllipse(new Ellipse(lensCenter, lensR, lensR), iconBrush, 1.85f);
+            float d = lensR * 0.7071f;
+            dc.DrawLine(
+                new Vector2(lensCenter.X + d, lensCenter.Y + d),
+                new Vector2(lensCenter.X + d + 4.4f, lensCenter.Y + d + 4.4f),
+                iconBrush,
+                2.0f);
         }
 
         // Teal/sky-blue vertical caret bar (signature detail from Image 1 & 2!)
