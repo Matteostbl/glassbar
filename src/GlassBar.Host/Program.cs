@@ -47,6 +47,7 @@ internal static class Program
     private static GlassAudioWindow? _audioWindow;
     private static GlassBrightnessWindow? _brightnessWindow;
     private static GlassNetworkWindow? _networkWindow;
+    private static GlassBackgroundAppsWindow? _bgAppsWindow;
     private static GlassNotificationToast? _activeToast;
     private static GlassSettingsWindow? _settingsWindow;
     private static readonly HashSet<string> NotifiedEventKeys = new(StringComparer.OrdinalIgnoreCase);
@@ -588,6 +589,14 @@ internal static class Program
             _networkWindow = null;
             nw.Dispose();
         }
+        if (_bgAppsWindow is not null)
+        {
+            var bg = _bgAppsWindow;
+            _bgAppsWindow = null;
+            bg.Dispose();
+        }
+        foreach (var bar in WindowsByHwnd.Values)
+            bar.SetBackgroundAppsOpen(false);
     }
 
     private static void ToggleStartMenuOnCursorMonitor()
@@ -854,22 +863,91 @@ internal static class Program
             initialView: openDetails ? NetworkPopupView.Details : NetworkPopupView.Compact);
     }
 
+    private static IReadOnlyList<BackgroundAppItem> ScanCurrentBackgroundApps()
+    {
+        if (_bgAppsScanner is null) return [];
+        var currentWindows = _windowTracker?.CurrentWindows ?? [];
+        var visiblePids = currentWindows.Select(w => w.ProcessId).ToHashSet();
+        var visibleProcNames = currentWindows
+            .Where(w => !string.IsNullOrWhiteSpace(w.ProcessName))
+            .Select(w => w.ProcessName)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return _bgAppsScanner.ScanBackgroundApps(visiblePids, visibleProcNames);
+    }
+
     private static void ShowBackgroundAppsFlyout(GlassBarWindow sourceBar, int anchorX, int anchorY)
     {
         if (_compositor is null || _d2d is null || _sharedGlassBrush is null || _bgAppsScanner is null)
             return;
 
+        if (_bgAppsWindow is not null)
+        {
+            CloseActivePopup();
+            return;
+        }
+
         CloseActivePopup();
 
-        var visiblePids = (_windowTracker?.CurrentWindows ?? []).Select(w => w.ProcessId).ToHashSet();
-        var bgApps = _bgAppsScanner.ScanBackgroundApps(visiblePids);
+        var bgApps = ScanCurrentBackgroundApps();
+        sourceBar.SetBackgroundAppsOpen(true);
 
-        _activePopup = GlassPopupWindow.ShowBackgroundApps(
+        _bgAppsWindow = new GlassBackgroundAppsWindow(
             WindowClassName, sourceBar.Monitor, anchorX, anchorY,
             _compositor, _d2d, _sharedGlassBrush, _activeTheme,
             bgApps,
-            onOpenSettingsMenu: () => OpenSettingsWindow(sourceBar),
-            onClosed: () => _activePopup = null);
+            rescanApps: ScanCurrentBackgroundApps,
+            onShowAppMenu: (app, sx, sy) => ShowBackgroundAppContextMenu(sourceBar, app, sx, sy),
+            onShowTrayMenu: (sx, sy) => ShowBackgroundTrayContextMenu(sourceBar, anchorX, anchorY, sx, sy),
+            onClosed: () =>
+            {
+                _bgAppsWindow = null;
+                foreach (var bar in WindowsByHwnd.Values)
+                    bar.SetBackgroundAppsOpen(false);
+            });
+    }
+
+    private static void ShowBackgroundAppContextMenu(GlassBarWindow sourceBar, BackgroundAppItem app, int anchorX, int anchorY)
+    {
+        if (_compositor is null || _d2d is null || _sharedGlassBrush is null)
+            return;
+
+        CloseActivePopup();
+
+        string header = app.Name.Length > 28 ? app.Name[..27] + "…" : app.Name;
+        var items = new List<GlassMenuEntry>
+        {
+            new($"Ouvrir {header}", OnClick: () => BackgroundAppsScanner.LaunchOrFocus(app), Icon: GlassMenuIcon.Launch),
+            new("Ouvrir l'emplacement du fichier", OnClick: () => BackgroundAppsScanner.OpenFileLocation(app), Icon: GlassMenuIcon.Folder),
+            new(string.Empty, IsSeparator: true),
+            new($"Quitter {header}", IsDanger: true, Shortcut: "Clic molette",
+                OnClick: () => BackgroundAppsScanner.QuitApp(app), Icon: GlassMenuIcon.Close)
+        };
+
+        _activePopup = GlassPopupWindow.ShowMenu(
+            WindowClassName, sourceBar.Monitor, anchorX, anchorY,
+            _compositor, _d2d, _sharedGlassBrush, _activeTheme,
+            items, onClosed: () => _activePopup = null, headerTitle: header, headerIconHandle: app.IconHandle);
+    }
+
+    private static void ShowBackgroundTrayContextMenu(GlassBarWindow sourceBar, int trayAnchorX, int trayAnchorY, int menuX, int menuY)
+    {
+        if (_compositor is null || _d2d is null || _sharedGlassBrush is null)
+            return;
+
+        CloseActivePopup();
+
+        var items = new List<GlassMenuEntry>
+        {
+            new("Actualiser les icônes", OnClick: () => ShowBackgroundAppsFlyout(sourceBar, trayAnchorX, trayAnchorY), Icon: GlassMenuIcon.Refresh),
+            new("Zone de notification Windows…", OnClick: () => ShellActions.OpenSettingsUri("ms-settings:taskbar"), Icon: GlassMenuIcon.Taskbar),
+            new(string.Empty, IsSeparator: true),
+            new("Réglages GlassBar…", OnClick: () => OpenSettingsWindow(sourceBar), Icon: GlassMenuIcon.Settings, HasSubmenu: true)
+        };
+
+        _activePopup = GlassPopupWindow.ShowMenu(
+            WindowClassName, sourceBar.Monitor, menuX, menuY,
+            _compositor, _d2d, _sharedGlassBrush, _activeTheme,
+            items, onClosed: () => _activePopup = null, headerTitle: "Applications en arrière-plan");
     }
 
     private static void ShowThemedContextMenu(GlassBarWindow sourceBar, int anchorX, int anchorY)
@@ -1066,6 +1144,9 @@ internal static class Program
 
         if (_networkWindow is not null && hwnd == _networkWindow.Hwnd)
             return _networkWindow.HandleMessage(msg, wParam, lParam);
+
+        if (_bgAppsWindow is not null && hwnd == _bgAppsWindow.Hwnd)
+            return _bgAppsWindow.HandleMessage(msg, wParam, lParam);
 
         if (_activeToast is not null && hwnd == _activeToast.Hwnd)
             return _activeToast.HandleMessage(msg, wParam, lParam);

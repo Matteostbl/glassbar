@@ -115,6 +115,7 @@ internal sealed class GlassBarWindow : IDisposable
     private RectangleF _calendarRect;
     private bool _showCalendar;
     private RectangleF _bgAppsRect;
+    private bool _bgAppsOpen;
     private RectangleF _networkRect;
     private RectangleF _brightnessRect;
     private RectangleF _volumeRect;
@@ -146,6 +147,13 @@ internal sealed class GlassBarWindow : IDisposable
         if (_hiddenForFullscreen == hidden) return;
         _hiddenForFullscreen = hidden;
         NativeWin32.ShowWindow(Hwnd, hidden ? NativeWin32.SW_HIDE : 4 /* SW_SHOWNOACTIVATE */);
+    }
+
+    public void SetBackgroundAppsOpen(bool isOpen)
+    {
+        if (_bgAppsOpen == isOpen || _disposed) return;
+        _bgAppsOpen = isOpen;
+        RedrawDock();
     }
 
     public GlassBarWindow(
@@ -1150,13 +1158,22 @@ internal sealed class GlassBarWindow : IDisposable
     private void DrawBgAppsCircleButton(ID2D1DeviceContext dc, RectangleF r, bool dark, Color4 primary, Color4 accent)
     {
         bool hovered = _hoveredZoneId == "bgapps";
-        DrawCircularQuickToggle(dc, r, dark, hovered);
+        DrawCircularQuickToggle(dc, r, dark, hovered || _bgAppsOpen);
 
         float cx = r.X + r.Width * 0.5f;
         float cy = r.Y + r.Height * 0.5f;
-        using var brush = dc.CreateSolidColorBrush(hovered ? accent : primary);
-        dc.DrawLine(new Vector2(cx - 4.2f, cy + 1.8f), new Vector2(cx, cy - 2.4f), brush, 1.55f);
-        dc.DrawLine(new Vector2(cx, cy - 2.4f), new Vector2(cx + 4.2f, cy + 1.8f), brush, 1.55f);
+        using var brush = dc.CreateSolidColorBrush(hovered || _bgAppsOpen ? accent : primary);
+        if (_bgAppsOpen)
+        {
+            // Flips smoothly to down chevron while overflow tray is open (Windows 11 style)
+            dc.DrawLine(new Vector2(cx - 4.2f, cy - 1.8f), new Vector2(cx, cy + 2.4f), brush, 1.55f);
+            dc.DrawLine(new Vector2(cx, cy + 2.4f), new Vector2(cx + 4.2f, cy - 1.8f), brush, 1.55f);
+        }
+        else
+        {
+            dc.DrawLine(new Vector2(cx - 4.2f, cy + 1.8f), new Vector2(cx, cy - 2.4f), brush, 1.55f);
+            dc.DrawLine(new Vector2(cx, cy - 2.4f), new Vector2(cx + 4.2f, cy + 1.8f), brush, 1.55f);
+        }
     }
 
     private void DrawNetworkCircleButton(ID2D1DeviceContext dc, RectangleF r, bool dark, Color4 primary, Color4 accent)
