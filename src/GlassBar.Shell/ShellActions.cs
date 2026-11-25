@@ -59,10 +59,32 @@ public static class ShellActions
 
     public static void OpenDownloads()
     {
+        string downloads = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+        OpenFolder(Directory.Exists(downloads) ? downloads : "explorer.exe");
+    }
+
+    public static void OpenFolder(string path)
+    {
         try
         {
-            string downloads = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
-            Process.Start(new ProcessStartInfo { FileName = Directory.Exists(downloads) ? downloads : "explorer.exe", UseShellExecute = true });
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = path,
+                UseShellExecute = true
+            });
+        }
+        catch { }
+    }
+
+    public static void OpenTaskManager()
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = "taskmgr.exe",
+                UseShellExecute = true
+            });
         }
         catch { }
     }

@@ -156,16 +156,16 @@ internal sealed class GlassPopupWindow : IDisposable
         string font = theme.Typography.FontFamily;
         var dw = _d2d.DWriteFactory;
 
-        // Authentic macOS menu typography: crisp, light-feeling Regular weight
-        _itemFont = dw.CreateTextFormat(font, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 12.6f);
+        // Authentic macOS menu typography matching reference: crisp 13.5pt Regular, clean muted shortcuts
+        _itemFont = dw.CreateTextFormat(font, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 13.5f);
         _itemFont.ParagraphAlignment = ParagraphAlignment.Center;
         _itemFont.WordWrapping = WordWrapping.NoWrap;
 
-        _shortcutFont = dw.CreateTextFormat(font, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 11.4f);
+        _shortcutFont = dw.CreateTextFormat(font, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 12.2f);
         _shortcutFont.ParagraphAlignment = ParagraphAlignment.Center;
         _shortcutFont.WordWrapping = WordWrapping.NoWrap;
 
-        _headerFont = dw.CreateTextFormat(font, FontWeight.SemiBold, FontStyle.Normal, FontStretch.Normal, 11.6f);
+        _headerFont = dw.CreateTextFormat(font, FontWeight.SemiBold, FontStyle.Normal, FontStretch.Normal, 12.0f);
         _headerFont.ParagraphAlignment = ParagraphAlignment.Center;
         _headerFont.WordWrapping = WordWrapping.NoWrap;
 
@@ -184,7 +184,7 @@ internal sealed class GlassPopupWindow : IDisposable
         var (cardW, cardH) = ComputeLayout();
         float cardRadius = mode switch
         {
-            GlassPopupMode.Menu => 10.5f,
+            GlassPopupMode.Menu => 10f,
             GlassPopupMode.AudioControl or GlassPopupMode.BrightnessControl => 18f,
             _ => 14f
         };
@@ -277,23 +277,24 @@ internal sealed class GlassPopupWindow : IDisposable
 
         if (_mode == GlassPopupMode.Menu)
         {
-            // Sleek authentic macOS menu dimensions (single frosted sheet, tight rhythm, hairline dividers)
+            // Authentic macOS menu proportions matching reference screenshot:
+            // generous 27 DIP row height, airy 13 DIP separator rhythm, 14 DIP text/divider edge alignment
             _menuHasAnyCheckmark = _menuItems.Any(m => m.IsChecked);
-            bool hasLongShortcut = _menuItems.Any(m => (m.Shortcut?.Length ?? 0) > 12);
-            float cardW = hasLongShortcut ? 274f : 238f;
+            bool hasLongShortcut = _menuItems.Any(m => (m.Shortcut?.Length ?? 0) > 10);
+            float cardW = hasLongShortcut ? 286f : 258f;
 
-            const float padY = 5f;
+            const float padY = 6f;
             const float padX = 5f;
-            const float rowH = 25f;
-            const float sepH = 9f;
+            const float rowH = 27f;
+            const float sepH = 13f;
 
             float y = padY;
 
             if (!string.IsNullOrWhiteSpace(_menuHeader))
             {
-                y += 24f;
-                _separatorYs.Add(y + 4f);
-                y += 8f;
+                y += 25f;
+                _separatorYs.Add(y + sepH * 0.5f);
+                y += sepH;
             }
 
             for (int i = 0; i < _menuItems.Count; i++)
@@ -363,7 +364,7 @@ internal sealed class GlassPopupWindow : IDisposable
 
         float radius = _mode switch
         {
-            GlassPopupMode.Menu => 10.5f,
+            GlassPopupMode.Menu => 10f,
             GlassPopupMode.AudioControl or GlassPopupMode.BrightnessControl => 18f,
             _ => 14f
         };
@@ -407,35 +408,38 @@ internal sealed class GlassPopupWindow : IDisposable
     {
         using var primaryBrush = dc.CreateSolidColorBrush(primary);
         using var secondaryBrush = dc.CreateSolidColorBrush(secondary);
+        using var shortcutBrush = dc.CreateSolidColorBrush(dark ? new Color4(0.84f, 0.87f, 0.92f, 0.46f) : new Color4(0.18f, 0.21f, 0.26f, 0.42f));
+        using var chevronBrush = dc.CreateSolidColorBrush(dark ? new Color4(0.92f, 0.94f, 0.98f, 0.72f) : new Color4(0.10f, 0.12f, 0.16f, 0.74f));
         using var whiteBrush = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.98f));
         using var whiteMutedBrush = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.78f));
         using var blueSelBrush = dc.CreateSolidColorBrush(new Color4(macBlue.R, macBlue.G, macBlue.B, dark ? 0.86f : 0.92f));
         using var dangerSelBrush = dc.CreateSolidColorBrush(new Color4(macRed.R, macRed.G, macRed.B, dark ? 0.84f : 0.90f));
-        using var sepBrush = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.13f) : new Color4(0f, 0f, 0f, 0.11f));
+        using var sepBrush = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.14f) : new Color4(0f, 0f, 0f, 0.11f));
 
-        // Clean compact macOS header (no nested box)
+        // Clean compact optional header
         if (!string.IsNullOrWhiteSpace(_menuHeader))
         {
             float hx = 14f;
-            float hy = 5f;
+            float hy = 6f;
 
             if (_headerIconHandle != 0)
             {
                 using ID2D1Bitmap? appBmp = _d2d.CreateBitmapFromHIcon(dc, _headerIconHandle);
                 if (appBmp is not null)
-                    dc.DrawBitmap(appBmp, new Vortice.RawRectF(hx, hy + 4f, hx + 16f, hy + 20f),
+                    dc.DrawBitmap(appBmp, new Vortice.RawRectF(hx, hy + 4.5f, hx + 16f, hy + 20.5f),
                         1f, InterpolationMode.HighQualityCubic, null, null);
                 hx += 22f;
             }
 
             _headerFont.TextAlignment = TextAlignment.Leading;
-            dc.DrawText(_menuHeader, _headerFont, new Vortice.Mathematics.Rect(hx, hy, w - hx - 12f, 24f), secondaryBrush);
+            dc.DrawText(_menuHeader, _headerFont, new Vortice.Mathematics.Rect(hx, hy, w - hx - 14f, 25f), secondaryBrush);
         }
 
-        // Authentic thin hairline macOS section separators (12px inset left & right)
+        // Authentic thin hairline macOS section separators (14px inset left & right, aligned with text & chevrons)
         foreach (float sy in _separatorYs)
-            dc.DrawLine(new Vector2(12f, sy), new Vector2(w - 12f, sy), sepBrush, 0.9f);
+            dc.DrawLine(new Vector2(14f, sy), new Vector2(w - 14f, sy), sepBrush, 0.9f);
 
+        // Text starts at 14px from card outer edge (rect.X = 5 + 9 = 14) matching reference alignment!
         float textPadLeft = _menuHasAnyCheckmark ? 22f : 9f;
 
         // Clean macOS menu rows
@@ -458,7 +462,7 @@ internal sealed class GlassPopupWindow : IDisposable
                 dc.DrawLine(new Vector2(cx - 0.9f, cy + 2.8f), new Vector2(cx + 3.8f, cy - 2.9f), chkBrush, 1.55f);
             }
 
-            float rightReserve = item.HasSubmenu ? 22f : (string.IsNullOrEmpty(item.Shortcut) ? 10f : 94f);
+            float rightReserve = item.HasSubmenu ? 24f : (string.IsNullOrEmpty(item.Shortcut) ? 10f : 114f);
             _itemFont.TextAlignment = TextAlignment.Leading;
             dc.DrawText(
                 item.Label,
@@ -466,24 +470,24 @@ internal sealed class GlassPopupWindow : IDisposable
                 new Vortice.Mathematics.Rect(rect.X + textPadLeft, rect.Y, rect.Width - textPadLeft - rightReserve, rect.Height),
                 hovered ? whiteBrush : primaryBrush);
 
-            // Authentic macOS right-aligned muted shortcut text (no boxy pill!)
+            // Authentic macOS right-aligned muted shortcut text aligned with 14px right margin (rect.Right - 9 = w - 14)
             if (!string.IsNullOrEmpty(item.Shortcut))
             {
                 _shortcutFont.TextAlignment = TextAlignment.Trailing;
                 dc.DrawText(
                     item.Shortcut,
                     _shortcutFont,
-                    new Vortice.Mathematics.Rect(rect.Right - 96f, rect.Y, 87f, rect.Height),
-                    hovered ? whiteMutedBrush : secondaryBrush);
+                    new Vortice.Mathematics.Rect(rect.Right - 118f, rect.Y, 109f, rect.Height),
+                    hovered ? whiteMutedBrush : shortcutBrush);
             }
             else if (item.HasSubmenu)
             {
-                // Crisp macOS '>' submenu chevron (just like "Recent Items  >" in the Apple menu!)
-                float cx = rect.Right - 11f;
+                // Crisp macOS '>' submenu chevron aligned cleanly on the right (reference match)
+                float cx = rect.Right - 11.5f;
                 float cy = rect.Y + rect.Height * 0.5f;
-                var chevBrush = hovered ? whiteBrush : secondaryBrush;
-                dc.DrawLine(new Vector2(cx - 2.4f, cy - 3.6f), new Vector2(cx + 1.6f, cy), chevBrush, 1.45f);
-                dc.DrawLine(new Vector2(cx + 1.6f, cy), new Vector2(cx - 2.4f, cy + 3.6f), chevBrush, 1.45f);
+                var chev = hovered ? whiteBrush : chevronBrush;
+                dc.DrawLine(new Vector2(cx - 2.6f, cy - 4.0f), new Vector2(cx + 1.8f, cy), chev, 1.6f);
+                dc.DrawLine(new Vector2(cx + 1.8f, cy), new Vector2(cx - 2.6f, cy + 4.0f), chev, 1.6f);
             }
         }
     }
