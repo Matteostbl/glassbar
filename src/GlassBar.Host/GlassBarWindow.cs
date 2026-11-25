@@ -685,14 +685,11 @@ internal sealed class GlassBarWindow : IDisposable
             float dockY = _dockCapsule.Y;
             float maxScale = MathF.Max(1.1f, _theme.Motion.HoverScale);
 
-            int hoveredIndex = -1;
-
             for (int i = 0; i < _appSlots.Count; i++)
             {
                 var (rect, app) = _appSlots[i];
                 float scale = i < _appScales.Length ? _appScales[i] : 1.0f;
                 bool isHovered = _hoveredZoneId == $"app_{i}";
-                if (isHovered) hoveredIndex = i;
 
                 bool isDraggedApp = _isDragging && _pressMode == DragMode.App && _dragAppIndex == i;
                 float progress = isDraggedApp ? 0.55f : Math.Clamp((scale - 1.0f) / (maxScale - 1.0f), 0f, 1f);
@@ -726,34 +723,6 @@ internal sealed class GlassBarWindow : IDisposable
                     using var fb = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.22f));
                     dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(ix, iy, drawSize, drawSize), 9f, 9f), fb);
                 }
-            }
-
-            // Frosted macOS Dock floating label pill right above the hovered app icon
-            if (!_isDragging && hoveredIndex >= 0 && hoveredIndex < _appSlots.Count)
-            {
-                var (rect, app) = _appSlots[hoveredIndex];
-                string tipText = Truncate(app.Name, 24);
-                float tipW = Math.Clamp(tipText.Length * 7.2f + 22f, 56f, 195f);
-                float tipH = 24f;
-                float cx = dockX + rect.X + rect.Width * 0.5f;
-                float tipX = Math.Clamp(cx - tipW * 0.5f, 8f, _barWidthDip - tipW - 8f);
-                float tipY = dockY - 38f;
-
-                var tipRect = new RectangleF(tipX, tipY, tipW, tipH);
-                using var tipBg = dc.CreateSolidColorBrush(_theme.IsDark
-                    ? new Color4(0.08f, 0.10f, 0.15f, 0.72f)
-                    : new Color4(0.98f, 0.99f, 1f, 0.84f));
-                using var tipBorder = dc.CreateSolidColorBrush(_theme.IsDark
-                    ? new Color4(1f, 1f, 1f, 0.16f)
-                    : new Color4(0f, 0f, 0f, 0.12f));
-                using var tipTxt = dc.CreateSolidColorBrush(Direct2DContext.ToColor4(RgbaColor.ParseHex(_theme.Typography.PrimaryTextColor)));
-
-                var rr = new RoundedRectangle(tipRect, tipH * 0.5f, tipH * 0.5f);
-                dc.FillRoundedRectangle(rr, tipBg);
-                dc.DrawRoundedRectangle(rr, tipBorder, 0.9f);
-
-                _bold11.TextAlignment = TextAlignment.Center;
-                dc.DrawText(tipText, _bold11, new Vortice.Mathematics.Rect(tipX, tipY, tipW, tipH), tipTxt);
             }
         }
         finally
