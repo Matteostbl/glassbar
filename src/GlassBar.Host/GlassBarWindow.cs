@@ -366,11 +366,25 @@ internal sealed class GlassBarWindow : IDisposable
 
     public void UpdateWidgets(MediaSnapshot media, CalendarSnapshot calendar, AudioSnapshot audio, NetworkSnapshot network)
     {
+        bool hadActiveMusic = _showMusic;
         _media = media;
         _calendar = calendar;
         _audio = audio;
         _network = network;
-        RedrawDock();
+
+        bool isNarrow = _barWidthDip < 1200f || _monitor.IsPortrait;
+        bool shouldShowMusic = _settings.ShowMusicWidget && !isNarrow && _media.HasSession && _media.IsPlaying;
+
+        if (hadActiveMusic != shouldShowMusic)
+        {
+            if (!shouldShowMusic && _hoveredZoneId is "music" or "music_play" or "music_next")
+                _hoveredZoneId = null;
+            LayoutAndRender(animateDock: _settings.EnableAnimations);
+        }
+        else
+        {
+            RedrawDock();
+        }
     }
 
     public (int screenX, int screenY) DockTopAnchorForZone(RectangleF dockLocalRect)
@@ -413,7 +427,7 @@ internal sealed class GlassBarWindow : IDisposable
         float appSlotW = compact ? 38f : _theme.Layout.IconSlotWidth;
         float appGap = compact ? 3f : _theme.Layout.IconSlotGap;
 
-        _showMusic = _settings.ShowMusicWidget && !isNarrow;
+        _showMusic = _settings.ShowMusicWidget && !isNarrow && _media.HasSession && _media.IsPlaying;
         _showCalendar = _settings.ShowCalendarWidget && !isNarrow;
         _showSystem = _settings.ShowSystemClusterWidget;
         _showClock = _settings.ShowClockWidget;

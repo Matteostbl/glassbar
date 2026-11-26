@@ -55,6 +55,7 @@ public sealed class MediaSessionProvider : IDisposable
             if (_disposed || _manager is null) return;
 
             _manager.CurrentSessionChanged += OnCurrentSessionChanged;
+            _manager.SessionsChanged += OnSessionsChanged;
             AttachSession(_manager.GetCurrentSession());
             await RefreshPropertiesAsync();
         }
@@ -65,6 +66,13 @@ public sealed class MediaSessionProvider : IDisposable
     }
 
     private void OnCurrentSessionChanged(GlobalSystemMediaTransportControlsSessionManager sender, CurrentSessionChangedEventArgs args)
+    {
+        if (_disposed) return;
+        AttachSession(sender.GetCurrentSession());
+        _ = RefreshPropertiesAsync();
+    }
+
+    private void OnSessionsChanged(GlobalSystemMediaTransportControlsSessionManager sender, SessionsChangedEventArgs args)
     {
         if (_disposed) return;
         AttachSession(sender.GetCurrentSession());
@@ -141,7 +149,9 @@ public sealed class MediaSessionProvider : IDisposable
         {
             var props = await session.TryGetMediaPropertiesAsync();
             var playback = session.GetPlaybackInfo();
-            bool isPlaying = playback?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+            var status = playback?.PlaybackStatus;
+            bool isPlaying = status is GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing
+                                    or GlobalSystemMediaTransportControlsSessionPlaybackStatus.Changing;
 
             string title = props?.Title?.Trim() ?? string.Empty;
             string artist = props?.Artist?.Trim() ?? string.Empty;
@@ -174,7 +184,9 @@ public sealed class MediaSessionProvider : IDisposable
         }
         catch
         {
-            // Session may have just closed
+            // Session closed or became unavailable
+            Current = new MediaSnapshot(false, string.Empty, string.Empty, false, null, _thumbVersion);
+            MediaChanged?.Invoke();
         }
     }
 
@@ -244,6 +256,9 @@ public sealed class MediaSessionProvider : IDisposable
         _disposed = true;
         AttachSession(null);
         if (_manager is not null)
+        {
             _manager.CurrentSessionChanged -= OnCurrentSessionChanged;
+            _manager.SessionsChanged -= OnSessionsChanged;
+        }
     }
 }
