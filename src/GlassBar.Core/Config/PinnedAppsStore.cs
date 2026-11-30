@@ -2,7 +2,12 @@ using System.Text.Json;
 
 namespace GlassBar.Core.Config;
 
-public sealed record PinnedAppEntry(string Name, string ExecutablePath, string? Arguments = null);
+public sealed record PinnedAppEntry(
+    string Name,
+    string ExecutablePath,
+    string? Arguments = null,
+    string? AppUserModelId = null,
+    string? IconPath = null);
 
 /// <summary>
 /// Persists the user's fixed pinned dock applications in %LocalAppData%\GlassBar\pinned-apps.json.
@@ -41,33 +46,33 @@ public sealed class PinnedAppsStore
         Save();
     }
 
-    public bool IsPinned(string? exePath)
+    public bool IsPinned(string? exePath, string? arguments = null, string? appUserModelId = null)
     {
         if (string.IsNullOrWhiteSpace(exePath)) return false;
-        return _items.Any(x => PathEquals(x.ExecutablePath, exePath));
+        return _items.Any(x => EntryMatches(x, exePath, arguments, appUserModelId));
     }
 
     public bool Pin(PinnedAppEntry entry)
     {
         if (string.IsNullOrWhiteSpace(entry.ExecutablePath)) return false;
-        if (IsPinned(entry.ExecutablePath)) return false;
+        if (IsPinned(entry.ExecutablePath, entry.Arguments, entry.AppUserModelId)) return false;
         _items.Add(entry);
         Save();
         return true;
     }
 
-    public bool Unpin(string exePath)
+    public bool Unpin(string exePath, string? arguments = null, string? appUserModelId = null)
     {
-        int idx = _items.FindIndex(x => PathEquals(x.ExecutablePath, exePath));
+        int idx = _items.FindIndex(x => EntryMatches(x, exePath, arguments, appUserModelId));
         if (idx < 0) return false;
         _items.RemoveAt(idx);
         Save();
         return true;
     }
 
-    public bool Move(string exePath, int delta)
+    public bool Move(string exePath, int delta, string? arguments = null, string? appUserModelId = null)
     {
-        int idx = _items.FindIndex(x => PathEquals(x.ExecutablePath, exePath));
+        int idx = _items.FindIndex(x => EntryMatches(x, exePath, arguments, appUserModelId));
         if (idx < 0) return false;
         int next = Math.Clamp(idx + delta, 0, _items.Count - 1);
         return MoveTo(idx, next);
@@ -116,5 +121,21 @@ public sealed class PinnedAppsStore
     {
         if (string.IsNullOrWhiteSpace(a) || string.IsNullOrWhiteSpace(b)) return false;
         return string.Equals(a.Trim(), b.Trim(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static bool EntryMatches(PinnedAppEntry entry, string? exePath, string? arguments, string? appUserModelId)
+    {
+        if (!PathEquals(entry.ExecutablePath, exePath))
+            return false;
+
+        if (!string.IsNullOrWhiteSpace(entry.AppUserModelId) || !string.IsNullOrWhiteSpace(appUserModelId))
+        {
+            if (!string.IsNullOrWhiteSpace(entry.AppUserModelId) && !string.IsNullOrWhiteSpace(appUserModelId))
+                return string.Equals(entry.AppUserModelId.Trim(), appUserModelId.Trim(), StringComparison.OrdinalIgnoreCase);
+        }
+
+        string a = entry.Arguments?.Trim() ?? string.Empty;
+        string b = arguments?.Trim() ?? string.Empty;
+        return string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
     }
 }

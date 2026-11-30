@@ -438,43 +438,145 @@ internal static class Program
         PushWidgetSnapshots();
     }
 
+    private static string GetWindowIdentityKey(TrackedWindow win)
+    {
+        if (!string.IsNullOrWhiteSpace(win.AppUserModelId))
+            return $"aumid:{win.AppUserModelId.Trim()}";
+        if (win.ProcessName.Equals("ApplicationFrameHost", StringComparison.OrdinalIgnoreCase))
+            return $"uwp:{win.Title}";
+        if (!string.IsNullOrWhiteSpace(win.ExecutablePath))
+            return $"exe:{win.ExecutablePath.Trim()}";
+        return $"proc:{win.ProcessName}:{win.Hwnd}";
+    }
+
+    private static string? ExtractRelaunchArguments(TrackedWindow win)
+    {
+        if (string.IsNullOrWhiteSpace(win.RelaunchCommand))
+            return null;
+
+        string cmd = win.RelaunchCommand.Trim();
+        if (cmd.StartsWith('"'))
+        {
+            int endQuote = cmd.IndexOf('"', 1);
+            if (endQuote > 0 && endQuote + 1 < cmd.Length)
+            {
+                string args = cmd[(endQuote + 1)..].Trim();
+                return string.IsNullOrWhiteSpace(args) ? null : args;
+            }
+            return null;
+        }
+
+        int space = cmd.IndexOf(' ');
+        if (space > 0 && space + 1 < cmd.Length)
+        {
+            string args = cmd[(space + 1)..].Trim();
+            return string.IsNullOrWhiteSpace(args) ? null : args;
+        }
+        return null;
+    }
+
+    private static bool IsDefaultBrowserProfile(TrackedWindow win)
+    {
+        if (string.IsNullOrWhiteSpace(win.RelaunchCommand))
+            return string.IsNullOrWhiteSpace(win.AppUserModelId) ||
+                   !win.AppUserModelId.Contains("Profile", StringComparison.OrdinalIgnoreCase);
+
+        return win.RelaunchCommand.Contains("--profile-directory=\"Default\"", StringComparison.OrdinalIgnoreCase) ||
+               win.RelaunchCommand.Contains("--profile-directory=Default", StringComparison.OrdinalIgnoreCase) ||
+               !win.RelaunchCommand.Contains("--profile-directory=", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool PinMatchesWindow(PinnedAppEntry pin, TrackedWindow win)
+    {
+        if (!string.IsNullOrWhiteSpace(pin.AppUserModelId))
+        {
+            return !string.IsNullOrWhiteSpace(win.AppUserModelId) &&
+                   string.Equals(pin.AppUserModelId.Trim(), win.AppUserModelId.Trim(), StringComparison.OrdinalIgnoreCase);
+        }
+
+        string pinExeName = Path.GetFileNameWithoutExtension(pin.ExecutablePath);
+        bool sameExe = PinnedAppsStore.PathEquals(win.ExecutablePath, pin.ExecutablePath) ||
+                       (!string.IsNullOrWhiteSpace(pinExeName) &&
+                        win.ProcessName.Equals(pinExeName, StringComparison.OrdinalIgnoreCase));
+        if (!sameExe)
+            return false;
+
+        if (!string.IsNullOrWhiteSpace(pin.Arguments) &&
+            pin.Arguments.Contains("--profile-directory=", StringComparison.OrdinalIgnoreCase))
+        {
+            return !string.IsNullOrWhiteSpace(win.RelaunchCommand) &&
+                   win.RelaunchCommand.Contains(pin.Arguments.Trim(), StringComparison.OrdinalIgnoreCase);
+        }
+
+        return true;
+    }
+
     /// <summary>
     /// Builds the dock items list in classic Windows + macOS order:
-    /// 1) Fixed Pinned Applications first (always in user order, matched with live running/active status)
-    /// 2) Currently Open Unpinned Applications right after (in stable first-opened order, auto-removed when closed)
+    /// 1) Fixed Pinned Applications first (matched by AppUserModelID / profile args so multi-profile browsers like
+    ///    Brave Perso &amp; Brave Work never swallow each other!)
+    /// 2) Currently Open Unpinned Applications (and distinct open profiles like a 2nd Brave profile!) right after
+    ///    in stable first-opened order, auto-removed when closed.
     /// </summary>
     private static List<DockAppItem> BuildDockItems()
     {
         var result = new List<DockAppItem>();
         if (_pinnedStore is null || _pinnedIcons is null) return result;
 
-        var openWindows = _windowTracker?.CurrentWindows ?? [];
-        var pinnedExePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var pinnedProcNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var openWindows = (_windowTracker?.CurrentWindows ?? [])
+            .Where(w => !w.ProcessName.Equals("GlassBar.Host", StringComparison.OrdinalIgnoreCase) &&
+                        !w.ProcessName.Equals("GlassBar.Watchdog", StringComparison.OrdinalIgnoreCase))
+            .ToList();
 
-        // 1. Fixed Pinned Apps (left)
-        foreach (var pin in _pinnedStore.Items)
+        var consumedIdentityKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        // 1. Fixed Pinned Apps (left) — match specific profile/AUMID pins first, then generic pins
+        var pinMatches = new TrackedWindow?[_pinnedStore.Items.Count];
+        bool IsSpecificPin(PinnedAppEntry p) =>
+            !string.IsNullOrWhiteSpace(p.AppUserModelId) ||
+            (!string.IsNullOrWhiteSpace(p.Arguments) && p.Arguments.Contains("--profile-directory=", StringComparison.OrdinalIgnoreCase));
+
+        for (int pass = 0; pass < 2; pass++)
         {
-            pinnedExePaths.Add(pin.ExecutablePath.Trim());
-            string pinExeName = Path.GetFileNameWithoutExtension(pin.ExecutablePath);
-            if (!string.IsNullOrWhiteSpace(pinExeName))
-                pinnedProcNames.Add(pinExeName);
+            bool wantSpecific = pass == 0;
+            for (int i = 0; i < _pinnedStore.Items.Count; i++)
+            {
+                var pin = _pinnedStore.Items[i];
+                if (IsSpecificPin(pin) != wantSpecific) continue;
 
-            TrackedWindow? match =
-                openWindows.FirstOrDefault(w => PinnedAppsStore.PathEquals(w.ExecutablePath, pin.ExecutablePath) && w.IsActive) ??
-                openWindows.FirstOrDefault(w => PinnedAppsStore.PathEquals(w.ExecutablePath, pin.ExecutablePath)) ??
-                openWindows.FirstOrDefault(w => w.ProcessName.Equals(pinExeName, StringComparison.OrdinalIgnoreCase) && w.IsActive) ??
-                openWindows.FirstOrDefault(w => w.ProcessName.Equals(pinExeName, StringComparison.OrdinalIgnoreCase));
+                var candidates = openWindows
+                    .Where(w => !consumedIdentityKeys.Contains(GetWindowIdentityKey(w)) && PinMatchesWindow(pin, w))
+                    .ToList();
+
+                TrackedWindow? match = wantSpecific
+                    ? (candidates.FirstOrDefault(w => w.IsActive) ?? candidates.FirstOrDefault())
+                    : (candidates.FirstOrDefault(w => IsDefaultBrowserProfile(w) && w.IsActive) ??
+                       candidates.FirstOrDefault(IsDefaultBrowserProfile) ??
+                       candidates.FirstOrDefault(w => w.IsActive) ??
+                       candidates.FirstOrDefault());
+
+                pinMatches[i] = match;
+                if (match is not null)
+                    consumedIdentityKeys.Add(GetWindowIdentityKey(match));
+            }
+        }
+
+        for (int i = 0; i < _pinnedStore.Items.Count; i++)
+        {
+            var pin = _pinnedStore.Items[i];
+            var match = pinMatches[i];
 
             nint icon = match is not null && match.IconHandle != 0
                 ? match.IconHandle
-                : _pinnedIcons.GetIconForPath(pin.ExecutablePath);
+                : _pinnedIcons.GetIconForPath(pin.ExecutablePath, pin.IconPath);
 
             result.Add(new DockAppItem
             {
                 Name = pin.Name,
                 ExecutablePath = pin.ExecutablePath,
                 Arguments = pin.Arguments,
+                AppUserModelId = pin.AppUserModelId,
+                IconPath = pin.IconPath,
                 IconHandle = icon,
                 IsPinned = true,
                 IsRunning = match is not null,
@@ -484,28 +586,16 @@ internal static class Program
             });
         }
 
-        // 2. Currently Open Unpinned Apps (right of pinned apps, stable order!)
+        // 2. Currently Open Unpinned Apps & Distinct Profiles (right of pinned apps, stable order!)
         var unpinnedGroups = new Dictionary<string, TrackedWindow>(StringComparer.OrdinalIgnoreCase);
         foreach (var win in openWindows)
         {
-            if (win.ProcessName.Equals("GlassBar.Host", StringComparison.OrdinalIgnoreCase) ||
-                win.ProcessName.Equals("GlassBar.Watchdog", StringComparison.OrdinalIgnoreCase))
+            string identityKey = GetWindowIdentityKey(win);
+            if (consumedIdentityKeys.Contains(identityKey))
                 continue;
 
-            bool isAlreadyPinned =
-                (!string.IsNullOrWhiteSpace(win.ExecutablePath) && pinnedExePaths.Contains(win.ExecutablePath.Trim())) ||
-                (!string.IsNullOrWhiteSpace(win.ProcessName) && pinnedProcNames.Contains(win.ProcessName));
-
-            if (isAlreadyPinned)
-                continue;
-
-            bool isUwpHost = win.ProcessName.Equals("ApplicationFrameHost", StringComparison.OrdinalIgnoreCase);
-            string groupKey = isUwpHost
-                ? $"uwp:{win.Title}"
-                : (!string.IsNullOrWhiteSpace(win.ExecutablePath) ? win.ExecutablePath.Trim() : $"proc:{win.ProcessName}:{win.Hwnd}");
-
-            if (!unpinnedGroups.TryGetValue(groupKey, out var existing) || (win.IsActive && !existing.IsActive))
-                unpinnedGroups[groupKey] = win;
+            if (!unpinnedGroups.TryGetValue(identityKey, out var existing) || (win.IsActive && !existing.IsActive))
+                unpinnedGroups[identityKey] = win;
         }
 
         // Assign stable first-seen order so icons never jump left/right when switching windows
@@ -521,18 +611,23 @@ internal static class Program
         {
             var win = kv.Value;
             bool isUwpHost = win.ProcessName.Equals("ApplicationFrameHost", StringComparison.OrdinalIgnoreCase);
-            string displayName = isUwpHost
-                ? win.Title
-                : PinnedAppIconService.GetFriendlyAppName(win.ExecutablePath, string.IsNullOrWhiteSpace(win.ProcessName) ? win.Title : win.ProcessName);
+            string displayName = !string.IsNullOrWhiteSpace(win.RelaunchDisplayName)
+                ? win.RelaunchDisplayName
+                : (isUwpHost
+                    ? win.Title
+                    : PinnedAppIconService.GetFriendlyAppName(win.ExecutablePath, string.IsNullOrWhiteSpace(win.ProcessName) ? win.Title : win.ProcessName));
 
             nint icon = win.IconHandle != 0
                 ? win.IconHandle
-                : (!string.IsNullOrWhiteSpace(win.ExecutablePath) ? _pinnedIcons.GetIconForPath(win.ExecutablePath) : 0);
+                : (!string.IsNullOrWhiteSpace(win.ExecutablePath) ? _pinnedIcons.GetIconForPath(win.ExecutablePath, win.RelaunchIconPath) : 0);
 
             result.Add(new DockAppItem
             {
                 Name = displayName,
                 ExecutablePath = isUwpHost ? string.Empty : win.ExecutablePath,
+                Arguments = ExtractRelaunchArguments(win),
+                AppUserModelId = string.IsNullOrWhiteSpace(win.AppUserModelId) ? null : win.AppUserModelId,
+                IconPath = string.IsNullOrWhiteSpace(win.RelaunchIconPath) ? null : win.RelaunchIconPath,
                 IconHandle = icon,
                 IsPinned = false,
                 IsRunning = true,
@@ -696,18 +791,18 @@ internal static class Program
         if (app.IsPinned)
         {
             items.Add(new("Déplacer à gauche",
-                OnClick: () => { _pinnedStore.Move(app.ExecutablePath, -1); RefreshDockAppsOnAllBars(); }));
+                OnClick: () => { _pinnedStore.Move(app.ExecutablePath, -1, app.Arguments, app.AppUserModelId); RefreshDockAppsOnAllBars(); }));
             items.Add(new("Déplacer à droite",
-                OnClick: () => { _pinnedStore.Move(app.ExecutablePath, +1); RefreshDockAppsOnAllBars(); }));
+                OnClick: () => { _pinnedStore.Move(app.ExecutablePath, +1, app.Arguments, app.AppUserModelId); RefreshDockAppsOnAllBars(); }));
             items.Add(new("Supprimer du Dock",
-                OnClick: () => { _pinnedStore.Unpin(app.ExecutablePath); RefreshDockAppsOnAllBars(); }));
+                OnClick: () => { _pinnedStore.Unpin(app.ExecutablePath, app.Arguments, app.AppUserModelId); RefreshDockAppsOnAllBars(); }));
         }
         else if (!string.IsNullOrWhiteSpace(app.ExecutablePath))
         {
             items.Add(new("Garder dans le Dock",
                 OnClick: () =>
                 {
-                    _pinnedStore.Pin(new PinnedAppEntry(app.Name, app.ExecutablePath));
+                    _pinnedStore.Pin(new PinnedAppEntry(app.Name, app.ExecutablePath, app.Arguments, app.AppUserModelId, app.IconPath));
                     RefreshDockAppsOnAllBars();
                     _settingsWindow?.RefreshUi();
                 }));
@@ -745,19 +840,24 @@ internal static class Program
         var candidates = openWindows
             .Where(w => !string.IsNullOrWhiteSpace(w.ExecutablePath) &&
                         !w.ProcessName.Equals("ApplicationFrameHost", StringComparison.OrdinalIgnoreCase) &&
-                        !_pinnedStore.IsPinned(w.ExecutablePath))
-            .GroupBy(w => w.ExecutablePath, StringComparer.OrdinalIgnoreCase)
+                        !_pinnedStore.IsPinned(w.ExecutablePath, ExtractRelaunchArguments(w), w.AppUserModelId))
+            .GroupBy(GetWindowIdentityKey, StringComparer.OrdinalIgnoreCase)
             .Select(g => g.First())
             .Take(8)
             .ToList();
 
         foreach (var win in candidates)
         {
-            string friendly = PinnedAppIconService.GetFriendlyAppName(win.ExecutablePath, win.ProcessName);
+            string friendly = !string.IsNullOrWhiteSpace(win.RelaunchDisplayName)
+                ? win.RelaunchDisplayName
+                : PinnedAppIconService.GetFriendlyAppName(win.ExecutablePath, win.ProcessName);
             string exe = win.ExecutablePath;
+            string? args = ExtractRelaunchArguments(win);
+            string? aumid = string.IsNullOrWhiteSpace(win.AppUserModelId) ? null : win.AppUserModelId;
+            string? iconPath = string.IsNullOrWhiteSpace(win.RelaunchIconPath) ? null : win.RelaunchIconPath;
             items.Add(new(friendly, Shortcut: "Ouverte", OnClick: () =>
             {
-                _pinnedStore.Pin(new PinnedAppEntry(friendly, exe));
+                _pinnedStore.Pin(new PinnedAppEntry(friendly, exe, args, aumid, iconPath));
                 RefreshDockAppsOnAllBars();
             }));
         }

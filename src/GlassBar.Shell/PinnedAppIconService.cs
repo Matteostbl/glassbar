@@ -44,8 +44,25 @@ public sealed class PinnedAppIconService : IDisposable
     [DllImport("comdlg32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool GetOpenFileNameW(ref OPENFILENAMEW lpofn);
 
-    public nint GetIconForPath(string exePath)
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern nint LoadImageW(nint hInst, string name, uint type, int cx, int cy, uint fuLoad);
+
+    private const uint IMAGE_ICON = 1;
+    private const uint LR_LOADFROMFILE = 0x00000010;
+
+    public nint GetIconForPath(string exePath, string? customIconPath = null)
     {
+        if (!string.IsNullOrWhiteSpace(customIconPath) && File.Exists(customIconPath))
+        {
+            if (_iconCache.TryGetValue(customIconPath, out nint customCached)) return customCached;
+            nint hCustom = LoadImageW(0, customIconPath, IMAGE_ICON, 48, 48, LR_LOADFROMFILE);
+            if (hCustom != 0)
+            {
+                _iconCache[customIconPath] = hCustom;
+                return hCustom;
+            }
+        }
+
         if (string.IsNullOrWhiteSpace(exePath)) return 0;
         if (_iconCache.TryGetValue(exePath, out nint cached)) return cached;
 
@@ -67,6 +84,19 @@ public sealed class PinnedAppIconService : IDisposable
     {
         try
         {
+            // Support Microsoft Store / MSIX packaged apps cleanly via shell:AppsFolder\<AUMID>
+            if (!string.IsNullOrWhiteSpace(arguments) &&
+                arguments.StartsWith("shell:AppsFolder\\", StringComparison.OrdinalIgnoreCase))
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = "explorer.exe",
+                    Arguments = arguments,
+                    UseShellExecute = true
+                });
+                return;
+            }
+
             Process.Start(new ProcessStartInfo
             {
                 FileName = exePath,

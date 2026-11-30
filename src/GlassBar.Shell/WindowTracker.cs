@@ -8,9 +8,55 @@ public sealed class WindowTracker : IDisposable
 {
     private readonly List<nint> _hooks = [];
     private readonly NativeWin32.WinEventDelegate _hookProc;
-    private readonly Dictionary<nint, nint> _ownedIconCache = [];
+    private readonly Dictionary<nint, (nint Icon, string IconKey)> _ownedIconCache = [];
     private readonly uint _ownProcessId;
     private bool _disposed;
+
+    private static readonly Guid IID_IPropertyStore = new("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99");
+    private static readonly Guid FMTID_AppUserModel = new("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3");
+
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    private struct PROPERTYKEY
+    {
+        public Guid fmtid;
+        public uint pid;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PROPVARIANT
+    {
+        public ushort vt;
+        public ushort r1;
+        public ushort r2;
+        public ushort r3;
+        public nint ptr;
+        public nint ptr2;
+    }
+
+    [ComImport]
+    [Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IPropertyStore
+    {
+        [PreserveSig] int GetCount(out uint cProps);
+        [PreserveSig] int GetAt(uint iProp, out PROPERTYKEY pkey);
+        [PreserveSig] int GetValue(ref PROPERTYKEY key, out PROPVARIANT pv);
+    }
+
+    [DllImport("shell32.dll")]
+    private static extern int SHGetPropertyStoreForWindow(
+        nint hwnd,
+        ref Guid riid,
+        [MarshalAs(UnmanagedType.IUnknown)] out object? ppv);
+
+    [DllImport("ole32.dll")]
+    private static extern int PropVariantClear(ref PROPVARIANT pvar);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern nint LoadImageW(nint hInst, string name, uint type, int cx, int cy, uint fuLoad);
+
+    private const uint IMAGE_ICON = 1;
+    private const uint LR_LOADFROMFILE = 0x00000010;
 
     public event Action? WindowsChanged;
 
@@ -49,9 +95,10 @@ public sealed class WindowTracker : IDisposable
         if (hwnd == 0 || idObject != 0) // OBJID_WINDOW == 0
             return;
 
-        if (eventType == NativeWin32.EVENT_OBJECT_DESTROY && _ownedIconCache.Remove(hwnd, out nint oldIcon))
+        if (eventType == NativeWin32.EVENT_OBJECT_DESTROY && _ownedIconCache.Remove(hwnd, out var oldEntry))
         {
-            NativeWin32.DestroyIcon(oldIcon);
+            if (oldEntry.Icon != 0)
+                NativeWin32.DestroyIcon(oldEntry.Icon);
         }
 
         Refresh();
@@ -74,7 +121,8 @@ public sealed class WindowTracker : IDisposable
             string exePath = GetProcessExePath(pid);
             string processName = string.IsNullOrEmpty(exePath) ? "App" : Path.GetFileNameWithoutExtension(exePath);
             nint monitor = NativeWin32.MonitorFromWindow(hwnd, NativeWin32.MONITOR_DEFAULTTONEAREST);
-            nint icon = GetOrExtractIcon(hwnd, exePath);
+            var (aumid, relaunchCmd, relaunchName, relaunchIconPath) = ReadWindowShellProps(hwnd);
+            nint icon = GetOrExtractIcon(hwnd, exePath, relaunchIconPath);
 
             list.Add(new TrackedWindow
             {
@@ -82,6 +130,10 @@ public sealed class WindowTracker : IDisposable
                 Title = title,
                 ProcessName = processName,
                 ExecutablePath = exePath,
+                AppUserModelId = aumid,
+                RelaunchCommand = relaunchCmd,
+                RelaunchDisplayName = relaunchName,
+                RelaunchIconPath = relaunchIconPath,
                 ProcessId = pid,
                 MonitorHandle = monitor,
                 IsActive = hwnd == foreground,
@@ -96,8 +148,8 @@ public sealed class WindowTracker : IDisposable
         var stale = _ownedIconCache.Keys.Where(k => !seenHwnds.Contains(k)).ToList();
         foreach (nint hwnd in stale)
         {
-            if (_ownedIconCache.Remove(hwnd, out nint icon))
-                NativeWin32.DestroyIcon(icon);
+            if (_ownedIconCache.Remove(hwnd, out var entry) && entry.Icon != 0)
+                NativeWin32.DestroyIcon(entry.Icon);
         }
 
         CurrentWindows = list;
@@ -175,10 +227,84 @@ public sealed class WindowTracker : IDisposable
         }
     }
 
-    private nint GetOrExtractIcon(nint hwnd, string exePath)
+    private static (string Aumid, string RelaunchCmd, string RelaunchName, string RelaunchIconPath) ReadWindowShellProps(nint hwnd)
     {
-        if (_ownedIconCache.TryGetValue(hwnd, out nint cached) && cached != 0)
-            return cached;
+        try
+        {
+            Guid iid = IID_IPropertyStore;
+            if (SHGetPropertyStoreForWindow(hwnd, ref iid, out object? obj) != 0 || obj is not IPropertyStore store)
+                return (string.Empty, string.Empty, string.Empty, string.Empty);
+
+            try
+            {
+                string aumid = ReadStringProp(store, 5);        // PKEY_AppUserModel_ID
+                string relaunchCmd = ReadStringProp(store, 2);  // PKEY_AppUserModel_RelaunchCommand
+                string relaunchIconRaw = ReadStringProp(store, 3); // PKEY_AppUserModel_RelaunchIconResource
+                string relaunchName = ReadStringProp(store, 4); // PKEY_AppUserModel_RelaunchDisplayNameResource
+                string relaunchIconPath = CleanIconResourcePath(relaunchIconRaw);
+                return (aumid, relaunchCmd, relaunchName, relaunchIconPath);
+            }
+            finally
+            {
+                Marshal.ReleaseComObject(store);
+            }
+        }
+        catch
+        {
+            return (string.Empty, string.Empty, string.Empty, string.Empty);
+        }
+    }
+
+    private static string ReadStringProp(IPropertyStore store, uint pid)
+    {
+        var key = new PROPERTYKEY { fmtid = FMTID_AppUserModel, pid = pid };
+        var pv = default(PROPVARIANT);
+        try
+        {
+            if (store.GetValue(ref key, out pv) == 0 && pv.vt == 31 /* VT_LPWSTR */ && pv.ptr != 0)
+                return Marshal.PtrToStringUni(pv.ptr)?.Trim() ?? string.Empty;
+        }
+        catch { }
+        finally
+        {
+            if (pv.vt != 0)
+                PropVariantClear(ref pv);
+        }
+        return string.Empty;
+    }
+
+    private static string CleanIconResourcePath(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+        string s = raw.Trim().Trim('"');
+        int comma = s.LastIndexOf(',');
+        if (comma > 2 && int.TryParse(s[(comma + 1)..].Trim(), out _))
+            s = s[..comma].Trim().Trim('"');
+        return s.EndsWith(".ico", StringComparison.OrdinalIgnoreCase) && File.Exists(s) ? s : string.Empty;
+    }
+
+    private nint GetOrExtractIcon(nint hwnd, string exePath, string relaunchIconPath)
+    {
+        string desiredKey = !string.IsNullOrEmpty(relaunchIconPath) ? relaunchIconPath : exePath;
+        if (_ownedIconCache.TryGetValue(hwnd, out var cached) && cached.Icon != 0 &&
+            string.Equals(cached.IconKey, desiredKey, StringComparison.OrdinalIgnoreCase))
+        {
+            return cached.Icon;
+        }
+
+        if (_ownedIconCache.Remove(hwnd, out var old) && old.Icon != 0)
+            NativeWin32.DestroyIcon(old.Icon);
+
+        // 0. Profile-specific .ico file from PKEY_AppUserModel_RelaunchIconResource (e.g. Brave/Chrome profiles!)
+        if (!string.IsNullOrEmpty(relaunchIconPath) && File.Exists(relaunchIconPath))
+        {
+            nint hProfileIcon = LoadImageW(0, relaunchIconPath, IMAGE_ICON, 48, 48, LR_LOADFROMFILE);
+            if (hProfileIcon != 0)
+            {
+                _ownedIconCache[hwnd] = (hProfileIcon, desiredKey);
+                return hProfileIcon;
+            }
+        }
 
         nint rawIcon = 0;
 
@@ -202,7 +328,7 @@ public sealed class WindowTracker : IDisposable
             nint copy = NativeWin32.CopyIcon(rawIcon);
             if (copy != 0)
             {
-                _ownedIconCache[hwnd] = copy;
+                _ownedIconCache[hwnd] = (copy, desiredKey);
                 return copy;
             }
         }
@@ -216,7 +342,7 @@ public sealed class WindowTracker : IDisposable
                 NativeWin32.SHGFI_ICON | NativeWin32.SHGFI_LARGEICON);
             if (res != 0 && shfi.hIcon != 0)
             {
-                _ownedIconCache[hwnd] = shfi.hIcon;
+                _ownedIconCache[hwnd] = (shfi.hIcon, desiredKey);
                 return shfi.hIcon;
             }
         }
@@ -260,9 +386,9 @@ public sealed class WindowTracker : IDisposable
             NativeWin32.UnhookWinEvent(hook);
         _hooks.Clear();
 
-        foreach (nint icon in _ownedIconCache.Values)
+        foreach (var entry in _ownedIconCache.Values)
         {
-            if (icon != 0) NativeWin32.DestroyIcon(icon);
+            if (entry.Icon != 0) NativeWin32.DestroyIcon(entry.Icon);
         }
         _ownedIconCache.Clear();
     }
