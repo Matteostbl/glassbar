@@ -32,7 +32,9 @@ public sealed class Direct2DContext : IDisposable
     public IWICImagingFactory WicFactory { get; }
     public CompositionGraphicsDevice GraphicsDevice { get; }
 
+    private readonly ID2D1DeviceContext _offscreenDc;
     private readonly Dictionary<nint, IconTileAnalysis> _iconAnalysisCache = [];
+    private readonly Dictionary<string, ID2D1Bitmap1> _bakedTileCache = new(StringComparer.OrdinalIgnoreCase);
     private bool _disposed;
 
     public Direct2DContext(Compositor compositor)
@@ -56,6 +58,62 @@ public sealed class Direct2DContext : IDisposable
         DWriteFactory = DWrite.DWriteCreateFactory<IDWriteFactory>();
         WicFactory = new IWICImagingFactory();
         GraphicsDevice = CompositionInterop.CreateGraphicsDevice(compositor, D2DDevice.NativePointer);
+        _offscreenDc = D2DDevice.CreateDeviceContext(DeviceContextOptions.None);
+    }
+
+    /// <summary>
+    /// Pre-bakes a high-DPI macOS app squircle tile ONCE into a GPU-resident ID2D1Bitmap1 on D2DDevice
+    /// so 144Hz/240Hz dock magnification renders each icon with a single hardware DrawBitmap call (~0.05ms).
+    /// </summary>
+    public ID2D1Bitmap1? GetOrBakeTileBitmap(string cacheKey, int sizePx, Action<ID2D1DeviceContext, float> renderDip)
+    {
+        if (_disposed || string.IsNullOrEmpty(cacheKey))
+            return null;
+
+        if (_bakedTileCache.TryGetValue(cacheKey, out var cached))
+            return cached;
+
+        try
+        {
+            if (_bakedTileCache.Count > 128)
+                ClearBakedTileCache();
+
+            var props = new BitmapProperties1(
+                new Vortice.DCommon.PixelFormat(Format.B8G8R8A8_UNorm, Vortice.DCommon.AlphaMode.Premultiplied),
+                96f,
+                96f,
+                BitmapOptions.Target);
+
+            var targetBmp = _offscreenDc.CreateBitmap(new SizeI(sizePx, sizePx), IntPtr.Zero, 0, props);
+            _offscreenDc.Target = targetBmp;
+            _offscreenDc.BeginDraw();
+            try
+            {
+                _offscreenDc.AntialiasMode = AntialiasMode.PerPrimitive;
+                _offscreenDc.Transform = Matrix3x2.Identity;
+                _offscreenDc.Clear(new Color4(0f, 0f, 0f, 0f));
+                renderDip(_offscreenDc, sizePx);
+            }
+            finally
+            {
+                _offscreenDc.EndDraw();
+                _offscreenDc.Target = null;
+            }
+
+            _bakedTileCache[cacheKey] = targetBmp;
+            return targetBmp;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public void ClearBakedTileCache()
+    {
+        foreach (var bmp in _bakedTileCache.Values)
+            bmp.Dispose();
+        _bakedTileCache.Clear();
     }
 
     public ID2D1Bitmap? CreateBitmapFromHIcon(ID2D1DeviceContext dc, nint hIcon)
@@ -248,6 +306,8 @@ public sealed class Direct2DContext : IDisposable
         if (_disposed) return;
         _disposed = true;
 
+        ClearBakedTileCache();
+        _offscreenDc.Dispose();
         GraphicsDevice.Dispose();
         WicFactory.Dispose();
         DWriteFactory.Dispose();

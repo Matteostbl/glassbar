@@ -37,6 +37,7 @@ internal static class HostWin32
     public const uint WM_APP_APPBAR_CALLBACK = 0x8002;
     public const uint WM_APP_CALENDAR_CHANGED = 0x8003;
     public const uint WM_APP_TOGGLE_START_MENU = 0x8004;
+    public const uint WM_APP_VSYNC_TICK = 0x8005;
 
     public const uint SWP_NOACTIVATE = 0x0010;
     public const uint SWP_SHOWWINDOW = 0x0040;
@@ -100,6 +101,9 @@ internal static class HostWin32
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
     public static extern nint GetModuleHandleW(string? lpModuleName);
+
+    [DllImport("dwmapi.dll")]
+    public static extern int DwmFlush();
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern ushort RegisterClassExW(ref WNDCLASSEXW lpwcx);

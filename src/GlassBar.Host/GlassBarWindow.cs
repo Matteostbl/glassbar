@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
 using System.Numerics;
@@ -83,11 +84,15 @@ internal sealed class GlassBarWindow : IDisposable
     private bool _hiddenForFullscreen;
     private bool _disposed;
 
-    // macOS magnification animation state
+    // macOS magnification animation state (true native DWM VSync 144Hz/240Hz frame pacer)
     private float[] _appScales = [];
     private float _mouseClientXDip = -1000f;
     private bool _mouseInAppsBand;
-    private bool _magnifyTimerActive;
+    private volatile bool _magnifyTimerActive;
+    private readonly AutoResetEvent _vsyncWake = new(false);
+    private readonly Thread _vsyncThread;
+    private int _vsyncPending;
+    private long _lastAnimTicks;
 
     private readonly record struct HitZone(string Id, float X, float Y, float W, float H, int AppIndex = -1);
     private readonly List<HitZone> _zones = [];
@@ -254,6 +259,14 @@ internal sealed class GlassBarWindow : IDisposable
 
         if (_settings.EnableAnimations)
             _dockCapsule.PlayEntranceAnimation();
+
+        _vsyncThread = new Thread(VsyncLoop)
+        {
+            IsBackground = true,
+            Name = $"GlassBarVSync-{monitor.DeviceName}",
+            Priority = ThreadPriority.AboveNormal
+        };
+        _vsyncThread.Start();
 
         HostWin32.SetTimer(Hwnd, HitTestTimerId, 16, 0);
     }
@@ -729,7 +742,6 @@ internal sealed class GlassBarWindow : IDisposable
 
                     float restTileSize = MathF.Min(baseIcon + 10f, MathF.Min(rect.Width - 2f, rect.Height - 8f));
                     float tileSize = isDraggedApp ? restTileSize * 1.18f : restTileSize * scale;
-                    float tileRadius = tileSize * 0.24f;
                     float liftY = isDraggedApp ? 11f : progress * 13f;
 
                     float cx = isDraggedApp
@@ -738,90 +750,27 @@ internal sealed class GlassBarWindow : IDisposable
                     float cy = dockY + rect.Y + rect.Height * 0.5f - 2.6f - liftY;
 
                     var tileRect = new RectangleF(cx - tileSize * 0.5f, cy - tileSize * 0.5f, tileSize, tileSize);
-                    var tileRr = new RoundedRectangle(tileRect, tileRadius, tileRadius);
 
                     // 1. Soft ambient grounding shadow underneath the macOS squircle
                     using (var shadowBrush = dc.CreateSolidColorBrush(new Color4(0f, 0f, 0f, 0.28f + 0.22f * progress)))
                         dc.FillEllipse(new Ellipse(new Vector2(cx, dockY + rect.Bottom - 6.2f), tileSize * 0.37f, 3.0f), shadowBrush);
 
-                    // 2. Authentic opaque macOS App Icon Squircle (solid white / brand color / full-bleed for square icons!)
-                    if (app.ExecutablePath.Equals("glassbar://settings", StringComparison.OrdinalIgnoreCase))
+                    // 2. Single-call GPU draw of pre-baked 128x128 opaque macOS squircle tile (~0.05ms -> rock-solid 144Hz!)
+                    string tileCacheKey = app.ExecutablePath.Equals("glassbar://settings", StringComparison.OrdinalIgnoreCase)
+                        ? "glassbar://settings"
+                        : $"{app.IconHandle}|{app.ExecutablePath}|{app.Name}";
+
+                    ID2D1Bitmap1? bakedTile = _d2d.GetOrBakeTileBitmap(tileCacheKey, 128, (bdc, size) => BakeMacOsAppTile(bdc, size, app));
+                    if (bakedTile is not null)
                     {
-                        DrawOpaqueMacOsSquircleBase(
-                            dc, tileRect, tileRadius,
-                            new Color4(0.89f, 0.91f, 0.94f, 1f),
-                            new Color4(0.62f, 0.66f, 0.72f, 1f));
-                        DrawSettingsGearIcon(dc, cx, cy, tileSize * 0.74f, dark: false);
-                        DrawMacOsSquircleFinish(dc, tileRect, tileRadius, isHovered || app.IsActive);
-                    }
-                    else
-                    {
-                        var analysis = _d2d.AnalyzeHIcon(app.IconHandle);
-                        var (fullBleed, topBg, botBg, isBrandTile) = ResolveMacOsAppTileStyle(app, analysis);
-
-                        DrawOpaqueMacOsSquircleBase(dc, tileRect, tileRadius, topBg, botBg);
-
-                        using ID2D1Bitmap? bmp = _d2d.CreateBitmapFromHIcon(dc, app.IconHandle);
-                        if (bmp is not null)
-                        {
-                            float opacity = app.IsMinimized && !isHovered ? 0.80f : 1.0f;
-                            var bsz = bmp.Size;
-                            var srcRect = new Vortice.RawRectF(
-                                analysis.CropLeft * bsz.Width,
-                                analysis.CropTop * bsz.Height,
-                                analysis.CropRight * bsz.Width,
-                                analysis.CropBottom * bsz.Height);
-
-                            float srcW = MathF.Max(1f, srcRect.Right - srcRect.Left);
-                            float srcH = MathF.Max(1f, srcRect.Bottom - srcRect.Top);
-
-                            if (fullBleed)
-                            {
-                                // Already a square/rounded-square icon (Discord, Photoshop, Figma, etc.):
-                                // scale to fill the ENTIRE macOS squircle edge-to-edge (no double box!)
-                                using var clipGeo = _d2d.D2DFactory.CreateRoundedRectangleGeometry(tileRr);
-                                var lp = new LayerParameters1
-                                {
-                                    ContentBounds = new Vortice.RawRectF(tileRect.X, tileRect.Y, tileRect.Right, tileRect.Bottom),
-                                    GeometricMask = clipGeo,
-                                    MaskAntialiasMode = AntialiasMode.PerPrimitive,
-                                    MaskTransform = Matrix3x2.Identity,
-                                    Opacity = 1f,
-                                    LayerOptions = LayerOptions1.None
-                                };
-                                dc.PushLayer(lp, null!);
-                                float over = tileSize * 0.03f;
-                                dc.DrawBitmap(
-                                    bmp,
-                                    new Vortice.RawRectF(tileRect.X - over, tileRect.Y - over, tileRect.Right + over, tileRect.Bottom + over),
-                                    opacity,
-                                    InterpolationMode.HighQualityCubic,
-                                    srcRect,
-                                    null);
-                                dc.PopLayer();
-                            }
-                            else
-                            {
-                                // Floating icon (Brave, Explorer, ChatGPT, Antigravity, Steam, etc.):
-                                // crisp generous sizing preserving exact aspect ratio inside the solid macOS squircle
-                                float maxGlyph = tileSize * (isBrandTile ? 0.78f : 0.74f);
-                                float fitScale = MathF.Min(maxGlyph / srcW, maxGlyph / srcH);
-                                float drawW = srcW * fitScale;
-                                float drawH = srcH * fitScale;
-                                float ix = cx - drawW * 0.5f;
-                                float iy = cy - drawH * 0.5f;
-
-                                dc.DrawBitmap(
-                                    bmp,
-                                    new Vortice.RawRectF(ix, iy, ix + drawW, iy + drawH),
-                                    opacity,
-                                    InterpolationMode.HighQualityCubic,
-                                    srcRect,
-                                    null);
-                            }
-                        }
-
-                        DrawMacOsSquircleFinish(dc, tileRect, tileRadius, isHovered || app.IsActive);
+                        float opacity = app.IsMinimized && !isHovered ? 0.80f : 1.0f;
+                        dc.DrawBitmap(
+                            bakedTile,
+                            new Vortice.RawRectF(tileRect.X, tileRect.Y, tileRect.Right, tileRect.Bottom),
+                            opacity,
+                            InterpolationMode.HighQualityCubic,
+                            null,
+                            null);
                     }
                 }
             }
@@ -830,6 +779,88 @@ internal sealed class GlassBarWindow : IDisposable
         {
             CompositionInterop.EndDraw(_iconOverlaySurface);
         }
+    }
+
+    private void BakeMacOsAppTile(ID2D1DeviceContext dc, float tileSize, DockAppItem app)
+    {
+        float tileRadius = tileSize * 0.24f;
+        var tileRect = new RectangleF(0f, 0f, tileSize, tileSize);
+        var tileRr = new RoundedRectangle(tileRect, tileRadius, tileRadius);
+        float cx = tileSize * 0.5f;
+        float cy = tileSize * 0.5f;
+
+        if (app.ExecutablePath.Equals("glassbar://settings", StringComparison.OrdinalIgnoreCase))
+        {
+            DrawOpaqueMacOsSquircleBase(
+                dc, tileRect, tileRadius,
+                new Color4(0.89f, 0.91f, 0.94f, 1f),
+                new Color4(0.62f, 0.66f, 0.72f, 1f));
+            DrawSettingsGearIcon(dc, cx, cy, tileSize * 0.74f, dark: false);
+            DrawMacOsSquircleFinish(dc, tileRect, tileRadius, emphasized: false);
+            return;
+        }
+
+        var analysis = _d2d.AnalyzeHIcon(app.IconHandle);
+        var (fullBleed, topBg, botBg, isBrandTile) = ResolveMacOsAppTileStyle(app, analysis);
+
+        DrawOpaqueMacOsSquircleBase(dc, tileRect, tileRadius, topBg, botBg);
+
+        using ID2D1Bitmap? bmp = _d2d.CreateBitmapFromHIcon(dc, app.IconHandle);
+        if (bmp is not null)
+        {
+            var bsz = bmp.Size;
+            var srcRect = new Vortice.RawRectF(
+                analysis.CropLeft * bsz.Width,
+                analysis.CropTop * bsz.Height,
+                analysis.CropRight * bsz.Width,
+                analysis.CropBottom * bsz.Height);
+
+            float srcW = MathF.Max(1f, srcRect.Right - srcRect.Left);
+            float srcH = MathF.Max(1f, srcRect.Bottom - srcRect.Top);
+
+            if (fullBleed)
+            {
+                using var clipGeo = _d2d.D2DFactory.CreateRoundedRectangleGeometry(tileRr);
+                var lp = new LayerParameters1
+                {
+                    ContentBounds = new Vortice.RawRectF(0f, 0f, tileSize, tileSize),
+                    GeometricMask = clipGeo,
+                    MaskAntialiasMode = AntialiasMode.PerPrimitive,
+                    MaskTransform = Matrix3x2.Identity,
+                    Opacity = 1f,
+                    LayerOptions = LayerOptions1.None
+                };
+                dc.PushLayer(lp, null!);
+                float over = tileSize * 0.03f;
+                dc.DrawBitmap(
+                    bmp,
+                    new Vortice.RawRectF(-over, -over, tileSize + over, tileSize + over),
+                    1f,
+                    InterpolationMode.HighQualityCubic,
+                    srcRect,
+                    null);
+                dc.PopLayer();
+            }
+            else
+            {
+                float maxGlyph = tileSize * (isBrandTile ? 0.78f : 0.74f);
+                float fitScale = MathF.Min(maxGlyph / srcW, maxGlyph / srcH);
+                float drawW = srcW * fitScale;
+                float drawH = srcH * fitScale;
+                float ix = cx - drawW * 0.5f;
+                float iy = cy - drawH * 0.5f;
+
+                dc.DrawBitmap(
+                    bmp,
+                    new Vortice.RawRectF(ix, iy, ix + drawW, iy + drawH),
+                    1f,
+                    InterpolationMode.HighQualityCubic,
+                    srcRect,
+                    null);
+            }
+        }
+
+        DrawMacOsSquircleFinish(dc, tileRect, tileRadius, emphasized: false);
     }
 
     private static (bool FullBleed, Color4 TopBg, Color4 BotBg, bool IsBrandTile) ResolveMacOsAppTileStyle(
@@ -1676,6 +1707,11 @@ internal sealed class GlassBarWindow : IDisposable
                 UpdateClickThroughFromCursor();
                 return 0;
 
+            case HostWin32.WM_APP_VSYNC_TICK:
+                Volatile.Write(ref _vsyncPending, 0);
+                StepMagnificationAnimation();
+                return 0;
+
             case HostWin32.WM_TIMER when (nuint)wParam == MagnifyTimerId:
                 StepMagnificationAnimation();
                 return 0;
@@ -1813,9 +1849,15 @@ internal sealed class GlassBarWindow : IDisposable
         string? hitId = FindZoneAtClientDip(xDip, yDip)?.Id;
         if (hitId != _hoveredZoneId)
         {
+            bool wasApp = _hoveredZoneId is not null && _hoveredZoneId.StartsWith("app_", StringComparison.Ordinal);
+            bool isApp = hitId is not null && hitId.StartsWith("app_", StringComparison.Ordinal);
             _hoveredZoneId = hitId;
-            RedrawDock();
-            RedrawMagnifiedIconsOverlay();
+
+            // Avoid redundant synchronous dock redraws while sweeping across app icons at 1000Hz mouse polling
+            if (!wasApp || !isApp)
+                RedrawDock();
+            if (!_magnifyTimerActive)
+                RedrawMagnifiedIconsOverlay();
         }
     }
 
@@ -1829,30 +1871,66 @@ internal sealed class GlassBarWindow : IDisposable
 
         if (_hoveredZoneId is not null)
         {
+            bool wasApp = _hoveredZoneId.StartsWith("app_", StringComparison.Ordinal);
             _hoveredZoneId = null;
-            RedrawDock();
-            RedrawMagnifiedIconsOverlay();
+            if (!wasApp)
+                RedrawDock();
+            if (!_magnifyTimerActive)
+                RedrawMagnifiedIconsOverlay();
+        }
+    }
+
+    private void VsyncLoop()
+    {
+        while (!_disposed)
+        {
+            if (!_magnifyTimerActive)
+            {
+                _vsyncWake.WaitOne();
+                if (_disposed) break;
+            }
+
+            // Lock directly to native Windows DWM VSync (144Hz on 144Hz monitor, 240Hz on 240Hz, 0% CPU when idle!)
+            int hr = HostWin32.DwmFlush();
+            if (hr != 0)
+                Thread.Sleep(6);
+
+            if (_disposed || !_magnifyTimerActive)
+                continue;
+
+            if (Interlocked.CompareExchange(ref _vsyncPending, 1, 0) == 0 && Hwnd != 0)
+                HostWin32.PostMessageW(Hwnd, HostWin32.WM_APP_VSYNC_TICK, 0, 0);
         }
     }
 
     private void EnsureMagnifyTimerRunning()
     {
         if (_magnifyTimerActive) return;
+        _lastAnimTicks = Stopwatch.GetTimestamp();
         _magnifyTimerActive = true;
-        HostWin32.SetTimer(Hwnd, MagnifyTimerId, 16, 0);
+        _vsyncWake.Set();
     }
 
     private void StepMagnificationAnimation()
     {
-        if (_appSlots.Count == 0 || _appScales.Length != _appSlots.Count)
+        if (_disposed || _appSlots.Count == 0 || _appScales.Length != _appSlots.Count)
         {
             StopMagnifyTimer();
             return;
         }
 
+        long nowTicks = Stopwatch.GetTimestamp();
+        float dt = _lastAnimTicks == 0
+            ? (1f / 144f)
+            : (float)((nowTicks - _lastAnimTicks) / (double)Stopwatch.Frequency);
+        _lastAnimTicks = nowTicks;
+        dt = Math.Clamp(dt, 0.001f, 0.033f);
+
+        // True framerate-independent exponential smoothing (silky & identical speed at 60Hz, 144Hz, 240Hz)
+        float alpha = 1f - MathF.Exp(-24f * dt);
+
         float maxScale = MathF.Max(1.1f, _theme.Motion.HoverScale);
-        const float spreadDip = 108f;
-        const float easing = 0.28f;
+        const float spreadDip = 112f;
 
         bool anyMoving = false;
         float dockX = _dockCapsule.X;
@@ -1874,9 +1952,9 @@ internal sealed class GlassBarWindow : IDisposable
 
             float current = _appScales[i];
             float delta = targetScale - current;
-            if (MathF.Abs(delta) > 0.004f)
+            if (MathF.Abs(delta) > 0.0008f)
             {
-                _appScales[i] = current + delta * easing;
+                _appScales[i] = current + delta * alpha;
                 anyMoving = true;
             }
             else
@@ -1895,6 +1973,7 @@ internal sealed class GlassBarWindow : IDisposable
     {
         if (!_magnifyTimerActive) return;
         _magnifyTimerActive = false;
+        Volatile.Write(ref _vsyncPending, 0);
         HostWin32.KillTimer(Hwnd, MagnifyTimerId);
     }
 
@@ -2145,6 +2224,8 @@ internal sealed class GlassBarWindow : IDisposable
         _disposed = true;
 
         StopMagnifyTimer();
+        _vsyncWake.Set();
+        try { _vsyncThread.Join(120); } catch { }
         HostWin32.KillTimer(Hwnd, HitTestTimerId);
         _iconOverlayBrush?.Dispose();
         _iconOverlaySurface?.Dispose();
@@ -2154,5 +2235,6 @@ internal sealed class GlassBarWindow : IDisposable
         _target.Dispose();
         DisposeTextFormats();
         HostWin32.DestroyWindow(Hwnd);
+        _vsyncWake.Dispose();
     }
 }
