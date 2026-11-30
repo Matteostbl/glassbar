@@ -76,7 +76,7 @@ public sealed class Direct2DContext : IDisposable
 
         try
         {
-            if (_bakedTileCache.Count > 128)
+            if (_bakedTileCache.Count > 384)
                 ClearBakedTileCache();
 
             var props = new BitmapProperties1(

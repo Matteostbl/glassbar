@@ -75,7 +75,30 @@ internal sealed class GlassStartMenuWindow : IDisposable
     private int _activeTab;
     private string _searchQuery = string.Empty;
     private float _scrollOffset;
+    private float _targetScrollOffset;
     private float _maxScroll;
+
+    // 144Hz VSync Animation Engine state
+    private const nuint CaretTimerId = 9001;
+    private readonly Thread _vsyncThread;
+    private readonly AutoResetEvent _vsyncWake = new(false);
+    private volatile bool _animActive;
+    private int _vsyncPending;
+    private long _lastAnimTicks;
+
+    private float _tabPillX;
+    private float _tabPillAlpha = 1f;
+    private float _contentTransitionElapsed;
+    private float _contentSlideDir;
+    private bool _isSoftTransition;
+    private float _scrollBarAlpha = 0.35f;
+    private bool _caretVisible = true;
+    private float _caretAlpha = 0.92f;
+    private readonly Dictionary<int, float> _tileHover = [];
+    private readonly Dictionary<string, float> _btnHover = new(StringComparer.Ordinal);
+    private int _pressedAppIndex = -1;
+    private string? _pressedBtnId;
+    private float _pressSquish;
 
     private string? _hoveredId;
     private int _hoveredAppIndex = -1;
@@ -178,11 +201,324 @@ internal sealed class GlassStartMenuWindow : IDisposable
         _card.ApplyTheme(theme);
         _rootVisual.Children.InsertAtTop(_card.RootVisual);
         _card.SetBounds(PadDip, PadDip, _cardW, CardH, OuterRadius, _dpiScale, animatePosition: false);
+        _tabPillX = GetTabX(_activeTab, _cardW);
 
+        _vsyncThread = new Thread(VsyncLoop)
+        {
+            IsBackground = true,
+            Name = "GlassStartMenuVSync",
+            Priority = ThreadPriority.AboveNormal
+        };
+        _vsyncThread.Start();
+
+        HostWin32.SetTimer(Hwnd, CaretTimerId, 520, 0);
+
+        TriggerContentTransition(0f);
         Redraw();
-        _card.PlayEntranceAnimation();
+        PlayStartMenuEntranceAnimation();
         HostWin32.SetForegroundWindow(Hwnd);
     }
+
+    private void PlayStartMenuEntranceAnimation()
+    {
+        float wPx = MathF.Round(_cardW * _dpiScale);
+        float hPx = MathF.Round(CardH * _dpiScale);
+        float xPx = MathF.Round(PadDip * _dpiScale);
+        float yPx = MathF.Round(PadDip * _dpiScale);
+
+        var rv = _card.RootVisual;
+        rv.CenterPoint = new Vector3(wPx * 0.5f, hPx * 0.86f, 0f);
+        rv.Scale = new Vector3(0.92f, 0.92f, 1f);
+        rv.Offset = new Vector3(xPx, yPx + 20f * _dpiScale, 0f);
+        rv.Opacity = 0f;
+
+        var scaleSpring = _compositor.CreateSpringVector3Animation();
+        scaleSpring.FinalValue = Vector3.One;
+        scaleSpring.DampingRatio = 0.72f;
+        scaleSpring.Period = TimeSpan.FromMilliseconds(56);
+        rv.StartAnimation(nameof(Visual.Scale), scaleSpring);
+
+        var offsetSpring = _compositor.CreateSpringVector3Animation();
+        offsetSpring.FinalValue = new Vector3(xPx, yPx, 0f);
+        offsetSpring.DampingRatio = 0.74f;
+        offsetSpring.Period = TimeSpan.FromMilliseconds(58);
+        rv.StartAnimation(nameof(Visual.Offset), offsetSpring);
+
+        var fade = _compositor.CreateScalarKeyFrameAnimation();
+        fade.InsertKeyFrame(1f, 1f);
+        fade.Duration = TimeSpan.FromMilliseconds(210);
+        rv.StartAnimation(nameof(Visual.Opacity), fade);
+    }
+
+    private static float GetTabX(int tabIndex, float w)
+    {
+        const float btnSize = 32f;
+        const float gap = 12f;
+        const float divGap = 16f;
+        float totalW = btnSize * 5f + gap * 3f + divGap;
+        float startX = (w - totalW) * 0.5f;
+        return startX + tabIndex * (btnSize + gap) + (tabIndex == 4 ? (divGap - gap) : 0f);
+    }
+
+    private void SwitchTab(int nextTab, bool clearSearch = true)
+    {
+        float slideDir = nextTab > _activeTab ? 1f : (nextTab < _activeTab ? -1f : 0f);
+        if (clearSearch)
+            _searchQuery = string.Empty;
+        _activeTab = nextTab;
+        _scrollOffset = 0f;
+        _targetScrollOffset = 0f;
+        _tileHover.Clear();
+        _hoveredAppIndex = -1;
+        RebuildDisplayedApps();
+        TriggerContentTransition(slideDir);
+        Redraw();
+    }
+
+    private void TriggerContentTransition(float slideDir = 0f, bool soft = false)
+    {
+        _contentTransitionElapsed = 0f;
+        _contentSlideDir = slideDir;
+        _isSoftTransition = soft;
+        EnsureAnimRunning();
+    }
+
+    private void ResetCaretBlink()
+    {
+        _caretVisible = true;
+        _caretAlpha = 0.92f;
+        if (Hwnd != 0 && !_disposed)
+            HostWin32.SetTimer(Hwnd, CaretTimerId, 520, 0);
+    }
+
+    private void EnsureAnimRunning()
+    {
+        if (_disposed) return;
+        if (_animActive) return;
+        _lastAnimTicks = Stopwatch.GetTimestamp();
+        _animActive = true;
+        _vsyncWake.Set();
+    }
+
+    private void VsyncLoop()
+    {
+        while (!_disposed)
+        {
+            if (!_animActive)
+            {
+                try { _vsyncWake.WaitOne(); }
+                catch (ObjectDisposedException) { break; }
+                if (_disposed) break;
+            }
+
+            int hr = HostWin32.DwmFlush();
+            if (hr != 0)
+                Thread.Sleep(6);
+
+            if (_disposed || !_animActive)
+                continue;
+
+            if (Interlocked.CompareExchange(ref _vsyncPending, 1, 0) == 0 && Hwnd != 0)
+                HostWin32.PostMessageW(Hwnd, HostWin32.WM_APP_VSYNC_TICK, 0, 0);
+        }
+    }
+
+    private void StepAnimations()
+    {
+        if (_disposed) return;
+
+        long now = Stopwatch.GetTimestamp();
+        float dt = (float)((now - _lastAnimTicks) / (double)Stopwatch.Frequency);
+        _lastAnimTicks = now;
+        dt = Math.Clamp(dt, 0.001f, 0.05f);
+
+        bool stillMoving = false;
+        bool searching = !string.IsNullOrWhiteSpace(_searchQuery);
+
+        // 1. Staggered content cascade entrance
+        if (_contentTransitionElapsed < 0.56f)
+        {
+            _contentTransitionElapsed = MathF.Min(0.56f, _contentTransitionElapsed + dt);
+            if (_contentTransitionElapsed < 0.56f)
+                stillMoving = true;
+        }
+
+        // 2. Sliding active tab indicator pill
+        float targetTabX = GetTabX(_activeTab, _cardW);
+        float tabFactor = 1f - MathF.Exp(-19f * dt);
+        _tabPillX += (targetTabX - _tabPillX) * tabFactor;
+        if (MathF.Abs(targetTabX - _tabPillX) > 0.15f)
+            stillMoving = true;
+        else
+            _tabPillX = targetTabX;
+
+        float targetTabAlpha = searching ? 0f : 1f;
+        _tabPillAlpha += (targetTabAlpha - _tabPillAlpha) * (1f - MathF.Exp(-16f * dt));
+        if (MathF.Abs(targetTabAlpha - _tabPillAlpha) > 0.008f)
+            stillMoving = true;
+        else
+            _tabPillAlpha = targetTabAlpha;
+
+        // 3. Smooth inertia scroll
+        float scrollDelta = _targetScrollOffset - _scrollOffset;
+        if (MathF.Abs(scrollDelta) > 0.12f)
+        {
+            _scrollOffset += scrollDelta * (1f - MathF.Exp(-16f * dt));
+            _scrollBarAlpha += (1f - _scrollBarAlpha) * (1f - MathF.Exp(-14f * dt));
+            stillMoving = true;
+        }
+        else
+        {
+            _scrollOffset = _targetScrollOffset;
+            float targetSb = 0.35f;
+            if (MathF.Abs(targetSb - _scrollBarAlpha) > 0.01f)
+            {
+                _scrollBarAlpha += (targetSb - _scrollBarAlpha) * (1f - MathF.Exp(-7f * dt));
+                stillMoving = true;
+            }
+            else
+            {
+                _scrollBarAlpha = targetSb;
+            }
+        }
+
+        // 4. Per-tile smooth hover spring
+        float hoverFactor = 1f - MathF.Exp(-21f * dt);
+        if (_hoveredAppIndex >= 0 && !_tileHover.ContainsKey(_hoveredAppIndex))
+            _tileHover[_hoveredAppIndex] = 0f;
+
+        if (_tileHover.Count > 0)
+        {
+            List<int>? toRemove = null;
+            foreach (int key in _tileHover.Keys.ToList())
+            {
+                float target = key == _hoveredAppIndex ? 1f : 0f;
+                float val = _tileHover[key];
+                val += (target - val) * hoverFactor;
+                if (MathF.Abs(target - val) > 0.005f)
+                {
+                    _tileHover[key] = val;
+                    stillMoving = true;
+                }
+                else if (target == 0f)
+                {
+                    (toRemove ??= []).Add(key);
+                }
+                else
+                {
+                    _tileHover[key] = 1f;
+                }
+            }
+            if (toRemove is not null)
+            {
+                foreach (int k in toRemove)
+                    _tileHover.Remove(k);
+            }
+        }
+
+        // 5. Per-button / card smooth hover spring
+        if (_hoveredId is not null && !_btnHover.ContainsKey(_hoveredId))
+            _btnHover[_hoveredId] = 0f;
+
+        if (_btnHover.Count > 0)
+        {
+            List<string>? toRemove = null;
+            foreach (string key in _btnHover.Keys.ToList())
+            {
+                float target = key == _hoveredId ? 1f : 0f;
+                float val = _btnHover[key];
+                val += (target - val) * hoverFactor;
+                if (MathF.Abs(target - val) > 0.005f)
+                {
+                    _btnHover[key] = val;
+                    stillMoving = true;
+                }
+                else if (target == 0f)
+                {
+                    (toRemove ??= []).Add(key);
+                }
+                else
+                {
+                    _btnHover[key] = 1f;
+                }
+            }
+            if (toRemove is not null)
+            {
+                foreach (string k in toRemove)
+                    _btnHover.Remove(k);
+            }
+        }
+
+        // 6. Tactile click press squish
+        float targetPress = (_pressedAppIndex >= 0 || _pressedBtnId is not null) ? 1f : 0f;
+        if (MathF.Abs(targetPress - _pressSquish) > 0.008f)
+        {
+            _pressSquish += (targetPress - _pressSquish) * (1f - MathF.Exp(-26f * dt));
+            stillMoving = true;
+        }
+        else
+        {
+            _pressSquish = targetPress;
+        }
+
+        // 7. Smooth search caret breathing fade
+        float targetCaret = _caretVisible ? 0.92f : 0.16f;
+        if (MathF.Abs(targetCaret - _caretAlpha) > 0.01f)
+        {
+            _caretAlpha += (targetCaret - _caretAlpha) * (1f - MathF.Exp(-14f * dt));
+            stillMoving = true;
+        }
+        else
+        {
+            _caretAlpha = targetCaret;
+        }
+
+        if (!stillMoving)
+            _animActive = false;
+
+        Redraw();
+    }
+
+    private float GetTileHover(int idx) => _tileHover.TryGetValue(idx, out float v) ? v : (idx == _hoveredAppIndex ? 1f : 0f);
+    private float GetBtnHover(string id) => _btnHover.TryGetValue(id, out float v) ? v : (id == _hoveredId ? 1f : 0f);
+
+    private static float EaseOutCubic(float t)
+    {
+        float inv = 1f - t;
+        return 1f - inv * inv * inv;
+    }
+
+    private static float EaseOutBack(float t)
+    {
+        const float c1 = 1.25f;
+        const float c3 = c1 + 1f;
+        float tm1 = t - 1f;
+        return 1f + c3 * tm1 * tm1 * tm1 + c1 * tm1 * tm1;
+    }
+
+    private void ComputeItemCascade(int visualIndex, out float alpha, out float scale, out float dx, out float dy)
+    {
+        float delay = MathF.Min(visualIndex, 14) * (_isSoftTransition ? 0.010f : 0.015f);
+        float dur = _isSoftTransition ? 0.16f : 0.24f;
+        float t = Math.Clamp((_contentTransitionElapsed - delay) / dur, 0f, 1f);
+        float ease = EaseOutCubic(t);
+        if (_isSoftTransition)
+        {
+            alpha = 0.45f + 0.55f * ease;
+            scale = 0.94f + 0.06f * EaseOutBack(t);
+            dy = (1f - ease) * 5f;
+            dx = 0f;
+        }
+        else
+        {
+            alpha = ease;
+            scale = 0.87f + 0.13f * EaseOutBack(t);
+            dy = (1f - ease) * 11f;
+            dx = (1f - ease) * _contentSlideDir * 14f;
+        }
+    }
+
+    private static Color4 WithAlpha(Color4 c, float mult) => new(c.R, c.G, c.B, c.A * mult);
 
     private void SeedFavoritesIfNeeded()
     {
@@ -296,6 +632,7 @@ internal sealed class GlassStartMenuWindow : IDisposable
         int rows = (int)Math.Ceiling(_displayedItems.Count / (float)_cols);
         float contentH = rows * CellH + 8f;
         _maxScroll = MathF.Max(0f, contentH - viewH);
+        _targetScrollOffset = Math.Clamp(_targetScrollOffset, 0f, _maxScroll);
         _scrollOffset = Math.Clamp(_scrollOffset, 0f, _maxScroll);
     }
 
@@ -365,9 +702,9 @@ internal sealed class GlassStartMenuWindow : IDisposable
                 2.0f);
         }
 
-        // Teal/sky-blue vertical caret bar (signature detail from Image 1 & 2!)
+        // Teal/sky-blue vertical caret bar with smooth breathing fade
         float caretX = pillRect.X + 46f;
-        using (var caretBrush = dc.CreateSolidColorBrush(new Color4(0.18f, 0.56f, 0.66f, 0.90f)))
+        using (var caretBrush = dc.CreateSolidColorBrush(new Color4(0.18f, 0.56f, 0.66f, _caretAlpha)))
             dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(caretX, cy - 11.5f, 2.0f, 23f), 1.0f, 1.0f), caretBrush);
 
         float textX = caretX + 7f;
@@ -395,17 +732,10 @@ internal sealed class GlassStartMenuWindow : IDisposable
             : $"{_favoritesStore.Items.Count} favoris";
         float chipW = 74f;
         var chipRect = new RectangleF(pillRect.Right - chipW - 44f, cy - 12f, chipW, 24f);
-        _btnHits.Add(("pill_chip", chipRect, () =>
-        {
-            _searchQuery = string.Empty;
-            _activeTab = _activeTab == 0 ? 1 : 0;
-            _scrollOffset = 0;
-            RebuildDisplayedApps();
-            Redraw();
-        }));
+        _btnHits.Add(("pill_chip", chipRect, () => SwitchTab(_activeTab == 0 ? 1 : 0, clearSearch: true)));
 
-        bool chipHov = _hoveredId == "pill_chip";
-        using (var cbg = dc.CreateSolidColorBrush(new Color4(0.75f, 0.86f, 0.96f, chipHov ? 0.95f : 0.72f)))
+        float chipHov = GetBtnHover("pill_chip");
+        using (var cbg = dc.CreateSolidColorBrush(new Color4(0.75f, 0.86f, 0.96f, 0.72f + chipHov * 0.24f)))
             dc.FillRoundedRectangle(new RoundedRectangle(chipRect, 9f, 9f), cbg);
         using (var ctxt = dc.CreateSolidColorBrush(new Color4(0.08f, 0.44f, 0.76f, 0.98f)))
         {
@@ -415,11 +745,11 @@ internal sealed class GlassStartMenuWindow : IDisposable
 
         // Far-right minimalist '+' (browse/add favorite) or '×' (clear search) button inside the white pill
         var plusRect = new RectangleF(pillRect.Right - 36f, cy - 14f, 28f, 28f);
-        bool plusHov = _hoveredId == "pill_plus";
-        if (plusHov)
+        float plusHov = GetBtnHover("pill_plus");
+        if (plusHov > 0.01f)
         {
-            using var pHov = dc.CreateSolidColorBrush(new Color4(0f, 0f, 0f, 0.08f));
-            dc.FillEllipse(new Ellipse(new Vector2(plusRect.X + 14f, plusRect.Y + 14f), 13f, 13f), pHov);
+            using var pHov = dc.CreateSolidColorBrush(new Color4(0f, 0f, 0f, 0.09f * plusHov));
+            dc.FillEllipse(new Ellipse(new Vector2(plusRect.X + 14f, plusRect.Y + 14f), 11.5f + plusHov * 2.0f, 11.5f + plusHov * 2.0f), pHov);
         }
 
         using var plusBrush = dc.CreateSolidColorBrush(new Color4(0.32f, 0.35f, 0.40f, 0.92f));
@@ -428,42 +758,57 @@ internal sealed class GlassStartMenuWindow : IDisposable
 
         if (searching)
         {
-            _btnHits.Add(("pill_plus", plusRect, () => { _searchQuery = string.Empty; _scrollOffset = 0; RebuildDisplayedApps(); Redraw(); }));
+            _btnHits.Add(("pill_plus", plusRect, () =>
+            {
+                _searchQuery = string.Empty;
+                _scrollOffset = 0f;
+                _targetScrollOffset = 0f;
+                _tileHover.Clear();
+                RebuildDisplayedApps();
+                TriggerContentTransition(0f);
+                Redraw();
+            }));
             dc.DrawLine(new Vector2(px - 4.8f, py - 4.8f), new Vector2(px + 4.8f, py + 4.8f), plusBrush, 1.6f);
             dc.DrawLine(new Vector2(px + 4.8f, py - 4.8f), new Vector2(px - 4.8f, py + 4.8f), plusBrush, 1.6f);
         }
         else
         {
-            _btnHits.Add(("pill_plus", plusRect, () =>
-            {
-                _activeTab = 1;
-                _scrollOffset = 0;
-                RebuildDisplayedApps();
-                Redraw();
-            }));
+            _btnHits.Add(("pill_plus", plusRect, () => SwitchTab(1, clearSearch: true)));
             dc.DrawLine(new Vector2(px - 5.5f, py), new Vector2(px + 5.5f, py), plusBrush, 1.65f);
             dc.DrawLine(new Vector2(px, py - 5.5f), new Vector2(px, py + 5.5f), plusBrush, 1.65f);
         }
     }
 
     /// <summary>
-    /// Centered minimalist outlined white icon bar right beneath the search pill (exact Image 2 design!).
+    /// Centered minimalist outlined white icon bar right beneath the search pill with a 144Hz gliding glass indicator!
     /// [★ Favoris] [⊞ Toutes] [📁 Dossiers] [⚙ Système]  |  [⏻ Alimentation]
     /// </summary>
     private void DrawCenteredModeIconRow(ID2D1DeviceContext dc, float w, bool dark, Color4 primary, Color4 secondary, bool searching)
     {
         const float btnSize = 32f;
-        const float gap = 12f;
         const float divGap = 16f;
-        float totalW = btnSize * 5f + gap * 3f + divGap;
-        float startX = (w - totalW) * 0.5f;
+
+        // Gliding active tab glass pill indicator
+        if (_tabPillAlpha > 0.01f)
+        {
+            var pillRect = new RectangleF(_tabPillX, TabRowY, btnSize, btnSize);
+            using var pillBg = dc.CreateSolidColorBrush(dark
+                ? new Color4(1f, 1f, 1f, 0.16f * _tabPillAlpha)
+                : new Color4(0f, 0f, 0f, 0.11f * _tabPillAlpha));
+            using var pillRim = dc.CreateSolidColorBrush(dark
+                ? new Color4(1f, 1f, 1f, 0.24f * _tabPillAlpha)
+                : new Color4(0f, 0f, 0f, 0.10f * _tabPillAlpha));
+            var rr = new RoundedRectangle(pillRect, 9f, 9f);
+            dc.FillRoundedRectangle(rr, pillBg);
+            dc.DrawRoundedRectangle(rr, pillRim, 0.8f);
+        }
 
         for (int i = 0; i < 5; i++)
         {
             int tabIdx = i;
-            float x = startX + i * (btnSize + gap) + (i == 4 ? (divGap - gap) : 0f);
+            float x = GetTabX(i, w);
 
-            // Subtle vertical hairline before the Power icon (matching Image 2's divider!)
+            // Subtle vertical hairline before the Power icon
             if (i == 4)
             {
                 float divX = x - divGap * 0.5f;
@@ -473,27 +818,21 @@ internal sealed class GlassStartMenuWindow : IDisposable
 
             var rect = new RectangleF(x, TabRowY, btnSize, btnSize);
             string id = $"mode_{i}";
-            _btnHits.Add((id, rect, () =>
-            {
-                _searchQuery = string.Empty;
-                _activeTab = tabIdx;
-                _scrollOffset = 0;
-                RebuildDisplayedApps();
-                Redraw();
-            }));
+            _btnHits.Add((id, rect, () => SwitchTab(tabIdx, clearSearch: true)));
 
             bool active = !searching && _activeTab == i;
-            bool hovered = _hoveredId == id;
+            float hov = GetBtnHover(id);
 
-            if (active || hovered)
+            if (!active && hov > 0.01f)
             {
-                using var selBg = dc.CreateSolidColorBrush(dark
-                    ? new Color4(1f, 1f, 1f, active ? 0.15f : 0.08f)
-                    : new Color4(0f, 0f, 0f, active ? 0.10f : 0.05f));
-                dc.FillRoundedRectangle(new RoundedRectangle(rect, 9f, 9f), selBg);
+                using var hovBg = dc.CreateSolidColorBrush(dark
+                    ? new Color4(1f, 1f, 1f, 0.09f * hov)
+                    : new Color4(0f, 0f, 0f, 0.06f * hov));
+                dc.FillRoundedRectangle(new RoundedRectangle(rect, 9f, 9f), hovBg);
             }
 
-            using var iconBrush = dc.CreateSolidColorBrush(active || hovered ? primary : new Color4(primary.R, primary.G, primary.B, 0.72f));
+            float iconAlpha = active ? 1f : (0.68f + 0.32f * hov);
+            using var iconBrush = dc.CreateSolidColorBrush(new Color4(primary.R, primary.G, primary.B, primary.A * iconAlpha));
             DrawModeBarIcon(dc, i, rect.X + btnSize * 0.5f, rect.Y + btnSize * 0.5f, iconBrush);
         }
     }
@@ -503,12 +842,7 @@ internal sealed class GlassStartMenuWindow : IDisposable
         float gridLeft = 26f;
         float viewH = BodyBottom - BodyTop;
 
-        using var pBrush = dc.CreateSolidColorBrush(primary);
-        using var sBrush = dc.CreateSolidColorBrush(secondary);
-        using var hoverBg = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.10f) : new Color4(0f, 0f, 0f, 0.06f));
-        using var topMatchBg = dc.CreateSolidColorBrush(new Color4(macBlue.R, macBlue.G, macBlue.B, 0.24f));
-        using var topMatchRim = dc.CreateSolidColorBrush(new Color4(macBlue.R, macBlue.G, macBlue.B, 0.55f));
-        using var favDot = dc.CreateSolidColorBrush(new Color4(0.98f, 0.74f, 0.18f, 0.96f));
+        using var sBrushBase = dc.CreateSolidColorBrush(secondary);
 
         if (_displayedItems.Count == 0)
         {
@@ -516,13 +850,16 @@ internal sealed class GlassStartMenuWindow : IDisposable
             string msg = searching
                 ? "Aucun résultat trouvé"
                 : "Aucun favori — cliquez sur « Toutes les applications » puis clic droit";
-            dc.DrawText(msg, _itemNameFont, new Vortice.Mathematics.Rect(24f, BodyTop + viewH * 0.36f, w - 48f, 24f), sBrush);
+            dc.DrawText(msg, _itemNameFont, new Vortice.Mathematics.Rect(24f, BodyTop + viewH * 0.36f, w - 48f, 24f), sBrushBase);
             return;
         }
 
         // Vertically center neatly when there's only 1 row (like Image 2's clean horizontal row!)
         int totalRows = (int)Math.Ceiling(_displayedItems.Count / (float)_cols);
         float verticalCenterOffset = totalRows == 1 ? MathF.Max(0f, (viewH - CellH) * 0.42f) : 0f;
+
+        Matrix3x2 savedTransform = dc.Transform;
+        int visibleOrder = 0;
 
         dc.PushAxisAlignedClip(new Vortice.RawRectF(14f, BodyTop, w - 12f, BodyBottom), AntialiasMode.PerPrimitive);
         try
@@ -548,37 +885,67 @@ internal sealed class GlassStartMenuWindow : IDisposable
                 if (cy >= BodyTop - 16f && cy + CellH <= BodyBottom + 16f)
                     _appHits.Add((cellRect, i));
 
-                bool hovered = _hoveredAppIndex == i;
-                bool isTopMatch = searching && i == 0;
+                ComputeItemCascade(visibleOrder++, out float itemAlpha, out float itemScale, out float slideDx, out float slideDy);
+                if (itemAlpha <= 0.01f)
+                    continue;
 
-                if (isTopMatch && !hovered)
+                float hov = GetTileHover(i);
+                bool isTopMatch = searching && i == 0;
+                float press = i == _pressedAppIndex ? _pressSquish : 0f;
+                float combinedScale = itemScale * (1f - press * 0.055f);
+
+                float centerX = cellRect.X + cellRect.Width * 0.5f;
+                float centerY = cellRect.Y + cellRect.Height * 0.5f;
+                if (MathF.Abs(combinedScale - 1f) > 0.001f || MathF.Abs(slideDx) > 0.05f || MathF.Abs(slideDy) > 0.05f)
+                {
+                    var local = Matrix3x2.CreateScale(combinedScale, combinedScale, new Vector2(centerX, centerY))
+                                * Matrix3x2.CreateTranslation(slideDx, slideDy);
+                    dc.Transform = local * savedTransform;
+                }
+                else
+                {
+                    dc.Transform = savedTransform;
+                }
+
+                if (isTopMatch)
                 {
                     var rr = new RoundedRectangle(cellRect, 14f, 14f);
-                    dc.FillRoundedRectangle(rr, topMatchBg);
-                    dc.DrawRoundedRectangle(rr, topMatchRim, 0.9f);
+                    using var topBg = dc.CreateSolidColorBrush(new Color4(macBlue.R, macBlue.G, macBlue.B, (0.22f + 0.12f * hov) * itemAlpha));
+                    using var topRim = dc.CreateSolidColorBrush(new Color4(macBlue.R, macBlue.G, macBlue.B, (0.50f + 0.25f * hov) * itemAlpha));
+                    dc.FillRoundedRectangle(rr, topBg);
+                    dc.DrawRoundedRectangle(rr, topRim, 0.95f);
                 }
-                else if (hovered)
+                else if (hov > 0.01f)
                 {
-                    dc.FillRoundedRectangle(new RoundedRectangle(cellRect, 14f, 14f), hoverBg);
+                    using var hovBg = dc.CreateSolidColorBrush(dark
+                        ? new Color4(1f, 1f, 1f, 0.11f * hov * itemAlpha)
+                        : new Color4(0f, 0f, 0f, 0.07f * hov * itemAlpha));
+                    dc.FillRoundedRectangle(new RoundedRectangle(cellRect, 14f, 14f), hovBg);
                 }
 
                 var entry = _displayedItems[i];
-                float iconSize = hovered ? 44f : 40f;
+                float iconSize = 40f + 5.5f * hov;
                 float ix = cellRect.X + (cellRect.Width - iconSize) * 0.5f;
-                float iy = cellRect.Y + (entry.IsSetting ? 6f : 8f) - (hovered ? 2.2f : 0f);
+                float iy = cellRect.Y + (entry.IsSetting ? 6f : 8f) - 3.2f * hov;
 
-                using (var sh = dc.CreateSolidColorBrush(new Color4(0f, 0f, 0f, hovered ? 0.22f : 0.12f)))
-                    dc.FillEllipse(new Ellipse(new Vector2(ix + iconSize * 0.5f, iy + iconSize + 1.5f), iconSize * 0.34f, 2.4f), sh);
+                using (var sh = dc.CreateSolidColorBrush(new Color4(0f, 0f, 0f, (0.12f + 0.12f * hov) * itemAlpha)))
+                    dc.FillEllipse(new Ellipse(new Vector2(ix + iconSize * 0.5f, iy + iconSize + 1.5f + hov * 1.4f), iconSize * (0.33f + 0.04f * hov), 2.3f + hov * 0.5f), sh);
+
+                using var pBrush = dc.CreateSolidColorBrush(WithAlpha(primary, itemAlpha));
+                using var sBrush = dc.CreateSolidColorBrush(WithAlpha(secondary, itemAlpha));
 
                 if (entry.App is not null)
                 {
                     nint hIcon = _iconService.GetIconForPath(entry.App.LaunchPath);
-                    using ID2D1Bitmap? bmp = _d2d.CreateBitmapFromHIcon(dc, hIcon);
+                    ID2D1Bitmap1? bmp = GetCachedStartIconBitmap(hIcon);
                     if (bmp is not null)
-                        dc.DrawBitmap(bmp, new Vortice.RawRectF(ix, iy, ix + iconSize, iy + iconSize), 1f, InterpolationMode.HighQualityCubic, null, null);
+                        dc.DrawBitmap(bmp, new Vortice.RawRectF(ix, iy, ix + iconSize, iy + iconSize), itemAlpha, InterpolationMode.HighQualityCubic, null, null);
 
                     if ((_activeTab == 1 || searching) && _favoritesStore.IsFavorite(entry.App.LaunchPath))
+                    {
+                        using var favDot = dc.CreateSolidColorBrush(new Color4(0.98f, 0.74f, 0.18f, 0.96f * itemAlpha));
                         dc.FillEllipse(new Ellipse(new Vector2(cellRect.Right - 10f, cellRect.Y + 10f), 2.6f, 2.6f), favDot);
+                    }
 
                     string label = entry.DisplayName.Length <= 13 ? entry.DisplayName : entry.DisplayName[..12] + "…";
                     _itemNameFont.TextAlignment = TextAlignment.Center;
@@ -587,7 +954,7 @@ internal sealed class GlassStartMenuWindow : IDisposable
                 }
                 else if (entry.Setting is not null)
                 {
-                    DrawSettingTileBadge(dc, entry.Setting.IconKind, ix, iy, iconSize, hovered);
+                    DrawSettingTileBadge(dc, entry.Setting.IconKind, ix, iy, iconSize, hov, itemAlpha);
 
                     string label = entry.DisplayName.Length <= 14 ? entry.DisplayName : entry.DisplayName[..13] + "…";
                     _itemNameFont.TextAlignment = TextAlignment.Center;
@@ -605,6 +972,7 @@ internal sealed class GlassStartMenuWindow : IDisposable
         }
         finally
         {
+            dc.Transform = savedTransform;
             dc.PopAxisAlignedClip();
         }
 
@@ -613,9 +981,22 @@ internal sealed class GlassStartMenuWindow : IDisposable
             float trackH = viewH - 12f;
             float thumbH = MathF.Max(26f, trackH * (viewH / (viewH + _maxScroll)));
             float thumbY = BodyTop + 6f + (trackH - thumbH) * (_scrollOffset / _maxScroll);
-            using var sb = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.22f) : new Color4(0f, 0f, 0f, 0.16f));
+            using var sb = dc.CreateSolidColorBrush(dark
+                ? new Color4(1f, 1f, 1f, 0.34f * _scrollBarAlpha)
+                : new Color4(0f, 0f, 0f, 0.24f * _scrollBarAlpha));
             dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(w - 10f, thumbY, 3.5f, thumbH), 1.75f, 1.75f), sb);
         }
+    }
+
+    private ID2D1Bitmap1? GetCachedStartIconBitmap(nint hIcon)
+    {
+        if (hIcon == 0) return null;
+        return _d2d.GetOrBakeTileBitmap($"start_hicon_{hIcon}", 96, (offDc, sz) =>
+        {
+            using ID2D1Bitmap? raw = _d2d.CreateBitmapFromHIcon(offDc, hIcon);
+            if (raw is not null)
+                offDc.DrawBitmap(raw, new Vortice.RawRectF(0f, 0f, sz, sz), 1f, InterpolationMode.HighQualityCubic, null, null);
+        });
     }
 
     /// <summary>
@@ -629,52 +1010,74 @@ internal sealed class GlassStartMenuWindow : IDisposable
         float startX = (w - slotW * count) * 0.5f;
         float rowY = BodyTop + MathF.Max(0f, (viewH - 96f) * 0.44f);
 
-        using var pBrush = dc.CreateSolidColorBrush(primary);
-        using var sBrush = dc.CreateSolidColorBrush(secondary);
-        using var hoverBg = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.09f) : new Color4(0f, 0f, 0f, 0.06f));
-
-        for (int i = 0; i < count; i++)
+        Matrix3x2 savedTransform = dc.Transform;
+        try
         {
-            var folder = _folders[i];
-            var rect = new RectangleF(startX + i * slotW + 4f, rowY, slotW - 8f, 94f);
-            string id = $"fld_{i}";
-            string path = folder.Path;
-            _btnHits.Add((id, rect, () =>
+            for (int i = 0; i < count; i++)
             {
-                Close();
-                try { Process.Start(new ProcessStartInfo { FileName = Directory.Exists(path) ? path : "explorer.exe", UseShellExecute = true }); } catch { }
-            }));
+                var folder = _folders[i];
+                var rect = new RectangleF(startX + i * slotW + 4f, rowY, slotW - 8f, 94f);
+                string id = $"fld_{i}";
+                string path = folder.Path;
+                _btnHits.Add((id, rect, () =>
+                {
+                    Close();
+                    try { Process.Start(new ProcessStartInfo { FileName = Directory.Exists(path) ? path : "explorer.exe", UseShellExecute = true }); } catch { }
+                }));
 
-            bool hovered = _hoveredId == id;
-            if (hovered)
-                dc.FillRoundedRectangle(new RoundedRectangle(rect, 14f, 14f), hoverBg);
+                ComputeItemCascade(i, out float alpha, out float scale, out float dx, out float dy);
+                if (alpha <= 0.01f) continue;
 
-            float fW = hovered ? 46f : 43f;
-            float fH = hovered ? 36f : 33.5f;
-            float fx = rect.X + (rect.Width - fW) * 0.5f;
-            float fy = rect.Y + 12f - (hovered ? 2f : 0f);
-            DrawMacBlueFolderIcon(dc, fx, fy, fW, fH);
+                float hov = GetBtnHover(id);
+                float press = id == _pressedBtnId ? _pressSquish : 0f;
+                float s = scale * (1f - press * 0.055f);
 
-            _itemNameFont.TextAlignment = TextAlignment.Center;
-            dc.DrawText(folder.Name, _itemNameFont, new Vortice.Mathematics.Rect(rect.X, rect.Y + 54f, rect.Width, 18f), pBrush);
+                var local = Matrix3x2.CreateScale(s, s, new Vector2(rect.X + rect.Width * 0.5f, rect.Y + rect.Height * 0.5f))
+                            * Matrix3x2.CreateTranslation(dx, dy);
+                dc.Transform = local * savedTransform;
 
-            _itemSubFont.TextAlignment = TextAlignment.Center;
-            dc.DrawText(folder.CountLabel, _itemSubFont, new Vortice.Mathematics.Rect(rect.X, rect.Y + 72f, rect.Width, 15f), sBrush);
+                if (hov > 0.01f)
+                {
+                    using var hoverBg = dc.CreateSolidColorBrush(dark
+                        ? new Color4(1f, 1f, 1f, 0.11f * hov * alpha)
+                        : new Color4(0f, 0f, 0f, 0.07f * hov * alpha));
+                    dc.FillRoundedRectangle(new RoundedRectangle(rect, 14f, 14f), hoverBg);
+                }
+
+                float fW = 43f + 4.5f * hov;
+                float fH = 33.5f + 3.5f * hov;
+                float fx = rect.X + (rect.Width - fW) * 0.5f;
+                float fy = rect.Y + 12f - 3.2f * hov;
+                DrawMacBlueFolderIcon(dc, fx, fy, fW, fH, alpha);
+
+                using var pBrush = dc.CreateSolidColorBrush(WithAlpha(primary, alpha));
+                using var sBrush = dc.CreateSolidColorBrush(WithAlpha(secondary, alpha));
+
+                _itemNameFont.TextAlignment = TextAlignment.Center;
+                dc.DrawText(folder.Name, _itemNameFont, new Vortice.Mathematics.Rect(rect.X, rect.Y + 54f, rect.Width, 18f), pBrush);
+
+                _itemSubFont.TextAlignment = TextAlignment.Center;
+                dc.DrawText(folder.CountLabel, _itemSubFont, new Vortice.Mathematics.Rect(rect.X, rect.Y + 72f, rect.Width, 15f), sBrush);
+            }
+        }
+        finally
+        {
+            dc.Transform = savedTransform;
         }
     }
 
-    private void DrawMacBlueFolderIcon(ID2D1DeviceContext dc, float x, float y, float w, float h)
+    private void DrawMacBlueFolderIcon(ID2D1DeviceContext dc, float x, float y, float w, float h, float alpha = 1f)
     {
         // Back tab (macOS sky-blue folder back)
-        using (var tabBrush = dc.CreateSolidColorBrush(new Color4(0.14f, 0.62f, 0.94f, 1f)))
+        using (var tabBrush = dc.CreateSolidColorBrush(new Color4(0.14f, 0.62f, 0.94f, alpha)))
             dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(x, y, w * 0.44f, h * 0.34f), 4.5f, 4.5f), tabBrush);
 
         // Front vibrant gradient body
         var bodyRect = new RectangleF(x, y + h * 0.15f, w, h * 0.85f);
         GradientStop[] stops =
         [
-            new GradientStop(0.0f, new Color4(0.28f, 0.78f, 1.00f, 1f)),
-            new GradientStop(1.0f, new Color4(0.02f, 0.54f, 0.92f, 1f))
+            new GradientStop(0.0f, new Color4(0.28f, 0.78f, 1.00f, alpha)),
+            new GradientStop(1.0f, new Color4(0.02f, 0.54f, 0.92f, alpha))
         ];
         using var sc = dc.CreateGradientStopCollection(stops);
         using var grad = dc.CreateLinearGradientBrush(
@@ -682,7 +1085,7 @@ internal sealed class GlassStartMenuWindow : IDisposable
         dc.FillRoundedRectangle(new RoundedRectangle(bodyRect, 5.5f, 5.5f), grad);
 
         // Subtle specular top lip
-        using var lip = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.34f));
+        using var lip = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.34f * alpha));
         dc.DrawLine(new Vector2(x + 5f, bodyRect.Top + 1.2f), new Vector2(x + w - 5f, bodyRect.Top + 1.2f), lip, 1.0f);
     }
 
@@ -721,40 +1124,65 @@ internal sealed class GlassStartMenuWindow : IDisposable
         float startX = (w - slotW * items.Length) * 0.5f;
         float rowY = BodyTop + MathF.Max(0f, (viewH - 96f) * 0.44f);
 
-        using var pBrush = dc.CreateSolidColorBrush(primary);
-        using var sBrush = dc.CreateSolidColorBrush(secondary);
-        using var whiteBrush = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.98f));
-        using var hoverBg = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.09f) : new Color4(0f, 0f, 0f, 0.06f));
-
-        for (int i = 0; i < items.Length; i++)
+        Matrix3x2 savedTransform = dc.Transform;
+        try
         {
-            var it = items[i];
-            var rect = new RectangleF(startX + i * slotW + 5f, rowY, slotW - 10f, 94f);
-            _btnHits.Add((it.Id, rect, it.OnClick));
-            bool hov = _hoveredId == it.Id;
+            for (int i = 0; i < items.Length; i++)
+            {
+                var it = items[i];
+                var rect = new RectangleF(startX + i * slotW + 5f, rowY, slotW - 10f, 94f);
+                _btnHits.Add((it.Id, rect, it.OnClick));
 
-            if (hov)
-                dc.FillRoundedRectangle(new RoundedRectangle(rect, 14f, 14f), hoverBg);
+                ComputeItemCascade(i, out float alpha, out float scale, out float dx, out float dy);
+                if (alpha <= 0.01f) continue;
 
-            float bSize = hov ? 44f : 40f;
-            var badge = new RectangleF(rect.X + (rect.Width - bSize) * 0.5f, rect.Y + 8f - (hov ? 2f : 0f), bSize, bSize);
-            using (var bBg = dc.CreateSolidColorBrush(new Color4(it.Accent.R, it.Accent.G, it.Accent.B, hov ? 0.96f : 0.84f)))
-                dc.FillRoundedRectangle(new RoundedRectangle(badge, 12f, 12f), bBg);
-            using (var bRim = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.28f)))
-                dc.DrawRoundedRectangle(new RoundedRectangle(badge, 12f, 12f), bRim, 0.8f);
+                float hov = GetBtnHover(it.Id);
+                float press = it.Id == _pressedBtnId ? _pressSquish : 0f;
+                float s = scale * (1f - press * 0.055f);
 
-            DrawCenterGlyph(dc, it.IconKind, badge.X + bSize * 0.5f, badge.Y + bSize * 0.5f, whiteBrush);
+                var local = Matrix3x2.CreateScale(s, s, new Vector2(rect.X + rect.Width * 0.5f, rect.Y + rect.Height * 0.5f))
+                            * Matrix3x2.CreateTranslation(dx, dy);
+                dc.Transform = local * savedTransform;
 
-            _itemNameFont.TextAlignment = TextAlignment.Center;
-            dc.DrawText(it.Title, _itemNameFont, new Vortice.Mathematics.Rect(rect.X, rect.Y + 54f, rect.Width, 18f), pBrush);
+                if (hov > 0.01f)
+                {
+                    using var hoverBg = dc.CreateSolidColorBrush(dark
+                        ? new Color4(1f, 1f, 1f, 0.11f * hov * alpha)
+                        : new Color4(0f, 0f, 0f, 0.07f * hov * alpha));
+                    dc.FillRoundedRectangle(new RoundedRectangle(rect, 14f, 14f), hoverBg);
+                }
 
-            _itemSubFont.TextAlignment = TextAlignment.Center;
-            dc.DrawText(it.Sub, _itemSubFont, new Vortice.Mathematics.Rect(rect.X, rect.Y + 72f, rect.Width, 15f), sBrush);
+                float bSize = 40f + 5.0f * hov;
+                var badge = new RectangleF(rect.X + (rect.Width - bSize) * 0.5f, rect.Y + 8f - 3.0f * hov, bSize, bSize);
+                using (var sh = dc.CreateSolidColorBrush(new Color4(0f, 0f, 0f, (0.12f + 0.12f * hov) * alpha)))
+                    dc.FillEllipse(new Ellipse(new Vector2(badge.X + bSize * 0.5f, badge.Bottom + 1.5f + hov), bSize * 0.34f, 2.2f), sh);
+
+                using (var bBg = dc.CreateSolidColorBrush(new Color4(it.Accent.R, it.Accent.G, it.Accent.B, (0.84f + 0.14f * hov) * alpha)))
+                    dc.FillRoundedRectangle(new RoundedRectangle(badge, 12f, 12f), bBg);
+                using (var bRim = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, (0.28f + 0.16f * hov) * alpha)))
+                    dc.DrawRoundedRectangle(new RoundedRectangle(badge, 12f, 12f), bRim, 0.85f);
+
+                using var whiteBrush = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.98f * alpha));
+                DrawCenterGlyph(dc, it.IconKind, badge.X + bSize * 0.5f, badge.Y + bSize * 0.5f, whiteBrush);
+
+                using var pBrush = dc.CreateSolidColorBrush(WithAlpha(primary, alpha));
+                using var sBrush = dc.CreateSolidColorBrush(WithAlpha(secondary, alpha));
+
+                _itemNameFont.TextAlignment = TextAlignment.Center;
+                dc.DrawText(it.Title, _itemNameFont, new Vortice.Mathematics.Rect(rect.X, rect.Y + 54f, rect.Width, 18f), pBrush);
+
+                _itemSubFont.TextAlignment = TextAlignment.Center;
+                dc.DrawText(it.Sub, _itemSubFont, new Vortice.Mathematics.Rect(rect.X, rect.Y + 72f, rect.Width, 15f), sBrush);
+            }
+        }
+        finally
+        {
+            dc.Transform = savedTransform;
         }
     }
 
     /// <summary>
-    /// Centered translucent frosted bottom pill button (exact replica of "Choose Folder" in Image 2!).
+    /// Centered translucent frosted bottom pill button with smooth 144Hz hover glow & tactile press!
     /// </summary>
     private void DrawCenteredBottomPill(ID2D1DeviceContext dc, float w, bool dark, Color4 primary, bool searching)
     {
@@ -764,17 +1192,26 @@ internal sealed class GlassStartMenuWindow : IDisposable
         if (searching)
         {
             label = "Effacer la recherche";
-            onClick = () => { _searchQuery = string.Empty; _scrollOffset = 0; RebuildDisplayedApps(); Redraw(); };
+            onClick = () =>
+            {
+                _searchQuery = string.Empty;
+                _scrollOffset = 0f;
+                _targetScrollOffset = 0f;
+                _tileHover.Clear();
+                RebuildDisplayedApps();
+                TriggerContentTransition(0f);
+                Redraw();
+            };
         }
         else if (_activeTab == 0)
         {
             label = "Toutes les applications";
-            onClick = () => { _activeTab = 1; _scrollOffset = 0; RebuildDisplayedApps(); Redraw(); };
+            onClick = () => SwitchTab(1, clearSearch: true);
         }
         else if (_activeTab == 1)
         {
             label = "Retour aux Favoris";
-            onClick = () => { _activeTab = 0; _scrollOffset = 0; RebuildDisplayedApps(); Redraw(); };
+            onClick = () => SwitchTab(0, clearSearch: true);
         }
         else if (_activeTab == 2)
         {
@@ -791,24 +1228,38 @@ internal sealed class GlassStartMenuWindow : IDisposable
         var rect = new RectangleF((w - pillW) * 0.5f, BottomPillY, pillW, BottomPillH);
         _btnHits.Add(("bottom_pill", rect, onClick));
 
-        bool hov = _hoveredId == "bottom_pill";
-        Color4 bgCol = dark
-            ? new Color4(1f, 1f, 1f, hov ? 0.22f : 0.12f)
-            : new Color4(0f, 0f, 0f, hov ? 0.14f : 0.08f);
-        Color4 rimCol = dark
-            ? new Color4(1f, 1f, 1f, hov ? 0.26f : 0.14f)
-            : new Color4(0f, 0f, 0f, 0.08f);
+        float hov = GetBtnHover("bottom_pill");
+        float press = _pressedBtnId == "bottom_pill" ? _pressSquish : 0f;
+        float s = 1f + 0.025f * hov - 0.045f * press;
 
-        using var bg = dc.CreateSolidColorBrush(bgCol);
-        using var rim = dc.CreateSolidColorBrush(rimCol);
-        using var txt = dc.CreateSolidColorBrush(primary);
+        Matrix3x2 savedTransform = dc.Transform;
+        if (MathF.Abs(s - 1f) > 0.001f)
+            dc.Transform = Matrix3x2.CreateScale(s, s, new Vector2(rect.X + rect.Width * 0.5f, rect.Y + rect.Height * 0.5f)) * savedTransform;
 
-        var rr = new RoundedRectangle(rect, 10f, 10f);
-        dc.FillRoundedRectangle(rr, bg);
-        dc.DrawRoundedRectangle(rr, rim, 0.8f);
+        try
+        {
+            Color4 bgCol = dark
+                ? new Color4(1f, 1f, 1f, 0.12f + 0.11f * hov)
+                : new Color4(0f, 0f, 0f, 0.08f + 0.07f * hov);
+            Color4 rimCol = dark
+                ? new Color4(1f, 1f, 1f, 0.14f + 0.14f * hov)
+                : new Color4(0f, 0f, 0f, 0.08f + 0.06f * hov);
 
-        _pillBtnFont.TextAlignment = TextAlignment.Center;
-        dc.DrawText(label, _pillBtnFont, new Vortice.Mathematics.Rect(rect.X, rect.Y, rect.Width, rect.Height), txt);
+            using var bg = dc.CreateSolidColorBrush(bgCol);
+            using var rim = dc.CreateSolidColorBrush(rimCol);
+            using var txt = dc.CreateSolidColorBrush(primary);
+
+            var rr = new RoundedRectangle(rect, 10f, 10f);
+            dc.FillRoundedRectangle(rr, bg);
+            dc.DrawRoundedRectangle(rr, rim, 0.8f);
+
+            _pillBtnFont.TextAlignment = TextAlignment.Center;
+            dc.DrawText(label, _pillBtnFont, new Vortice.Mathematics.Rect(rect.X, rect.Y, rect.Width, rect.Height), txt);
+        }
+        finally
+        {
+            dc.Transform = savedTransform;
+        }
     }
 
     private static void DrawModeBarIcon(ID2D1DeviceContext dc, int idx, float cx, float cy, ID2D1Brush brush)
@@ -895,7 +1346,7 @@ internal sealed class GlassStartMenuWindow : IDisposable
         }
     }
 
-    private static void DrawSettingTileBadge(ID2D1DeviceContext dc, SettingIconKind kind, float x, float y, float size, bool hovered)
+    private static void DrawSettingTileBadge(ID2D1DeviceContext dc, SettingIconKind kind, float x, float y, float size, float hover, float alpha = 1f)
     {
         (Color4 topCol, Color4 botCol) = kind switch
         {
@@ -929,8 +1380,8 @@ internal sealed class GlassStartMenuWindow : IDisposable
 
         GradientStop[] stops =
         [
-            new GradientStop(0.0f, topCol),
-            new GradientStop(1.0f, botCol)
+            new GradientStop(0.0f, WithAlpha(topCol, alpha)),
+            new GradientStop(1.0f, WithAlpha(botCol, alpha))
         ];
         using (var sc = dc.CreateGradientStopCollection(stops))
         using (var grad = dc.CreateLinearGradientBrush(
@@ -939,10 +1390,10 @@ internal sealed class GlassStartMenuWindow : IDisposable
             dc.FillRoundedRectangle(new RoundedRectangle(rect, radius, radius), grad);
         }
 
-        using (var rim = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, hovered ? 0.42f : 0.26f)))
+        using (var rim = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, (0.26f + 0.18f * hover) * alpha)))
             dc.DrawRoundedRectangle(new RoundedRectangle(rect, radius, radius), rim, 0.85f);
 
-        using var white = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.96f));
+        using var white = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.96f * alpha));
         float cx = x + size * 0.5f;
         float cy = y + size * 0.5f;
         DrawSettingGlyph(dc, kind, cx, cy, white);
@@ -1110,6 +1561,16 @@ internal sealed class GlassStartMenuWindow : IDisposable
                     Close();
                 return 0;
 
+            case HostWin32.WM_APP_VSYNC_TICK:
+                Volatile.Write(ref _vsyncPending, 0);
+                StepAnimations();
+                return 0;
+
+            case HostWin32.WM_TIMER when (nuint)wParam == CaretTimerId:
+                _caretVisible = !_caretVisible;
+                EnsureAnimRunning();
+                return 0;
+
             case HostWin32.WM_KEYDOWN:
                 int vk = (int)wParam;
                 if (vk == HostWin32.VK_ESCAPE)
@@ -1117,16 +1578,18 @@ internal sealed class GlassStartMenuWindow : IDisposable
                     if (!string.IsNullOrEmpty(_searchQuery))
                     {
                         _searchQuery = string.Empty;
-                        _scrollOffset = 0;
+                        _scrollOffset = 0f;
+                        _targetScrollOffset = 0f;
+                        _tileHover.Clear();
+                        ResetCaretBlink();
                         RebuildDisplayedApps();
+                        TriggerContentTransition(0f);
                         Redraw();
                     }
                     else if (_activeTab != 0)
                     {
-                        _activeTab = 0;
-                        _scrollOffset = 0;
-                        RebuildDisplayedApps();
-                        Redraw();
+                        ResetCaretBlink();
+                        SwitchTab(0, clearSearch: true);
                     }
                     else
                     {
@@ -1137,8 +1600,12 @@ internal sealed class GlassStartMenuWindow : IDisposable
                 if (vk == HostWin32.VK_BACK && _searchQuery.Length > 0)
                 {
                     _searchQuery = _searchQuery[..^1];
-                    _scrollOffset = 0;
+                    _scrollOffset = 0f;
+                    _targetScrollOffset = 0f;
+                    _tileHover.Clear();
+                    ResetCaretBlink();
                     RebuildDisplayedApps();
+                    TriggerContentTransition(0f, soft: true);
                     Redraw();
                     return 0;
                 }
@@ -1155,8 +1622,12 @@ internal sealed class GlassStartMenuWindow : IDisposable
                 if (!char.IsControl(ch) && _searchQuery.Length < 44)
                 {
                     _searchQuery += ch;
-                    _scrollOffset = 0;
+                    _scrollOffset = 0f;
+                    _targetScrollOffset = 0f;
+                    _tileHover.Clear();
+                    ResetCaretBlink();
                     RebuildDisplayedApps();
+                    TriggerContentTransition(0f, soft: true);
                     Redraw();
                 }
                 return 0;
@@ -1165,8 +1636,8 @@ internal sealed class GlassStartMenuWindow : IDisposable
                 short delta = (short)((wParam >> 16) & 0xFFFF);
                 if (_maxScroll > 0f && (!string.IsNullOrWhiteSpace(_searchQuery) || _activeTab is 0 or 1))
                 {
-                    _scrollOffset = Math.Clamp(_scrollOffset - (delta > 0 ? 54f : -54f), 0f, _maxScroll);
-                    Redraw();
+                    _targetScrollOffset = Math.Clamp(_targetScrollOffset - (delta > 0 ? 78f : -78f), 0f, _maxScroll);
+                    EnsureAnimRunning();
                 }
                 return 0;
 
@@ -1187,15 +1658,27 @@ internal sealed class GlassStartMenuWindow : IDisposable
 
             case HostWin32.WM_MOUSELEAVE:
                 _trackingLeave = false;
-                if (_hoveredId is not null || _hoveredAppIndex != -1)
+                if (_hoveredId is not null || _hoveredAppIndex != -1 || _pressedAppIndex != -1 || _pressedBtnId is not null)
                 {
                     _hoveredId = null;
                     _hoveredAppIndex = -1;
-                    Redraw();
+                    _pressedAppIndex = -1;
+                    _pressedBtnId = null;
+                    EnsureAnimRunning();
                 }
                 return 0;
 
+            case HostWin32.WM_LBUTTONDOWN:
+                UpdateHover((short)(lParam & 0xFFFF), (short)((lParam >> 16) & 0xFFFF));
+                _pressedBtnId = _hoveredId;
+                _pressedAppIndex = _hoveredAppIndex;
+                EnsureAnimRunning();
+                return 0;
+
             case HostWin32.WM_LBUTTONUP:
+                _pressedBtnId = null;
+                _pressedAppIndex = -1;
+                EnsureAnimRunning();
                 HandleLeftClick((short)(lParam & 0xFFFF), (short)((lParam >> 16) & 0xFFFF));
                 return 0;
 
@@ -1239,7 +1722,7 @@ internal sealed class GlassStartMenuWindow : IDisposable
         {
             _hoveredId = nextBtn;
             _hoveredAppIndex = nextApp;
-            Redraw();
+            EnsureAnimRunning();
         }
     }
 
@@ -1294,7 +1777,10 @@ internal sealed class GlassStartMenuWindow : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        _animActive = false;
+        _vsyncWake.Set();
 
+        HostWin32.KillTimer(Hwnd, CaretTimerId);
         _card.Dispose();
         _rootVisual.Dispose();
         _target.Dispose();
@@ -1304,5 +1790,6 @@ internal sealed class GlassStartMenuWindow : IDisposable
         _itemSubFont.Dispose();
         _pillBtnFont.Dispose();
         HostWin32.DestroyWindow(Hwnd);
+        _vsyncWake.Dispose();
     }
 }
