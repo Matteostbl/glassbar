@@ -51,4 +51,5 @@ public sealed record DockAppItem
     public required bool IsActive { get; init; }
     public required bool IsMinimized { get; init; }
     public nint RunningHwnd { get; init; }
+    public IReadOnlyList<TrackedWindow> OpenWindows { get; init; } = [];
 }

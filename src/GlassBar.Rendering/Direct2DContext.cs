@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
 using Vortice.Direct2D1;
 using Vortice.Direct3D;
 using Vortice.Direct3D11;
@@ -297,6 +298,83 @@ public sealed class Direct2DContext : IDisposable
 
     public static Color4 ToColor4(GlassBar.Core.DesignSystem.RgbaColor c) =>
         new(c.Rf, c.Gf, c.Bf, c.Af);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT { public int Left, Top, Right, Bottom; }
+
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(nint hwnd, out RECT rect);
+    [DllImport("user32.dll")] private static extern bool IsIconic(nint hwnd);
+    [DllImport("user32.dll")] private static extern bool PrintWindow(nint hwnd, nint hdcBlt, uint nFlags);
+    [DllImport("user32.dll")] private static extern nint GetDC(nint hwnd);
+    [DllImport("user32.dll")] private static extern int ReleaseDC(nint hwnd, nint hdc);
+    [DllImport("gdi32.dll")] private static extern nint CreateCompatibleDC(nint hdc);
+    [DllImport("gdi32.dll")] private static extern bool DeleteDC(nint hdc);
+    [DllImport("gdi32.dll")] private static extern nint CreateCompatibleBitmap(nint hdc, int w, int h);
+    [DllImport("gdi32.dll")] private static extern nint SelectObject(nint hdc, nint hObj);
+    [DllImport("gdi32.dll")] private static extern bool DeleteObject(nint hObj);
+
+    private const uint PW_RENDERFULLCONTENT = 0x00000002;
+
+    /// <summary>
+    /// Captures a crisp live preview bitmap of a non-minimized window via Win32 PrintWindow(PW_RENDERFULLCONTENT)
+    /// into a GPU Direct2D bitmap (returns null if minimized or protected).
+    /// </summary>
+    public ID2D1Bitmap? CaptureWindowPreviewBitmap(ID2D1DeviceContext dc, nint targetHwnd)
+    {
+        if (targetHwnd == 0 || IsIconic(targetHwnd))
+            return null;
+
+        if (!GetWindowRect(targetHwnd, out RECT r))
+            return null;
+
+        int w = r.Right - r.Left;
+        int h = r.Bottom - r.Top;
+        if (w < 32 || h < 32 || w > 6000 || h > 6000)
+            return null;
+
+        nint screenDc = GetDC(0);
+        if (screenDc == 0) return null;
+
+        nint memDc = 0;
+        nint hBmp = 0;
+        nint oldObj = 0;
+        try
+        {
+            memDc = CreateCompatibleDC(screenDc);
+            hBmp = CreateCompatibleBitmap(screenDc, w, h);
+            if (memDc == 0 || hBmp == 0) return null;
+
+            oldObj = SelectObject(memDc, hBmp);
+            bool ok = PrintWindow(targetHwnd, memDc, PW_RENDERFULLCONTENT);
+            SelectObject(memDc, oldObj);
+            oldObj = 0;
+
+            if (!ok) return null;
+
+            using IWICBitmap wicBmp = WicFactory.CreateBitmapFromHBITMAP(hBmp, 0, BitmapAlphaChannelOption.IgnoreAlpha);
+            using IWICFormatConverter conv = WicFactory.CreateFormatConverter();
+            conv.Initialize(
+                wicBmp,
+                PixelFormat.Format32bppPBGRA,
+                BitmapDitherType.None,
+                null,
+                0.0,
+                BitmapPaletteType.Custom);
+
+            return dc.CreateBitmapFromWicBitmap(conv);
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            if (oldObj != 0 && memDc != 0) SelectObject(memDc, oldObj);
+            if (hBmp != 0) DeleteObject(hBmp);
+            if (memDc != 0) DeleteDC(memDc);
+            ReleaseDC(0, screenDc);
+        }
+    }
 
     public static Windows.UI.Color ToWinColor(GlassBar.Core.DesignSystem.RgbaColor c) =>
         Windows.UI.Color.FromArgb(c.A, c.R, c.G, c.B);

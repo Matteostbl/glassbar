@@ -350,6 +350,16 @@ public sealed class WindowTracker : IDisposable
         return 0;
     }
 
+    public static void FocusWindow(nint hwnd)
+    {
+        if (!NativeWin32.IsWindow(hwnd))
+            return;
+
+        if (NativeWin32.IsIconic(hwnd))
+            NativeWin32.ShowWindow(hwnd, NativeWin32.SW_RESTORE);
+        NativeWin32.SetForegroundWindow(hwnd);
+    }
+
     public static void ActivateOrToggleMinimize(nint hwnd)
     {
         if (!NativeWin32.IsWindow(hwnd))

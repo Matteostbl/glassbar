@@ -51,6 +51,7 @@ internal static class Program
     private static GlassNetworkWindow? _networkWindow;
     private static GlassBackgroundAppsWindow? _bgAppsWindow;
     private static GlassCalendarWindow? _clockCalendarWindow;
+    private static GlassWindowPickerWindow? _windowPicker;
     private static GlassNotificationToast? _activeToast;
     private static GlassSettingsWindow? _settingsWindow;
     private static readonly HashSet<string> NotifiedEventKeys = new(StringComparer.OrdinalIgnoreCase);
@@ -420,6 +421,7 @@ internal static class Program
                 onSectionOrderCommitted: () => Settings.Save(),
                 onShowClockCalendar: ShowClockCalendarFlyout,
                 onOpenSettings: OpenSettingsWindow,
+                onShowWindowPicker: ShowWindowPicker,
                 onMediaPlayPause: () => _mediaProvider?.TogglePlayPause(),
                 onMediaSkip: next =>
                 {
@@ -583,10 +585,11 @@ internal static class Program
             var pin = _pinnedStore.Items[i];
             if (pin.ExecutablePath.Equals("glassbar://settings", StringComparison.OrdinalIgnoreCase))
             {
-                TrackedWindow? winSettings = openWindows.FirstOrDefault(w =>
+                var winSettingsList = openWindows.Where(w =>
                     w.ProcessName.Equals("ApplicationFrameHost", StringComparison.OrdinalIgnoreCase) &&
                     (w.Title.Equals("Paramètres", StringComparison.OrdinalIgnoreCase) ||
-                     w.Title.Equals("Settings", StringComparison.OrdinalIgnoreCase)));
+                     w.Title.Equals("Settings", StringComparison.OrdinalIgnoreCase))).ToList();
+                var winSettings = winSettingsList.FirstOrDefault(w => w.IsActive) ?? winSettingsList.FirstOrDefault();
 
                 if (winSettings is not null)
                     consumedIdentityKeys.Add(GetWindowIdentityKey(winSettings));
@@ -603,12 +606,16 @@ internal static class Program
                     IsRunning = winSettings is not null,
                     IsActive = winSettings?.IsActive ?? false,
                     IsMinimized = winSettings?.IsMinimized ?? false,
-                    RunningHwnd = winSettings?.Hwnd ?? 0
+                    RunningHwnd = winSettings?.Hwnd ?? 0,
+                    OpenWindows = winSettingsList
                 });
                 continue;
             }
 
             var match = pinMatches[i];
+            IReadOnlyList<TrackedWindow> groupWins = match is not null
+                ? openWindows.Where(w => string.Equals(GetWindowIdentityKey(w), GetWindowIdentityKey(match), StringComparison.OrdinalIgnoreCase)).ToList()
+                : [];
 
             nint icon = match is not null && match.IconHandle != 0
                 ? match.IconHandle
@@ -626,20 +633,25 @@ internal static class Program
                 IsRunning = match is not null,
                 IsActive = match?.IsActive ?? false,
                 IsMinimized = match?.IsMinimized ?? false,
-                RunningHwnd = match?.Hwnd ?? 0
+                RunningHwnd = match?.Hwnd ?? 0,
+                OpenWindows = groupWins
             });
         }
 
         // 2. Currently Open Unpinned Apps & Distinct Profiles (right of pinned apps, stable order!)
-        var unpinnedGroups = new Dictionary<string, TrackedWindow>(StringComparer.OrdinalIgnoreCase);
+        var unpinnedGroups = new Dictionary<string, List<TrackedWindow>>(StringComparer.OrdinalIgnoreCase);
         foreach (var win in openWindows)
         {
             string identityKey = GetWindowIdentityKey(win);
             if (consumedIdentityKeys.Contains(identityKey))
                 continue;
 
-            if (!unpinnedGroups.TryGetValue(identityKey, out var existing) || (win.IsActive && !existing.IsActive))
-                unpinnedGroups[identityKey] = win;
+            if (!unpinnedGroups.TryGetValue(identityKey, out var list))
+            {
+                list = [];
+                unpinnedGroups[identityKey] = list;
+            }
+            list.Add(win);
         }
 
         // Assign stable first-seen order so icons never jump left/right when switching windows
@@ -653,7 +665,8 @@ internal static class Program
 
         foreach (var kv in unpinnedGroups.OrderBy(k => OpenAppFirstSeenOrder[k.Key]))
         {
-            var win = kv.Value;
+            var groupList = kv.Value;
+            var win = groupList.FirstOrDefault(w => w.IsActive) ?? groupList[0];
             bool isUwpHost = win.ProcessName.Equals("ApplicationFrameHost", StringComparison.OrdinalIgnoreCase);
             string displayName = !string.IsNullOrWhiteSpace(win.RelaunchDisplayName)
                 ? win.RelaunchDisplayName
@@ -677,7 +690,8 @@ internal static class Program
                 IsRunning = true,
                 IsActive = win.IsActive,
                 IsMinimized = win.IsMinimized,
-                RunningHwnd = win.Hwnd
+                RunningHwnd = win.Hwnd,
+                OpenWindows = groupList
             });
         }
 
@@ -741,6 +755,12 @@ internal static class Program
             _clockCalendarWindow = null;
             cal.Dispose();
         }
+        if (_windowPicker is not null)
+        {
+            var wp = _windowPicker;
+            _windowPicker = null;
+            wp.Dispose();
+        }
         foreach (var bar in WindowsByHwnd.Values)
             bar.SetBackgroundAppsOpen(false);
     }
@@ -803,6 +823,29 @@ internal static class Program
             onOpenSettings: () => OpenSettingsWindow(sourceBar),
             onOpenNativeStart: ShellActions.OpenStartMenu,
             onClosed: () => _startMenu = null);
+    }
+
+    private static void ShowWindowPicker(GlassBarWindow sourceBar, DockAppItem app, int anchorX, int anchorY)
+    {
+        if (_compositor is null || _d2d is null || _sharedGlassBrush is null || app.OpenWindows.Count == 0)
+            return;
+
+        string key = $"{app.ExecutablePath}|{app.AppUserModelId}|{app.Name}";
+        if (_windowPicker is not null && string.Equals(_windowPicker.OwnerAppKey, key, StringComparison.OrdinalIgnoreCase))
+        {
+            CloseActivePopup();
+            return;
+        }
+
+        CloseActivePopup();
+
+        _windowPicker = new GlassWindowPickerWindow(
+            WindowClassName, sourceBar.Monitor, anchorX, anchorY,
+            _compositor, _d2d, _sharedGlassBrush, _activeTheme,
+            key, app.OpenWindows,
+            onSelectWindow: WindowTracker.FocusWindow,
+            onCloseWindow: WindowTracker.CloseWindow,
+            onClosed: () => _windowPicker = null);
     }
 
     private static void ShowAppContextMenu(GlassBarWindow sourceBar, DockAppItem app, int anchorX, int anchorY)
@@ -1388,6 +1431,9 @@ internal static class Program
 
         if (_clockCalendarWindow is not null && hwnd == _clockCalendarWindow.Hwnd)
             return _clockCalendarWindow.HandleMessage(msg, wParam, lParam);
+
+        if (_windowPicker is not null && hwnd == _windowPicker.Hwnd)
+            return _windowPicker.HandleMessage(msg, wParam, lParam);
 
         if (_activeToast is not null && hwnd == _activeToast.Hwnd)
             return _activeToast.HandleMessage(msg, wParam, lParam);

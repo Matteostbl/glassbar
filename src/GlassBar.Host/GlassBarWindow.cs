@@ -50,6 +50,7 @@ internal sealed class GlassBarWindow : IDisposable
     private readonly Action _onSectionOrderCommitted;
     private readonly Action<GlassBarWindow, int, int> _onShowClockCalendar;
     private readonly Action<GlassBarWindow> _onOpenSettings;
+    private readonly Action<GlassBarWindow, DockAppItem, int, int> _onShowWindowPicker;
     private readonly Action _onMediaPlayPause;
     private readonly Action<bool> _onMediaSkip;
     private readonly Action<int> _onVolumeScroll;
@@ -184,6 +185,7 @@ internal sealed class GlassBarWindow : IDisposable
         Action onSectionOrderCommitted,
         Action<GlassBarWindow, int, int> onShowClockCalendar,
         Action<GlassBarWindow> onOpenSettings,
+        Action<GlassBarWindow, DockAppItem, int, int> onShowWindowPicker,
         Action onMediaPlayPause,
         Action<bool> onMediaSkip,
         Action<int> onVolumeScroll,
@@ -208,6 +210,7 @@ internal sealed class GlassBarWindow : IDisposable
         _onSectionOrderCommitted = onSectionOrderCommitted;
         _onShowClockCalendar = onShowClockCalendar;
         _onOpenSettings = onOpenSettings;
+        _onShowWindowPicker = onShowWindowPicker;
         _onMediaPlayPause = onMediaPlayPause;
         _onMediaSkip = onMediaSkip;
         _onVolumeScroll = onVolumeScroll;
@@ -1053,16 +1056,29 @@ internal sealed class GlassBarWindow : IDisposable
         if (!app.IsRunning)
             return;
 
-        float dotW = app.IsActive ? 10.5f : 4.2f;
         float dotH = 3.8f;
-        float dx = r.X + (r.Width - dotW) * 0.5f;
         float dy = r.Bottom - 2.4f;
-
         Color4 dotColor = app.IsActive
             ? accent
             : (dark ? new Color4(1f, 1f, 1f, 0.84f) : new Color4(0.10f, 0.14f, 0.22f, 0.72f));
 
         using var dotBrush = dc.CreateSolidColorBrush(dotColor);
+
+        if (app.OpenWindows.Count > 1)
+        {
+            // Clean dual-dot indicator showing 2+ open windows for this app
+            float w1 = app.IsActive ? 8.5f : 4.2f;
+            float w2 = 4.2f;
+            float gap = 3.0f;
+            float totalW = w1 + gap + w2;
+            float sx = r.X + (r.Width - totalW) * 0.5f;
+            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(sx, dy, w1, dotH), dotH * 0.5f, dotH * 0.5f), dotBrush);
+            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(sx + w1 + gap, dy, w2, dotH), dotH * 0.5f, dotH * 0.5f), dotBrush);
+            return;
+        }
+
+        float dotW = app.IsActive ? 10.5f : 4.2f;
+        float dx = r.X + (r.Width - dotW) * 0.5f;
         dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(dx, dy, dotW, dotH), dotH * 0.5f, dotH * 0.5f), dotBrush);
     }
 
@@ -2139,8 +2155,13 @@ internal sealed class GlassBarWindow : IDisposable
             default:
                 if (zone.Value.AppIndex >= 0 && zone.Value.AppIndex < _appSlots.Count)
                 {
-                    DockAppItem app = _appSlots[zone.Value.AppIndex].App;
-                    if (app.IsRunning && app.RunningHwnd != 0)
+                    var (slotRect, app) = _appSlots[zone.Value.AppIndex];
+                    if (app.OpenWindows.Count > 1)
+                    {
+                        var (px, py) = DockTopAnchorForZone(slotRect);
+                        _onShowWindowPicker(this, app, px, py);
+                    }
+                    else if (app.IsRunning && app.RunningHwnd != 0)
                         WindowTracker.ActivateOrToggleMinimize(app.RunningHwnd);
                     else if (app.ExecutablePath.Equals("glassbar://settings", StringComparison.OrdinalIgnoreCase))
                         ShellActions.OpenSettingsUri("ms-settings:");
