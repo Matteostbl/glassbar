@@ -71,11 +71,11 @@ public sealed class LayoutTokens
     public float CornerRadius { get; set; } = 19.0f;
     public float BottomMargin { get; set; } = 20.0f;
     public float SideMargin { get; set; } = 16.0f;
-    public float CapsuleGap { get; set; } = 6.0f;
-    public float HorizontalPadding { get; set; } = 8.0f;
-    public float IconSize { get; set; } = 28.0f;
+    public float CapsuleGap { get; set; } = 8.0f;
+    public float HorizontalPadding { get; set; } = 12.0f;
+    public float IconSize { get; set; } = 32.0f;
     public float IconSlotWidth { get; set; } = 46.0f;
-    public float IconSlotGap { get; set; } = 5.0f;
+    public float IconSlotGap { get; set; } = 8.5f;
 }
 
 public sealed class MotionTokens

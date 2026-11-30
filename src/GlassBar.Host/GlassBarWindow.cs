@@ -443,7 +443,7 @@ internal sealed class GlassBarWindow : IDisposable
         float clockW = isNarrow ? 96f : (compact ? 136f : 150f);
         float dividerSpace = 14f;
         float appSlotW = compact ? 38f : _theme.Layout.IconSlotWidth;
-        float appGap = compact ? 3f : _theme.Layout.IconSlotGap;
+        float appGap = compact ? 5.5f : _theme.Layout.IconSlotGap;
 
         _showMusic = _settings.ShowMusicWidget && !isNarrow && _media.HasSession && _media.IsPlaying;
         _showCalendar = _settings.ShowCalendarWidget && !isNarrow;

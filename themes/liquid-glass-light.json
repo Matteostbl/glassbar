@@ -27,11 +27,11 @@
     "cornerRadius": 22.0,
     "bottomMargin": 20.0,
     "sideMargin": 16.0,
-    "capsuleGap": 6.0,
-    "horizontalPadding": 10.0,
+    "capsuleGap": 8.0,
+    "horizontalPadding": 12.0,
     "iconSize": 32.0,
     "iconSlotWidth": 46.0,
-    "iconSlotGap": 3.5
+    "iconSlotGap": 8.5
   },
   "motion": {
     "hoverScale": 1.42,
