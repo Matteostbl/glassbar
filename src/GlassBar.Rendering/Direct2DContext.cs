@@ -13,6 +13,16 @@ using D3D11 = Vortice.Direct3D11.D3D11;
 
 namespace GlassBar.Rendering;
 
+public sealed record IconTileAnalysis(
+    bool IsAlreadySquareTile,
+    float AverageLuminance,
+    Color4 BorderColor,
+    bool HasBorderColor,
+    float CropLeft,
+    float CropTop,
+    float CropRight,
+    float CropBottom);
+
 public sealed class Direct2DContext : IDisposable
 {
     public ID3D11Device D3DDevice { get; }
@@ -22,6 +32,7 @@ public sealed class Direct2DContext : IDisposable
     public IWICImagingFactory WicFactory { get; }
     public CompositionGraphicsDevice GraphicsDevice { get; }
 
+    private readonly Dictionary<nint, IconTileAnalysis> _iconAnalysisCache = [];
     private bool _disposed;
 
     public Direct2DContext(Compositor compositor)
@@ -69,6 +80,133 @@ public sealed class Direct2DContext : IDisposable
         catch
         {
             return null;
+        }
+    }
+
+    /// <summary>
+    /// Analyzes an HICON's pixel coverage, corner opacity, dominant border color, luminance, and tight bounding box
+    /// (cached per HICON) so GlassBar can render authentic opaque macOS squircle tiles:
+    /// - Already-square icons (Discord, Photoshop, Figma, etc.) render full-bleed inside the squircle
+    /// - Floating icons render crisp inside solid white (or dark obsidian for light glyphs) macOS squircles
+    /// </summary>
+    public IconTileAnalysis AnalyzeHIcon(nint hIcon)
+    {
+        if (hIcon == 0)
+            return new IconTileAnalysis(false, 0.5f, new Color4(1f, 1f, 1f, 1f), false, 0f, 0f, 1f, 1f);
+
+        if (_iconAnalysisCache.TryGetValue(hIcon, out var cached))
+            return cached;
+
+        var fallback = new IconTileAnalysis(false, 0.5f, new Color4(1f, 1f, 1f, 1f), false, 0f, 0f, 1f, 1f);
+        try
+        {
+            using IWICBitmap wicBitmap = WicFactory.CreateBitmapFromHICON(hIcon);
+            using IWICFormatConverter converter = WicFactory.CreateFormatConverter();
+            converter.Initialize(
+                wicBitmap,
+                PixelFormat.Format32bppBGRA,
+                BitmapDitherType.None,
+                null,
+                0.0,
+                BitmapPaletteType.Custom);
+
+            var sz = converter.Size;
+            int w = sz.Width;
+            int h = sz.Height;
+            if (w <= 0 || h <= 0 || w > 512 || h > 512)
+                return fallback;
+
+            int stride = w * 4;
+            byte[] pixels = new byte[stride * h];
+            converter.CopyPixels((uint)stride, pixels);
+
+            int minX = w, minY = h, maxX = -1, maxY = -1;
+            int opaqueCount = 0;
+            double lumSum = 0;
+
+            for (int y = 0; y < h; y++)
+            {
+                int row = y * stride;
+                for (int x = 0; x < w; x++)
+                {
+                    int idx = row + x * 4;
+                    byte a = pixels[idx + 3];
+                    if (a > 36)
+                    {
+                        opaqueCount++;
+                        if (x < minX) minX = x;
+                        if (x > maxX) maxX = x;
+                        if (y < minY) minY = y;
+                        if (y > maxY) maxY = y;
+
+                        byte b = pixels[idx];
+                        byte g = pixels[idx + 1];
+                        byte r = pixels[idx + 2];
+                        lumSum += (0.299 * r + 0.587 * g + 0.114 * b) / 255.0;
+                    }
+                }
+            }
+
+            if (opaqueCount == 0 || maxX <= minX || maxY <= minY)
+                return fallback;
+
+            int bw = maxX - minX + 1;
+            int bh = maxY - minY + 1;
+            float fillInBox = opaqueCount / (float)(bw * bh);
+            float aspect = MathF.Min(bw, bh) / MathF.Max(bw, bh);
+
+            // Check 4 inner corner points (~14% inside tight bbox) to distinguish true filled squares/squircles
+            // from circles or irregular silhouettes (like Brave lion or Explorer folder)
+            int cxOff = Math.Max(1, (int)(bw * 0.14f));
+            int cyOff = Math.Max(1, (int)(bh * 0.14f));
+            (int px, int py)[] corners =
+            [
+                (minX + cxOff, minY + cyOff),
+                (maxX - cxOff, minY + cyOff),
+                (minX + cxOff, maxY - cyOff),
+                (maxX - cxOff, maxY - cyOff)
+            ];
+
+            int opaqueCorners = 0;
+            long rSum = 0, gSum = 0, bSum = 0;
+            foreach (var (px, py) in corners)
+            {
+                int idx = py * stride + px * 4;
+                if (pixels[idx + 3] > 180)
+                {
+                    opaqueCorners++;
+                    bSum += pixels[idx];
+                    gSum += pixels[idx + 1];
+                    rSum += pixels[idx + 2];
+                }
+            }
+
+            bool isAlreadySquare = aspect >= 0.86f && fillInBox >= 0.84f && opaqueCorners == 4;
+            bool hasBorderCol = opaqueCorners >= 3;
+            Color4 borderCol = hasBorderCol
+                ? new Color4(rSum / (opaqueCorners * 255f), gSum / (opaqueCorners * 255f), bSum / (opaqueCorners * 255f), 1f)
+                : new Color4(1f, 1f, 1f, 1f);
+
+            float avgLum = (float)(lumSum / opaqueCount);
+
+            var result = new IconTileAnalysis(
+                isAlreadySquare,
+                avgLum,
+                borderCol,
+                hasBorderCol,
+                minX / (float)w,
+                minY / (float)h,
+                (maxX + 1) / (float)w,
+                (maxY + 1) / (float)h);
+
+            if (_iconAnalysisCache.Count > 256)
+                _iconAnalysisCache.Clear();
+            _iconAnalysisCache[hIcon] = result;
+            return result;
+        }
+        catch
+        {
+            return fallback;
         }
     }
 

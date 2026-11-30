@@ -703,7 +703,6 @@ internal sealed class GlassBarWindow : IDisposable
             float dockX = _dockCapsule.X;
             float dockY = _dockCapsule.Y;
             float maxScale = MathF.Max(1.1f, _theme.Motion.HoverScale);
-            bool dark = _theme.IsDark;
 
             // Draw regular icons first, then hovered/dragged icon last so magnified squircle floats cleanly on top
             int topIndex = -1;
@@ -742,70 +741,87 @@ internal sealed class GlassBarWindow : IDisposable
                     var tileRr = new RoundedRectangle(tileRect, tileRadius, tileRadius);
 
                     // 1. Soft ambient grounding shadow underneath the macOS squircle
-                    using (var shadowBrush = dc.CreateSolidColorBrush(new Color4(0f, 0f, 0f, 0.20f + 0.18f * progress)))
-                        dc.FillEllipse(new Ellipse(new Vector2(cx, dockY + rect.Bottom - 6.5f), tileSize * 0.36f, 2.8f), shadowBrush);
+                    using (var shadowBrush = dc.CreateSolidColorBrush(new Color4(0f, 0f, 0f, 0.28f + 0.22f * progress)))
+                        dc.FillEllipse(new Ellipse(new Vector2(cx, dockY + rect.Bottom - 6.2f), tileSize * 0.37f, 3.0f), shadowBrush);
 
-                    // 2. Uniform macOS Frosted Glass Squircle container
-                    float boost = (isHovered || isDraggedApp) ? 0.06f : (app.IsActive ? 0.03f : 0f);
-                    GradientStop[] tileStops = dark
-                        ? [
-                            new GradientStop(0.00f, new Color4(1f, 1f, 1f, 0.15f + boost)),
-                            new GradientStop(0.50f, new Color4(1f, 1f, 1f, 0.08f + boost * 0.6f)),
-                            new GradientStop(1.00f, new Color4(1f, 1f, 1f, 0.05f + boost * 0.4f))
-                          ]
-                        : [
-                            new GradientStop(0.00f, new Color4(1f, 1f, 1f, 0.88f)),
-                            new GradientStop(1.00f, new Color4(0.93f, 0.95f, 0.98f, 0.78f))
-                          ];
-                    using (var stopCol = dc.CreateGradientStopCollection(tileStops))
-                    using (var fillBrush = dc.CreateLinearGradientBrush(
-                        new LinearGradientBrushProperties(new Vector2(tileRect.X, tileRect.Y), new Vector2(tileRect.X, tileRect.Bottom)),
-                        stopCol))
-                    {
-                        dc.FillRoundedRectangle(tileRr, fillBrush);
-                    }
-
-                    // 3. Crisp directional luminous glass rim on the squircle
-                    float rimTop = dark ? (isHovered || app.IsActive ? 0.46f : 0.28f) : 0.80f;
-                    float rimBot = dark ? (isHovered || app.IsActive ? 0.16f : 0.09f) : 0.32f;
-                    GradientStop[] rimStops =
-                    [
-                        new GradientStop(0.00f, new Color4(1f, 1f, 1f, rimTop)),
-                        new GradientStop(0.55f, new Color4(1f, 1f, 1f, rimTop * 0.42f)),
-                        new GradientStop(1.00f, new Color4(1f, 1f, 1f, rimBot))
-                    ];
-                    using (var rCol = dc.CreateGradientStopCollection(rimStops))
-                    using (var rBrush = dc.CreateLinearGradientBrush(
-                        new LinearGradientBrushProperties(new Vector2(tileRect.X, tileRect.Y), new Vector2(tileRect.Right, tileRect.Bottom)),
-                        rCol))
-                    {
-                        var insetRect = new RectangleF(tileRect.X + 0.5f, tileRect.Y + 0.5f, tileRect.Width - 1f, tileRect.Height - 1f);
-                        dc.DrawRoundedRectangle(new RoundedRectangle(insetRect, MathF.Max(1f, tileRadius - 0.5f), MathF.Max(1f, tileRadius - 0.5f)), rBrush, 0.95f);
-                    }
-
-                    // 4. Crisp app icon centered inside the macOS squircle tile
-                    float drawIcon = tileSize * 0.66f;
-                    float ix = cx - drawIcon * 0.5f;
-                    float iy = cy - drawIcon * 0.5f;
-
+                    // 2. Authentic opaque macOS App Icon Squircle (solid white / brand color / full-bleed for square icons!)
                     if (app.ExecutablePath.Equals("glassbar://settings", StringComparison.OrdinalIgnoreCase))
                     {
-                        DrawSettingsGearIcon(dc, cx, cy, drawIcon, dark);
+                        DrawOpaqueMacOsSquircleBase(
+                            dc, tileRect, tileRadius,
+                            new Color4(0.89f, 0.91f, 0.94f, 1f),
+                            new Color4(0.62f, 0.66f, 0.72f, 1f));
+                        DrawSettingsGearIcon(dc, cx, cy, tileSize * 0.74f, dark: false);
+                        DrawMacOsSquircleFinish(dc, tileRect, tileRadius, isHovered || app.IsActive);
                     }
                     else
                     {
+                        var analysis = _d2d.AnalyzeHIcon(app.IconHandle);
+                        var (fullBleed, topBg, botBg, isBrandTile) = ResolveMacOsAppTileStyle(app, analysis);
+
+                        DrawOpaqueMacOsSquircleBase(dc, tileRect, tileRadius, topBg, botBg);
+
                         using ID2D1Bitmap? bmp = _d2d.CreateBitmapFromHIcon(dc, app.IconHandle);
                         if (bmp is not null)
                         {
-                            float opacity = app.IsMinimized && !isHovered ? 0.78f : 1.0f;
-                            dc.DrawBitmap(
-                                bmp,
-                                new Vortice.RawRectF(ix, iy, ix + drawIcon, iy + drawIcon),
-                                opacity,
-                                InterpolationMode.HighQualityCubic,
-                                null,
-                                null);
+                            float opacity = app.IsMinimized && !isHovered ? 0.80f : 1.0f;
+                            var bsz = bmp.Size;
+                            var srcRect = new Vortice.RawRectF(
+                                analysis.CropLeft * bsz.Width,
+                                analysis.CropTop * bsz.Height,
+                                analysis.CropRight * bsz.Width,
+                                analysis.CropBottom * bsz.Height);
+
+                            float srcW = MathF.Max(1f, srcRect.Right - srcRect.Left);
+                            float srcH = MathF.Max(1f, srcRect.Bottom - srcRect.Top);
+
+                            if (fullBleed)
+                            {
+                                // Already a square/rounded-square icon (Discord, Photoshop, Figma, etc.):
+                                // scale to fill the ENTIRE macOS squircle edge-to-edge (no double box!)
+                                using var clipGeo = _d2d.D2DFactory.CreateRoundedRectangleGeometry(tileRr);
+                                var lp = new LayerParameters1
+                                {
+                                    ContentBounds = new Vortice.RawRectF(tileRect.X, tileRect.Y, tileRect.Right, tileRect.Bottom),
+                                    GeometricMask = clipGeo,
+                                    MaskAntialiasMode = AntialiasMode.PerPrimitive,
+                                    MaskTransform = Matrix3x2.Identity,
+                                    Opacity = 1f,
+                                    LayerOptions = LayerOptions1.None
+                                };
+                                dc.PushLayer(lp, null!);
+                                float over = tileSize * 0.03f;
+                                dc.DrawBitmap(
+                                    bmp,
+                                    new Vortice.RawRectF(tileRect.X - over, tileRect.Y - over, tileRect.Right + over, tileRect.Bottom + over),
+                                    opacity,
+                                    InterpolationMode.HighQualityCubic,
+                                    srcRect,
+                                    null);
+                                dc.PopLayer();
+                            }
+                            else
+                            {
+                                // Floating icon (Brave, Explorer, ChatGPT, Antigravity, Steam, etc.):
+                                // crisp generous sizing preserving exact aspect ratio inside the solid macOS squircle
+                                float maxGlyph = tileSize * (isBrandTile ? 0.78f : 0.74f);
+                                float fitScale = MathF.Min(maxGlyph / srcW, maxGlyph / srcH);
+                                float drawW = srcW * fitScale;
+                                float drawH = srcH * fitScale;
+                                float ix = cx - drawW * 0.5f;
+                                float iy = cy - drawH * 0.5f;
+
+                                dc.DrawBitmap(
+                                    bmp,
+                                    new Vortice.RawRectF(ix, iy, ix + drawW, iy + drawH),
+                                    opacity,
+                                    InterpolationMode.HighQualityCubic,
+                                    srcRect,
+                                    null);
+                            }
                         }
+
+                        DrawMacOsSquircleFinish(dc, tileRect, tileRadius, isHovered || app.IsActive);
                     }
                 }
             }
@@ -814,6 +830,101 @@ internal sealed class GlassBarWindow : IDisposable
         {
             CompositionInterop.EndDraw(_iconOverlaySurface);
         }
+    }
+
+    private static (bool FullBleed, Color4 TopBg, Color4 BotBg, bool IsBrandTile) ResolveMacOsAppTileStyle(
+        DockAppItem app, IconTileAnalysis analysis)
+    {
+        string exeName = Path.GetFileNameWithoutExtension(app.ExecutablePath);
+        string name = app.Name;
+
+        // 1. Iconic brand-colored macOS squircles
+        if (exeName.Equals("Discord", StringComparison.OrdinalIgnoreCase) ||
+            name.Contains("Discord", StringComparison.OrdinalIgnoreCase))
+        {
+            // Discord: full-bleed Discord Blurple squircle (never shrunk inside a second box!)
+            return (analysis.IsAlreadySquareTile,
+                new Color4(0.36f, 0.41f, 0.96f, 1f),
+                new Color4(0.28f, 0.32f, 0.80f, 1f),
+                true);
+        }
+
+        if (exeName.Contains("steam", StringComparison.OrdinalIgnoreCase) ||
+            name.Contains("Steam", StringComparison.OrdinalIgnoreCase))
+        {
+            return (false,
+                new Color4(0.13f, 0.28f, 0.46f, 1f),
+                new Color4(0.07f, 0.13f, 0.23f, 1f),
+                true);
+        }
+
+        if (exeName.Equals("Spotify", StringComparison.OrdinalIgnoreCase) ||
+            name.Equals("Spotify", StringComparison.OrdinalIgnoreCase))
+        {
+            return (false,
+                new Color4(0.11f, 0.12f, 0.14f, 1f),
+                new Color4(0.06f, 0.07f, 0.08f, 1f),
+                true);
+        }
+
+        // 2. Icons that are ALREADY a solid square/rounded-square (Photoshop, Figma, Notion, Slack, Teams, etc.)
+        if (analysis.IsAlreadySquareTile)
+        {
+            Color4 c = analysis.HasBorderColor ? analysis.BorderColor : new Color4(0.96f, 0.97f, 0.99f, 1f);
+            Color4 cDark = new(c.R * 0.88f, c.G * 0.88f, c.B * 0.88f, 1f);
+            return (true, c, cDark, true);
+        }
+
+        // 3. Pure white / very bright floating glyphs (e.g. Antigravity) -> sleek solid dark obsidian macOS squircle
+        if (analysis.AverageLuminance >= 0.82f)
+        {
+            return (false,
+                new Color4(0.16f, 0.18f, 0.24f, 1f),
+                new Color4(0.09f, 0.10f, 0.14f, 1f),
+                true);
+        }
+
+        // 4. Classic macOS Big Sur / Sequoia solid satin-white squircle (Brave, Explorer, ChatGPT, VS Code, Chrome, etc.)
+        return (false,
+            new Color4(0.99f, 0.99f, 1.00f, 1f),
+            new Color4(0.90f, 0.92f, 0.95f, 1f),
+            false);
+    }
+
+    private static void DrawOpaqueMacOsSquircleBase(
+        ID2D1DeviceContext dc, RectangleF tileRect, float tileRadius, Color4 topColor, Color4 botColor)
+    {
+        var rr = new RoundedRectangle(tileRect, tileRadius, tileRadius);
+        GradientStop[] stops =
+        [
+            new GradientStop(0.00f, topColor),
+            new GradientStop(1.00f, botColor)
+        ];
+        using var stopCol = dc.CreateGradientStopCollection(stops);
+        using var fillBrush = dc.CreateLinearGradientBrush(
+            new LinearGradientBrushProperties(new Vector2(tileRect.X, tileRect.Y), new Vector2(tileRect.X, tileRect.Bottom)),
+            stopCol);
+        dc.FillRoundedRectangle(rr, fillBrush);
+    }
+
+    private static void DrawMacOsSquircleFinish(ID2D1DeviceContext dc, RectangleF tileRect, float tileRadius, bool emphasized)
+    {
+        // Delicate top highlight bevel & crisp edge definition (authentic macOS icon polish)
+        GradientStop[] rimStops =
+        [
+            new GradientStop(0.00f, new Color4(1f, 1f, 1f, emphasized ? 0.58f : 0.40f)),
+            new GradientStop(0.45f, new Color4(1f, 1f, 1f, 0.10f)),
+            new GradientStop(1.00f, new Color4(0f, 0f, 0f, 0.18f))
+        ];
+        using var rCol = dc.CreateGradientStopCollection(rimStops);
+        using var rBrush = dc.CreateLinearGradientBrush(
+            new LinearGradientBrushProperties(new Vector2(tileRect.X, tileRect.Y), new Vector2(tileRect.X, tileRect.Bottom)),
+            rCol);
+        var insetRect = new RectangleF(tileRect.X + 0.5f, tileRect.Y + 0.5f, tileRect.Width - 1f, tileRect.Height - 1f);
+        dc.DrawRoundedRectangle(
+            new RoundedRectangle(insetRect, MathF.Max(1f, tileRadius - 0.5f), MathF.Max(1f, tileRadius - 0.5f)),
+            rBrush,
+            0.95f);
     }
 
     private static void DrawSettingsGearIcon(ID2D1DeviceContext dc, float cx, float cy, float size, bool dark)
