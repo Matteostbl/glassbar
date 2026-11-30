@@ -822,7 +822,168 @@ internal static class Program
             _pinnedStore, _startFavoritesStore, _pinnedIcons,
             onOpenSettings: () => OpenSettingsWindow(sourceBar),
             onOpenNativeStart: ShellActions.OpenStartMenu,
+            onShowItemContextMenu: (app, setting, sx, sy) => ShowStartMenuItemContextMenu(sourceBar, app, setting, sx, sy),
             onClosed: () => _startMenu = null);
+    }
+
+    private static void ShowStartMenuItemContextMenu(
+        GlassBarWindow sourceBar,
+        StartMenuAppItem? app,
+        WindowsSettingSearchItem? setting,
+        int anchorX,
+        int anchorY)
+    {
+        if (_compositor is null || _d2d is null || _sharedGlassBrush is null ||
+            _pinnedStore is null || _startFavoritesStore is null || _startMenu is null)
+            return;
+
+        // Close any previous right-click popup without closing the Start Menu behind it
+        if (_activePopup is not null)
+        {
+            var prev = _activePopup;
+            _activePopup = null;
+            prev.Dispose();
+        }
+
+        var items = new List<GlassMenuEntry>();
+
+        if (app is not null)
+        {
+            var resolved = StartMenuAppsScanner.ResolveLaunchTarget(app.LaunchPath);
+            string pinExe = resolved.ExecutablePath;
+            string? pinArgs = resolved.Arguments;
+            string? pinIcon = resolved.IconPath;
+
+            // Detect if already pinned on the dock (matches resolved .exe, raw .lnk, or exact friendly name)
+            PinnedAppEntry? existingPin = _pinnedStore.Items.FirstOrDefault(p =>
+                PinnedAppsStore.PathEquals(p.ExecutablePath, pinExe) &&
+                string.Equals(p.Arguments ?? string.Empty, pinArgs ?? string.Empty, StringComparison.OrdinalIgnoreCase))
+                ?? _pinnedStore.Items.FirstOrDefault(p => PinnedAppsStore.PathEquals(p.ExecutablePath, app.LaunchPath))
+                ?? _pinnedStore.Items.FirstOrDefault(p => string.Equals(p.Name, app.Name, StringComparison.OrdinalIgnoreCase));
+
+            bool isPinned = existingPin is not null;
+            bool isFavorite = _startFavoritesStore.IsFavorite(app.LaunchPath);
+
+            items.Add(new("Ouvrir", OnClick: () =>
+            {
+                _startMenu?.Close();
+                StartMenuAppsScanner.Launch(app);
+            }));
+
+            items.Add(new("Exécuter en tant qu’administrateur", OnClick: () =>
+            {
+                _startMenu?.Close();
+                StartMenuAppsScanner.LaunchAsAdmin(app);
+            }));
+
+            items.Add(new(string.Empty, IsSeparator: true));
+
+            if (isPinned && existingPin is not null)
+            {
+                var pinToRemove = existingPin;
+                items.Add(new("Désépingler de la barre des tâches", OnClick: () =>
+                {
+                    _pinnedStore.Unpin(pinToRemove.ExecutablePath, pinToRemove.Arguments, pinToRemove.AppUserModelId);
+                    RefreshDockAppsOnAllBars();
+                    _settingsWindow?.RefreshUi();
+                    if (_startMenu is not null)
+                    {
+                        _startMenu.RefreshAfterContextAction();
+                        HostWin32.SetForegroundWindow(_startMenu.Hwnd);
+                    }
+                }));
+            }
+            else
+            {
+                items.Add(new("Épingler à la barre des tâches", OnClick: () =>
+                {
+                    _pinnedStore.Pin(new PinnedAppEntry(app.Name, pinExe, pinArgs, null, pinIcon));
+                    RefreshDockAppsOnAllBars();
+                    _settingsWindow?.RefreshUi();
+                    if (_startMenu is not null)
+                    {
+                        _startMenu.RefreshAfterContextAction();
+                        HostWin32.SetForegroundWindow(_startMenu.Hwnd);
+                    }
+                }));
+            }
+
+            items.Add(new(isFavorite ? "Retirer des favoris" : "Épingler aux favoris", OnClick: () =>
+            {
+                _startFavoritesStore.ToggleFavorite(app.Name, app.LaunchPath);
+                if (_startMenu is not null)
+                {
+                    _startMenu.RefreshAfterContextAction();
+                    HostWin32.SetForegroundWindow(_startMenu.Hwnd);
+                }
+            }));
+
+            items.Add(new(string.Empty, IsSeparator: true));
+
+            items.Add(new("Ouvrir l’emplacement du fichier", OnClick: () =>
+            {
+                _startMenu?.Close();
+                StartMenuAppsScanner.OpenFileLocation(app);
+            }));
+
+            items.Add(new("Propriétés", OnClick: () =>
+            {
+                _startMenu?.Close();
+                StartMenuAppsScanner.ShowPropertiesDialog(app);
+            }));
+
+            items.Add(new(string.Empty, IsSeparator: true));
+
+            items.Add(new("Désinstaller…", IsDanger: true, OnClick: () =>
+            {
+                _startMenu?.Close();
+                ShellActions.OpenSettingsUri("ms-settings:appsfeatures");
+            }));
+        }
+        else if (setting is not null)
+        {
+            items.Add(new("Ouvrir", OnClick: () =>
+            {
+                _startMenu?.Close();
+                WindowsSettingsCatalog.Launch(setting, () => OpenSettingsWindow(sourceBar));
+            }));
+
+            if (!string.Equals(setting.Target, "ms-settings:", StringComparison.OrdinalIgnoreCase))
+            {
+                items.Add(new(string.Empty, IsSeparator: true));
+                items.Add(new("Ouvrir les Paramètres Windows", OnClick: () =>
+                {
+                    _startMenu?.Close();
+                    ShellActions.OpenSettingsUri("ms-settings:");
+                }));
+            }
+        }
+
+        if (items.Count == 0)
+            return;
+
+        _startMenu.SuppressAutoClose = true;
+        GlassPopupWindow? menuPopup = null;
+        menuPopup = GlassPopupWindow.ShowMenu(
+            WindowClassName, sourceBar.Monitor, anchorX, anchorY,
+            _compositor, _d2d, _sharedGlassBrush, _activeTheme,
+            items,
+            onClosed: () =>
+            {
+                bool byAction = menuPopup?.ClosedByMenuAction == true;
+                _activePopup = null;
+                if (_startMenu is not null)
+                {
+                    _startMenu.SuppressAutoClose = false;
+                    if (!byAction)
+                    {
+                        nint fg = HostWin32.GetForegroundWindow();
+                        if (fg != 0 && fg != _startMenu.Hwnd)
+                            _startMenu.Close();
+                    }
+                }
+            });
+        _activePopup = menuPopup;
     }
 
     private static void ShowWindowPicker(GlassBarWindow sourceBar, DockAppItem app, int anchorX, int anchorY)

@@ -1,8 +1,12 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
 
 namespace GlassBar.Shell;
 
 public sealed record StartMenuAppItem(string Name, string LaunchPath);
+
+public sealed record ResolvedAppTarget(string ExecutablePath, string? Arguments, string? IconPath);
 
 /// <summary>
 /// Scans installed Windows Start Menu shortcuts (.lnk / .url / .exe) across user and machine directories,
@@ -87,5 +91,186 @@ public static class StartMenuAppsScanner
             });
         }
         catch { }
+    }
+
+    public static void LaunchAsAdmin(StartMenuAppItem app)
+    {
+        try
+        {
+            var resolved = ResolveLaunchTarget(app.LaunchPath);
+            var psi = new ProcessStartInfo
+            {
+                FileName = resolved.ExecutablePath,
+                Arguments = resolved.Arguments ?? string.Empty,
+                UseShellExecute = true,
+                Verb = "runas"
+            };
+            Process.Start(psi);
+        }
+        catch { }
+    }
+
+    public static void OpenFileLocation(StartMenuAppItem app)
+    {
+        try
+        {
+            var resolved = ResolveLaunchTarget(app.LaunchPath);
+            string target = File.Exists(resolved.ExecutablePath) ? resolved.ExecutablePath : app.LaunchPath;
+            if (!File.Exists(target))
+                return;
+
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = "explorer.exe",
+                Arguments = $"/select,\"{target}\"",
+                UseShellExecute = true
+            });
+        }
+        catch { }
+    }
+
+    public static void ShowPropertiesDialog(StartMenuAppItem app)
+    {
+        try
+        {
+            var resolved = ResolveLaunchTarget(app.LaunchPath);
+            string target = File.Exists(resolved.ExecutablePath) ? resolved.ExecutablePath : app.LaunchPath;
+            if (!File.Exists(target))
+                return;
+
+            var info = new SHELLEXECUTEINFOW
+            {
+                cbSize = Marshal.SizeOf<SHELLEXECUTEINFOW>(),
+                fMask = SEE_MASK_INVOKEIDLIST,
+                lpVerb = "properties",
+                lpFile = target,
+                nShow = SW_SHOW
+            };
+            ShellExecuteExW(ref info);
+        }
+        catch { }
+    }
+
+    public static ResolvedAppTarget ResolveLaunchTarget(string launchPath)
+    {
+        if (string.IsNullOrWhiteSpace(launchPath))
+            return new ResolvedAppTarget(launchPath, null, null);
+
+        if (!launchPath.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) || !File.Exists(launchPath))
+            return new ResolvedAppTarget(launchPath, null, null);
+
+        try
+        {
+            var link = (IShellLinkW)new ShellLink();
+            try
+            {
+                ((IPersistFile)link).Load(launchPath, 0);
+
+                var pathBuf = new StringBuilder(1024);
+                link.GetPath(pathBuf, pathBuf.Capacity, 0, 0);
+                string targetPath = pathBuf.ToString().Trim();
+
+                var argsBuf = new StringBuilder(1024);
+                link.GetArguments(argsBuf, argsBuf.Capacity);
+                string args = argsBuf.ToString().Trim();
+
+                var iconBuf = new StringBuilder(1024);
+                link.GetIconLocation(iconBuf, iconBuf.Capacity, out _);
+                string iconLoc = iconBuf.ToString().Trim();
+                string? icoPath = !string.IsNullOrWhiteSpace(iconLoc) &&
+                                  iconLoc.EndsWith(".ico", StringComparison.OrdinalIgnoreCase) &&
+                                  File.Exists(iconLoc)
+                    ? iconLoc
+                    : null;
+
+                if (!string.IsNullOrWhiteSpace(targetPath) && File.Exists(targetPath))
+                {
+                    // For Squirrel wrappers (e.g. Update.exe --processStart Discord.exe), keep the .lnk
+                    // unless an explicit .ico was resolved, so the dock shows the real app icon cleanly.
+                    if (Path.GetFileName(targetPath).Equals("Update.exe", StringComparison.OrdinalIgnoreCase) && icoPath is null)
+                        return new ResolvedAppTarget(launchPath, null, null);
+
+                    return new ResolvedAppTarget(
+                        targetPath,
+                        string.IsNullOrWhiteSpace(args) ? null : args,
+                        icoPath);
+                }
+            }
+            finally
+            {
+                Marshal.FinalReleaseComObject(link);
+            }
+        }
+        catch { }
+
+        return new ResolvedAppTarget(launchPath, null, null);
+    }
+
+    private const uint SEE_MASK_INVOKEIDLIST = 0x0000000C;
+    private const int SW_SHOW = 5;
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct SHELLEXECUTEINFOW
+    {
+        public int cbSize;
+        public uint fMask;
+        public nint hwnd;
+        public string? lpVerb;
+        public string? lpFile;
+        public string? lpParameters;
+        public string? lpDirectory;
+        public int nShow;
+        public nint hInstApp;
+        public nint lpIDList;
+        public string? lpClass;
+        public nint hkeyClass;
+        public uint dwHotKey;
+        public nint hIconOrMonitor;
+        public nint hProcess;
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool ShellExecuteExW(ref SHELLEXECUTEINFOW lpExecInfo);
+
+    [ComImport]
+    [Guid("00021401-0000-0000-C000-000000000046")]
+    private class ShellLink { }
+
+    [ComImport]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    [Guid("000214F9-0000-0000-C000-000000000046")]
+    private interface IShellLinkW
+    {
+        void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszFile, int cchMaxPath, nint pfd, uint fFlags);
+        void GetIDList(out nint ppidl);
+        void SetIDList(nint pidl);
+        void GetDescription([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszName, int cchMaxName);
+        void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string pszName);
+        void GetWorkingDirectory([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszDir, int cchMaxPath);
+        void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string pszDir);
+        void GetArguments([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszArgs, int cchMaxPath);
+        void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string pszArgs);
+        void GetHotkey(out short pwHotkey);
+        void SetHotkey(short wHotkey);
+        void GetShowCmd(out int piShowCmd);
+        void SetShowCmd(int iShowCmd);
+        void GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszIconPath, int cchIconPath, out int piIcon);
+        void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string pszIconPath, int iIcon);
+        void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string pszPathRel, uint dwReserved);
+        void Resolve(nint hwnd, uint fFlags);
+        void SetPath([MarshalAs(UnmanagedType.LPWStr)] string pszFile);
+    }
+
+    [ComImport]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    [Guid("0000010b-0000-0000-C000-000000000046")]
+    private interface IPersistFile
+    {
+        void GetClassID(out Guid pClassID);
+        [PreserveSig] int IsDirty();
+        void Load([MarshalAs(UnmanagedType.LPWStr)] string pszFileName, uint dwMode);
+        void Save([MarshalAs(UnmanagedType.LPWStr)] string pszFileName, [MarshalAs(UnmanagedType.Bool)] bool fRemember);
+        void SaveCompleted([MarshalAs(UnmanagedType.LPWStr)] string pszFileName);
+        void GetCurFile([MarshalAs(UnmanagedType.LPWStr)] out string ppszFileName);
     }
 }

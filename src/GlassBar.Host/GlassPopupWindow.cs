@@ -113,6 +113,7 @@ internal sealed class GlassPopupWindow : IDisposable
     private readonly IDWriteTextFormat _subFont;
 
     public nint Hwnd { get; }
+    public bool ClosedByMenuAction { get; private set; }
 
     private GlassPopupWindow(
         string windowClassName,
@@ -886,6 +887,7 @@ internal sealed class GlassPopupWindow : IDisposable
             Action? action = _hoveredIndex >= 0 && _hoveredIndex < _menuItems.Count
                 ? _menuItems[_hoveredIndex].OnClick
                 : null;
+            ClosedByMenuAction = action is not null;
             Close();
             action?.Invoke();
         }

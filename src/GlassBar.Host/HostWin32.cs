@@ -175,6 +175,9 @@ internal static class HostWin32
     public static extern bool SetForegroundWindow(nint hWnd);
 
     [DllImport("user32.dll")]
+    public static extern nint GetForegroundWindow();
+
+    [DllImport("user32.dll")]
     public static extern nint SetCapture(nint hWnd);
 
     [DllImport("user32.dll")]

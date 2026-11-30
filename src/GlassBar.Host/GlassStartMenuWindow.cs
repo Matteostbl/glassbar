@@ -52,6 +52,7 @@ internal sealed class GlassStartMenuWindow : IDisposable
     private readonly PinnedAppIconService _iconService;
     private readonly Action _onOpenSettings;
     private readonly Action _onOpenNativeStart;
+    private readonly Action<StartMenuAppItem?, WindowsSettingSearchItem?, int, int> _onShowItemContextMenu;
     private readonly Action _onClosed;
 
     private readonly DesktopWindowTarget _target;
@@ -115,6 +116,7 @@ internal sealed class GlassStartMenuWindow : IDisposable
     private readonly IDWriteTextFormat _pillBtnFont;
 
     public nint Hwnd { get; }
+    public bool SuppressAutoClose { get; set; }
 
     public GlassStartMenuWindow(
         string windowClassName,
@@ -131,6 +133,7 @@ internal sealed class GlassStartMenuWindow : IDisposable
         PinnedAppIconService iconService,
         Action onOpenSettings,
         Action onOpenNativeStart,
+        Action<StartMenuAppItem?, WindowsSettingSearchItem?, int, int> onShowItemContextMenu,
         Action onClosed)
     {
         _compositor = compositor;
@@ -142,6 +145,7 @@ internal sealed class GlassStartMenuWindow : IDisposable
         _iconService = iconService;
         _onOpenSettings = onOpenSettings;
         _onOpenNativeStart = onOpenNativeStart;
+        _onShowItemContextMenu = onShowItemContextMenu;
         _onClosed = onClosed;
 
         float monitorW = monitor.Bounds.Width / _dpiScale;
@@ -1557,7 +1561,7 @@ internal sealed class GlassStartMenuWindow : IDisposable
         switch (msg)
         {
             case HostWin32.WM_ACTIVATE:
-                if ((wParam & 0xFFFF) == HostWin32.WA_INACTIVE)
+                if ((wParam & 0xFFFF) == HostWin32.WA_INACTIVE && !SuppressAutoClose)
                     Close();
                 return 0;
 
@@ -1759,9 +1763,15 @@ internal sealed class GlassStartMenuWindow : IDisposable
         if (_hoveredAppIndex < 0 || _hoveredAppIndex >= _displayedItems.Count) return;
 
         var entry = _displayedItems[_hoveredAppIndex];
-        if (entry.App is null) return;
+        if (!HostWin32.GetCursorPos(out var pt))
+            return;
 
-        _favoritesStore.ToggleFavorite(entry.App.Name, entry.App.LaunchPath);
+        _onShowItemContextMenu(entry.App, entry.Setting, pt.X, pt.Y);
+    }
+
+    public void RefreshAfterContextAction()
+    {
+        if (_disposed) return;
         RebuildDisplayedApps();
         Redraw();
     }
