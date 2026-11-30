@@ -363,6 +363,8 @@ public static class WindowsSettingsCatalog
                 "developpeur mode developpeur dev terminal", SettingIconKind.Terminal),
 
             // Outils Windows classiques
+            new("Gestionnaire des tâches", "Outil Windows", "taskmgr.exe",
+                "gestionnaire taches task manager performances processus cpu ram gpu demarrage", SettingIconKind.Tool),
             new("Panneau de configuration", "Outil Windows", "control.exe",
                 "panneau de configuration control panel classique options", SettingIconKind.Tool),
             new("Gestionnaire de périphériques", "Outil Windows", "devmgmt.msc",

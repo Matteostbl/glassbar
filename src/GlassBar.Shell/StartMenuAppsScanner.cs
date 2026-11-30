@@ -14,11 +14,44 @@ public sealed record ResolvedAppTarget(string ExecutablePath, string? Arguments,
 /// </summary>
 public static class StartMenuAppsScanner
 {
+    // Windows system/admin/accessibility subfolders that clutter the Applications grid
+    // (the useful system tools remain instantly accessible via Search and the Système tab)
+    private static readonly string[] ExcludedFolders =
+    [
+        "Accessibility",
+        "Accessories",
+        "Administrative Tools",
+        "Maintenance",
+        "System Tools",
+        "Windows Accessories",
+        "Windows Administrative Tools",
+        "Windows Ease of Access",
+        "Windows PowerShell",
+        "Windows System",
+        "SDK"
+    ];
+
+    private static readonly string[] ExcludedExactNames =
+    [
+        "Administrative Tools",
+        "File Explorer",
+        "Benchmark",
+        "Samples",
+        "Run",
+        "Control Panel",
+        "Command Prompt",
+        "Task Manager"
+    ];
+
     private static readonly string[] ExcludedTerms =
     [
         "uninstall", "désinstaller", "desinstaller", "remove ", "readme", "lisez-moi",
         "license", "licence", "manual", "documentation", "release notes", "changelog",
-        "website", "homepage", "visit ", "help ", "aide ", "report a bug", "command prompt"
+        "website", "homepage", "page d'accueil", "web pages", "visit ", "help ", "aide ",
+        "report a bug", "error reporter", "command prompt", "updater", "mise à jour",
+        "mises à jour", "app recovery", "setup -", "reference", "tutorial", "pydoc",
+        "config file", "a propos de ", "à propos de ", "configurer ", "install additional tools",
+        "device selector", "idle ("
     ];
 
     private static IReadOnlyList<StartMenuAppItem>? _cache;
@@ -45,8 +78,14 @@ public static class StartMenuAppsScanner
             {
                 foreach (string file in Directory.EnumerateFiles(root, "*.lnk", SearchOption.AllDirectories))
                 {
+                    if (IsInExcludedFolder(root, file))
+                        continue;
+
                     string name = Path.GetFileNameWithoutExtension(file).Trim();
                     if (string.IsNullOrWhiteSpace(name)) continue;
+
+                    if (ExcludedExactNames.Any(ex => string.Equals(name, ex, StringComparison.OrdinalIgnoreCase)))
+                        continue;
 
                     string lower = name.ToLowerInvariant();
                     if (ExcludedTerms.Any(lower.Contains))
@@ -59,11 +98,10 @@ public static class StartMenuAppsScanner
             catch { }
         }
 
-        // Always ensure essential built-in Windows apps are easy to reach
+        // Keep only the most useful everyday built-in Windows apps in the Apps list
         TryAddBuiltin(byName, "Explorateur de fichiers", Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"));
         TryAddBuiltin(byName, "Bloc-notes", Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "notepad.exe"));
         TryAddBuiltin(byName, "Calculatrice", Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "calc.exe"));
-        TryAddBuiltin(byName, "Gestionnaire des tâches", Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "taskmgr.exe"));
 
         var list = byName.Values
             .OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase)
@@ -72,6 +110,22 @@ public static class StartMenuAppsScanner
         _cache = list;
         _cacheTimeUtc = DateTime.UtcNow;
         return list;
+    }
+
+    private static bool IsInExcludedFolder(string root, string filePath)
+    {
+        string rel = Path.GetRelativePath(root, filePath);
+        string? dir = Path.GetDirectoryName(rel);
+        if (string.IsNullOrWhiteSpace(dir))
+            return false;
+
+        string[] segments = dir.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
+        foreach (string seg in segments)
+        {
+            if (ExcludedFolders.Any(ex => string.Equals(seg, ex, StringComparison.OrdinalIgnoreCase)))
+                return true;
+        }
+        return false;
     }
 
     private static void TryAddBuiltin(Dictionary<string, StartMenuAppItem> map, string name, string exePath)
