@@ -700,44 +700,103 @@ internal sealed class GlassBarWindow : IDisposable
             float dockX = _dockCapsule.X;
             float dockY = _dockCapsule.Y;
             float maxScale = MathF.Max(1.1f, _theme.Motion.HoverScale);
+            bool dark = _theme.IsDark;
 
-            for (int i = 0; i < _appSlots.Count; i++)
+            // Draw regular icons first, then hovered/dragged icon last so magnified squircle floats cleanly on top
+            int topIndex = -1;
+            for (int pass = 0; pass < 2; pass++)
             {
-                var (rect, app) = _appSlots[i];
-                float scale = i < _appScales.Length ? _appScales[i] : 1.0f;
-                bool isHovered = _hoveredZoneId == $"app_{i}";
-
-                bool isDraggedApp = _isDragging && _pressMode == DragMode.App && _dragAppIndex == i;
-                float progress = isDraggedApp ? 0.55f : Math.Clamp((scale - 1.0f) / (maxScale - 1.0f), 0f, 1f);
-                float drawSize = isDraggedApp ? baseIcon * 1.22f : baseIcon * scale;
-                float liftY = isDraggedApp ? 11f : progress * 13f;
-                float cx = isDraggedApp
-                    ? Math.Clamp(_dragCursorClientXDip, dockX + _appSlots[0].Rect.X, dockX + _appSlots[^1].Rect.Right)
-                    : dockX + rect.X + rect.Width * 0.5f;
-                float cy = dockY + rect.Y + rect.Height * 0.5f - 1.8f - liftY;
-                float ix = cx - drawSize * 0.5f;
-                float iy = cy - drawSize * 0.5f;
-
-                // Soft ambient icon grounding shadow on the glass (authentic macOS Dock depth!)
-                using (var shadowBrush = dc.CreateSolidColorBrush(new Color4(0f, 0f, 0f, 0.18f + 0.16f * progress)))
-                    dc.FillEllipse(new Ellipse(new Vector2(cx, dockY + rect.Bottom - 7f), drawSize * 0.34f, 3.0f), shadowBrush);
-
-                using ID2D1Bitmap? bmp = _d2d.CreateBitmapFromHIcon(dc, app.IconHandle);
-                if (bmp is not null)
+                for (int i = 0; i < _appSlots.Count; i++)
                 {
-                    float opacity = app.IsMinimized && !isHovered ? 0.78f : 1.0f;
-                    dc.DrawBitmap(
-                        bmp,
-                        new Vortice.RawRectF(ix, iy, ix + drawSize, iy + drawSize),
-                        opacity,
-                        InterpolationMode.HighQualityCubic,
-                        null,
-                        null);
-                }
-                else
-                {
-                    using var fb = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.22f));
-                    dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(ix, iy, drawSize, drawSize), 9f, 9f), fb);
+                    bool isHovered = _hoveredZoneId == $"app_{i}";
+                    bool isDraggedApp = _isDragging && _pressMode == DragMode.App && _dragAppIndex == i;
+                    bool isPriority = isDraggedApp || isHovered;
+
+                    if (pass == 0)
+                    {
+                        if (isPriority) { topIndex = i; continue; }
+                    }
+                    else if (i != topIndex)
+                    {
+                        continue;
+                    }
+
+                    var (rect, app) = _appSlots[i];
+                    float scale = i < _appScales.Length ? _appScales[i] : 1.0f;
+                    float progress = isDraggedApp ? 0.55f : Math.Clamp((scale - 1.0f) / (maxScale - 1.0f), 0f, 1f);
+
+                    float restTileSize = MathF.Min(baseIcon + 10f, MathF.Min(rect.Width - 2f, rect.Height - 8f));
+                    float tileSize = isDraggedApp ? restTileSize * 1.18f : restTileSize * scale;
+                    float tileRadius = tileSize * 0.24f;
+                    float liftY = isDraggedApp ? 11f : progress * 13f;
+
+                    float cx = isDraggedApp
+                        ? Math.Clamp(_dragCursorClientXDip, dockX + _appSlots[0].Rect.X, dockX + _appSlots[^1].Rect.Right)
+                        : dockX + rect.X + rect.Width * 0.5f;
+                    float cy = dockY + rect.Y + rect.Height * 0.5f - 2.6f - liftY;
+
+                    var tileRect = new RectangleF(cx - tileSize * 0.5f, cy - tileSize * 0.5f, tileSize, tileSize);
+                    var tileRr = new RoundedRectangle(tileRect, tileRadius, tileRadius);
+
+                    // 1. Soft ambient grounding shadow underneath the macOS squircle
+                    using (var shadowBrush = dc.CreateSolidColorBrush(new Color4(0f, 0f, 0f, 0.20f + 0.18f * progress)))
+                        dc.FillEllipse(new Ellipse(new Vector2(cx, dockY + rect.Bottom - 6.5f), tileSize * 0.36f, 2.8f), shadowBrush);
+
+                    // 2. Uniform macOS Frosted Glass Squircle container
+                    float boost = (isHovered || isDraggedApp) ? 0.06f : (app.IsActive ? 0.03f : 0f);
+                    GradientStop[] tileStops = dark
+                        ? [
+                            new GradientStop(0.00f, new Color4(1f, 1f, 1f, 0.15f + boost)),
+                            new GradientStop(0.50f, new Color4(1f, 1f, 1f, 0.08f + boost * 0.6f)),
+                            new GradientStop(1.00f, new Color4(1f, 1f, 1f, 0.05f + boost * 0.4f))
+                          ]
+                        : [
+                            new GradientStop(0.00f, new Color4(1f, 1f, 1f, 0.88f)),
+                            new GradientStop(1.00f, new Color4(0.93f, 0.95f, 0.98f, 0.78f))
+                          ];
+                    using (var stopCol = dc.CreateGradientStopCollection(tileStops))
+                    using (var fillBrush = dc.CreateLinearGradientBrush(
+                        new LinearGradientBrushProperties(new Vector2(tileRect.X, tileRect.Y), new Vector2(tileRect.X, tileRect.Bottom)),
+                        stopCol))
+                    {
+                        dc.FillRoundedRectangle(tileRr, fillBrush);
+                    }
+
+                    // 3. Crisp directional luminous glass rim on the squircle
+                    float rimTop = dark ? (isHovered || app.IsActive ? 0.46f : 0.28f) : 0.80f;
+                    float rimBot = dark ? (isHovered || app.IsActive ? 0.16f : 0.09f) : 0.32f;
+                    GradientStop[] rimStops =
+                    [
+                        new GradientStop(0.00f, new Color4(1f, 1f, 1f, rimTop)),
+                        new GradientStop(0.55f, new Color4(1f, 1f, 1f, rimTop * 0.42f)),
+                        new GradientStop(1.00f, new Color4(1f, 1f, 1f, rimBot))
+                    ];
+                    using (var rCol = dc.CreateGradientStopCollection(rimStops))
+                    using (var rBrush = dc.CreateLinearGradientBrush(
+                        new LinearGradientBrushProperties(new Vector2(tileRect.X, tileRect.Y), new Vector2(tileRect.Right, tileRect.Bottom)),
+                        rCol))
+                    {
+                        var insetRect = new RectangleF(tileRect.X + 0.5f, tileRect.Y + 0.5f, tileRect.Width - 1f, tileRect.Height - 1f);
+                        dc.DrawRoundedRectangle(new RoundedRectangle(insetRect, MathF.Max(1f, tileRadius - 0.5f), MathF.Max(1f, tileRadius - 0.5f)), rBrush, 0.95f);
+                    }
+
+                    // 4. Crisp app icon centered inside the macOS squircle tile
+                    float drawIcon = tileSize * 0.66f;
+                    float ix = cx - drawIcon * 0.5f;
+                    float iy = cy - drawIcon * 0.5f;
+
+                    using ID2D1Bitmap? bmp = _d2d.CreateBitmapFromHIcon(dc, app.IconHandle);
+                    if (bmp is not null)
+                    {
+                        float opacity = app.IsMinimized && !isHovered ? 0.78f : 1.0f;
+                        dc.DrawBitmap(
+                            bmp,
+                            new Vortice.RawRectF(ix, iy, ix + drawIcon, iy + drawIcon),
+                            opacity,
+                            InterpolationMode.HighQualityCubic,
+                            null,
+                            null);
+                    }
                 }
             }
         }
