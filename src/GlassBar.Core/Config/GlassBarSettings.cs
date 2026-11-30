@@ -24,9 +24,9 @@ public sealed class GlassBarSettings
     public float BlurRadius { get; set; } = 26.0f;
     public float Saturation { get; set; } = 1.85f;
     public float TintOpacityPercent { get; set; } = 16.0f; // 0..60%
-    public float CapsuleHeight { get; set; } = 56.0f;      // 44..68
-    public float CornerRadius { get; set; } = 20.0f;       // 10..28
-    public float IconSize { get; set; } = 28.0f;           // 22..36
+    public float CapsuleHeight { get; set; } = 64.0f;      // 44..78
+    public float CornerRadius { get; set; } = 22.0f;       // 10..34
+    public float IconSize { get; set; } = 32.0f;           // 22..42
     public float HoverScale { get; set; } = 1.42f;         // 1.10..1.65
 
     // Modular widgets
@@ -78,9 +78,9 @@ public sealed class GlassBarSettings
         BlurRadius = Math.Clamp(BlurRadius, 2f, 44f);
         Saturation = Math.Clamp(Saturation, 1.0f, 2.0f);
         TintOpacityPercent = Math.Clamp(TintOpacityPercent, 0f, 65f);
-        CapsuleHeight = Math.Clamp(CapsuleHeight, 44f, 68f);
-        CornerRadius = Math.Clamp(CornerRadius, 10f, 28f);
-        IconSize = Math.Clamp(IconSize, 22f, 36f);
+        CapsuleHeight = Math.Clamp(CapsuleHeight, 44f, 78f);
+        CornerRadius = Math.Clamp(CornerRadius, 10f, 34f);
+        IconSize = Math.Clamp(IconSize, 22f, 42f);
         HoverScale = Math.Clamp(HoverScale, 1.05f, 1.65f);
         NormalizeSectionOrder();
     }
@@ -132,9 +132,9 @@ public sealed class GlassBarSettings
         BlurRadius = 26.0f;
         Saturation = 1.85f;
         TintOpacityPercent = 16.0f;
-        CapsuleHeight = 56.0f;
-        CornerRadius = 20.0f;
-        IconSize = 28.0f;
+        CapsuleHeight = 64.0f;
+        CornerRadius = 22.0f;
+        IconSize = 32.0f;
         HoverScale = 1.42f;
         IsCompactMode = false;
         PerformanceMode = false;

@@ -424,7 +424,7 @@ internal sealed class GlassBarWindow : IDisposable
         float circleBtnSize = tileH - 4f; // Crisp standalone iOS Control Center circular glass buttons
         float circlePadY = tilePadY + 2f;
         float circleGap = compact ? 5f : 6f;
-        float clockW = isNarrow ? 96f : (compact ? 142f : 158f);
+        float clockW = isNarrow ? 96f : (compact ? 136f : 150f);
         float dividerSpace = 14f;
         float appSlotW = compact ? 38f : _theme.Layout.IconSlotWidth;
         float appGap = compact ? 3f : _theme.Layout.IconSlotGap;
@@ -1300,34 +1300,30 @@ internal sealed class GlassBarWindow : IDisposable
             return;
         }
 
-        // Left half: Day (coral-red uppercase) + Date (bold white), matching reference!
-        float divX = r.X + r.Width * 0.515f;
-        float leftX = r.X + 11f;
-        float leftW = divX - leftX - 6f;
+        // Left half: Day (coral-red uppercase) + Date (bold white), cleanly vertically centered!
+        float midY = r.Y + r.Height * 0.5f;
+        float leftX = r.X + 12f;
+        float leftW = r.Width * 0.50f;
 
         _microBold9.TextAlignment = TextAlignment.Leading;
-        dc.DrawText(dayName, _microBold9, new Vortice.Mathematics.Rect(leftX, r.Y + 6.5f, leftW, 13f), redBrush);
+        dc.DrawText(dayName, _microBold9, new Vortice.Mathematics.Rect(leftX, midY - 16.0f, leftW, 13f), redBrush);
 
         _bold13.TextAlignment = TextAlignment.Leading;
-        dc.DrawText(dateStr, _bold13, new Vortice.Mathematics.Rect(leftX, r.Y + 19.5f, leftW, 18f), primaryBrush);
+        dc.DrawText(dateStr, _bold13, new Vortice.Mathematics.Rect(leftX, midY - 2.5f, leftW, 19f), primaryBrush);
 
-        // Delicate center vertical divider (exact reference match)
-        using (var divBrush = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.16f) : new Color4(0f, 0f, 0f, 0.12f)))
-            dc.DrawLine(new Vector2(divX, r.Y + 9.5f), new Vector2(divX, r.Bottom - 9.5f), divBrush, 0.85f);
-
-        // Right half: Bold time at top + crisp live weather icon & temperature underneath!
-        float rightX = divX + 6f;
-        float rightEdge = r.Right - 11f;
-        float rightW = rightEdge - rightX;
+        // Right half: Bold time at top + crisp live weather icon & temperature underneath (no divider line!)
+        float rightEdge = r.Right - 12f;
+        float rightW = r.Width * 0.44f;
+        float rightX = rightEdge - rightW;
 
         if (_weather.HasData)
         {
             _bold15.TextAlignment = TextAlignment.Trailing;
-            dc.DrawText(timeStr, _bold15, new Vortice.Mathematics.Rect(rightX, r.Y + 3.5f, rightW, 20f), primaryBrush);
+            dc.DrawText(timeStr, _bold15, new Vortice.Mathematics.Rect(rightX, midY - 19.0f, rightW, 20f), primaryBrush);
 
             string tempStr = $"{_weather.TemperatureC}°";
             float tempW = tempStr.Length >= 3 ? 25f : 19f;
-            float tempY = r.Y + 23.0f;
+            float tempY = midY + 1.5f;
             float iconCenterY = tempY + 7.5f;
             float iconCenterX = rightEdge - tempW - 8.5f;
 

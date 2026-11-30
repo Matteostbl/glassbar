@@ -416,17 +416,17 @@ internal sealed class GlassSettingsWindow : IDisposable
         // Group 3: Geometry sliders (3 rows)
         DrawGroupedCardBackground(dc, x, y, w, 46f * 3, dark);
         DrawSliderRow(dc, x, y, w, 46f, "height", "Hauteur de la barre", $"{_settings.CapsuleHeight:0} px",
-            _settings.CapsuleHeight, 44f, 68f, dark, primary, secondary, accent,
+            _settings.CapsuleHeight, 44f, 78f, dark, primary, secondary, accent,
             v => { float r = MathF.Round(v); if (MathF.Abs(r - _settings.CapsuleHeight) >= 0.5f) { _settings.CapsuleHeight = r; _onAppearanceChanged(); } });
         DrawRowDivider(dc, x, y + 46f, w, dark);
 
         DrawSliderRow(dc, x, y + 46f, w, 46f, "radius", "Arrondi des coins", $"{_settings.CornerRadius:0} px",
-            _settings.CornerRadius, 10f, 28f, dark, primary, secondary, accent,
+            _settings.CornerRadius, 10f, 34f, dark, primary, secondary, accent,
             v => { float r = MathF.Round(v); if (MathF.Abs(r - _settings.CornerRadius) >= 0.5f) { _settings.CornerRadius = r; _onAppearanceChanged(); } });
         DrawRowDivider(dc, x, y + 92f, w, dark);
 
         DrawSliderRow(dc, x, y + 92f, w, 46f, "iconsize", "Taille des icônes", $"{_settings.IconSize:0} px",
-            _settings.IconSize, 22f, 36f, dark, primary, secondary, accent,
+            _settings.IconSize, 22f, 42f, dark, primary, secondary, accent,
             v => { float r = MathF.Round(v); if (MathF.Abs(r - _settings.IconSize) >= 0.5f) { _settings.IconSize = r; _onAppearanceChanged(); } });
     }
 
