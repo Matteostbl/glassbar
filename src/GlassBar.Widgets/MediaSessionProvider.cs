@@ -150,13 +150,16 @@ public sealed class MediaSessionProvider : IDisposable
             var props = await session.TryGetMediaPropertiesAsync();
             var playback = session.GetPlaybackInfo();
             var status = playback?.PlaybackStatus;
+            bool isActiveStatus = status is GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing
+                                         or GlobalSystemMediaTransportControlsSessionPlaybackStatus.Paused
+                                         or GlobalSystemMediaTransportControlsSessionPlaybackStatus.Changing;
             bool isPlaying = status is GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing
                                     or GlobalSystemMediaTransportControlsSessionPlaybackStatus.Changing;
 
             string title = props?.Title?.Trim() ?? string.Empty;
             string artist = props?.Artist?.Trim() ?? string.Empty;
 
-            if (string.IsNullOrEmpty(title))
+            if (!isActiveStatus || string.IsNullOrEmpty(title))
             {
                 Current = new MediaSnapshot(false, string.Empty, string.Empty, false, null, _thumbVersion);
                 MediaChanged?.Invoke();

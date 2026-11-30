@@ -394,7 +394,7 @@ internal sealed class GlassBarWindow : IDisposable
         _weather = weather;
 
         bool isNarrow = _barWidthDip < 1200f || _monitor.IsPortrait;
-        bool shouldShowMusic = _settings.ShowMusicWidget && !isNarrow && _media.HasSession && _media.IsPlaying;
+        bool shouldShowMusic = _settings.ShowMusicWidget && !isNarrow && _media.HasSession;
 
         if (hadActiveMusic != shouldShowMusic)
         {
@@ -448,7 +448,7 @@ internal sealed class GlassBarWindow : IDisposable
         float appSlotW = compact ? 38f : _theme.Layout.IconSlotWidth;
         float appGap = compact ? 5.5f : _theme.Layout.IconSlotGap;
 
-        _showMusic = _settings.ShowMusicWidget && !isNarrow && _media.HasSession && _media.IsPlaying;
+        _showMusic = _settings.ShowMusicWidget && !isNarrow && _media.HasSession;
         _showCalendar = _settings.ShowCalendarWidget && !isNarrow;
         _showSystem = _settings.ShowSystemClusterWidget;
         _showClock = _settings.ShowClockWidget;
