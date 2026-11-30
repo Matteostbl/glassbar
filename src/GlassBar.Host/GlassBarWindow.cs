@@ -847,7 +847,21 @@ internal sealed class GlassBarWindow : IDisposable
         using ID2D1Bitmap? cover = _media.HasSession ? _d2d.CreateBitmapFromBytes(dc, _media.ThumbnailBytes) : null;
         if (cover is not null)
         {
-            dc.DrawBitmap(cover, new Vortice.RawRectF(artRect.X, artRect.Y, artRect.Right, artRect.Bottom), 1f, InterpolationMode.HighQualityCubic, null, null);
+            // True center-crop Fill (object-fit: cover) so 16:9 YouTube thumbnails never stretch into a 1:1 square
+            var sz = cover.Size;
+            float bw = sz.Width;
+            float bh = sz.Height;
+            Vortice.RawRectF srcRect = bw > bh
+                ? new Vortice.RawRectF((bw - bh) * 0.5f, 0f, bw - (bw - bh) * 0.5f, bh)
+                : new Vortice.RawRectF(0f, (bh - bw) * 0.5f, bw, bh - (bh - bw) * 0.5f);
+
+            dc.DrawBitmap(
+                cover,
+                new Vortice.RawRectF(artRect.X, artRect.Y, artRect.Right, artRect.Bottom),
+                1f,
+                InterpolationMode.HighQualityCubic,
+                srcRect,
+                null);
         }
         else
         {
