@@ -313,7 +313,12 @@ internal static class Program
             onPasteCalendarIcs: PasteCalendarFromClipboard,
             onTestCalendarToast: ShowTestCalendarNotification,
             onQuit: () => HostWin32.PostQuitMessage(0),
-            onClosed: () => _settingsWindow = null);
+            onClosed: () =>
+            {
+                _settingsWindow = null;
+                RefreshDockAppsOnAllBars();
+            });
+        RefreshDockAppsOnAllBars();
     }
 
     private static void PasteCalendarFromClipboard()
@@ -414,6 +419,7 @@ internal static class Program
                 },
                 onSectionOrderCommitted: () => Settings.Save(),
                 onShowClockCalendar: ShowClockCalendarFlyout,
+                onOpenSettings: OpenSettingsWindow,
                 onMediaPlayPause: () => _mediaProvider?.TogglePlayPause(),
                 onMediaSkip: next =>
                 {
@@ -575,6 +581,25 @@ internal static class Program
         for (int i = 0; i < _pinnedStore.Items.Count; i++)
         {
             var pin = _pinnedStore.Items[i];
+            if (pin.ExecutablePath.Equals("glassbar://settings", StringComparison.OrdinalIgnoreCase))
+            {
+                result.Add(new DockAppItem
+                {
+                    Name = pin.Name,
+                    ExecutablePath = pin.ExecutablePath,
+                    Arguments = pin.Arguments,
+                    AppUserModelId = pin.AppUserModelId,
+                    IconPath = pin.IconPath,
+                    IconHandle = 0,
+                    IsPinned = true,
+                    IsRunning = _settingsWindow is not null,
+                    IsActive = _settingsWindow is not null,
+                    IsMinimized = false,
+                    RunningHwnd = _settingsWindow?.Hwnd ?? 0
+                });
+                continue;
+            }
+
             var match = pinMatches[i];
 
             nint icon = match is not null && match.IconHandle != 0
@@ -782,7 +807,12 @@ internal static class Program
         string appName = app.Name.Length > 24 ? app.Name[..23] + "…" : app.Name;
         var items = new List<GlassMenuEntry>();
 
-        if (app.IsRunning && app.RunningHwnd != 0)
+        if (app.ExecutablePath.Equals("glassbar://settings", StringComparison.OrdinalIgnoreCase))
+        {
+            items.Add(new("Ouvrir Réglages GlassBar", OnClick: () => OpenSettingsWindow(sourceBar)));
+            items.Add(new("Paramètres Windows…", OnClick: () => ShellActions.OpenSettingsUri("ms-settings:")));
+        }
+        else if (app.IsRunning && app.RunningHwnd != 0)
         {
             items.Add(new(app.IsMinimized ? $"Afficher {appName}" : (app.IsActive ? $"Masquer {appName}" : $"Afficher {appName}"),
                 OnClick: () => WindowTracker.ActivateOrToggleMinimize(app.RunningHwnd)));

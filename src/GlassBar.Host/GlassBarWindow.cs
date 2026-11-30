@@ -48,6 +48,7 @@ internal sealed class GlassBarWindow : IDisposable
     private readonly Action<string, string> _onReorderSection;
     private readonly Action _onSectionOrderCommitted;
     private readonly Action<GlassBarWindow, int, int> _onShowClockCalendar;
+    private readonly Action<GlassBarWindow> _onOpenSettings;
     private readonly Action _onMediaPlayPause;
     private readonly Action<bool> _onMediaSkip;
     private readonly Action<int> _onVolumeScroll;
@@ -177,6 +178,7 @@ internal sealed class GlassBarWindow : IDisposable
         Action<string, string> onReorderSection,
         Action onSectionOrderCommitted,
         Action<GlassBarWindow, int, int> onShowClockCalendar,
+        Action<GlassBarWindow> onOpenSettings,
         Action onMediaPlayPause,
         Action<bool> onMediaSkip,
         Action<int> onVolumeScroll,
@@ -200,6 +202,7 @@ internal sealed class GlassBarWindow : IDisposable
         _onReorderSection = onReorderSection;
         _onSectionOrderCommitted = onSectionOrderCommitted;
         _onShowClockCalendar = onShowClockCalendar;
+        _onOpenSettings = onOpenSettings;
         _onMediaPlayPause = onMediaPlayPause;
         _onMediaSkip = onMediaSkip;
         _onVolumeScroll = onVolumeScroll;
@@ -785,17 +788,24 @@ internal sealed class GlassBarWindow : IDisposable
                     float ix = cx - drawIcon * 0.5f;
                     float iy = cy - drawIcon * 0.5f;
 
-                    using ID2D1Bitmap? bmp = _d2d.CreateBitmapFromHIcon(dc, app.IconHandle);
-                    if (bmp is not null)
+                    if (app.ExecutablePath.Equals("glassbar://settings", StringComparison.OrdinalIgnoreCase))
                     {
-                        float opacity = app.IsMinimized && !isHovered ? 0.78f : 1.0f;
-                        dc.DrawBitmap(
-                            bmp,
-                            new Vortice.RawRectF(ix, iy, ix + drawIcon, iy + drawIcon),
-                            opacity,
-                            InterpolationMode.HighQualityCubic,
-                            null,
-                            null);
+                        DrawSettingsGearIcon(dc, cx, cy, drawIcon, dark);
+                    }
+                    else
+                    {
+                        using ID2D1Bitmap? bmp = _d2d.CreateBitmapFromHIcon(dc, app.IconHandle);
+                        if (bmp is not null)
+                        {
+                            float opacity = app.IsMinimized && !isHovered ? 0.78f : 1.0f;
+                            dc.DrawBitmap(
+                                bmp,
+                                new Vortice.RawRectF(ix, iy, ix + drawIcon, iy + drawIcon),
+                                opacity,
+                                InterpolationMode.HighQualityCubic,
+                                null,
+                                null);
+                        }
                     }
                 }
             }
@@ -804,6 +814,45 @@ internal sealed class GlassBarWindow : IDisposable
         {
             CompositionInterop.EndDraw(_iconOverlaySurface);
         }
+    }
+
+    private static void DrawSettingsGearIcon(ID2D1DeviceContext dc, float cx, float cy, float size, bool dark)
+    {
+        // Authentic macOS System Settings metallic-frosted cogwheel vector glyph
+        float outerR = size * 0.44f;
+        float ringR = size * 0.29f;
+        float holeR = size * 0.14f;
+        float toothW = MathF.Max(2.4f, size * 0.125f);
+
+        var metalLight = dark ? new Color4(0.92f, 0.94f, 0.98f, 0.96f) : new Color4(0.24f, 0.27f, 0.34f, 0.95f);
+        var metalMid = dark ? new Color4(0.68f, 0.72f, 0.80f, 0.94f) : new Color4(0.42f, 0.46f, 0.54f, 0.92f);
+        var innerDark = dark ? new Color4(0.14f, 0.16f, 0.22f, 0.88f) : new Color4(0.92f, 0.94f, 0.97f, 0.92f);
+
+        GradientStop[] gearStops =
+        [
+            new GradientStop(0f, metalLight),
+            new GradientStop(1f, metalMid)
+        ];
+        using var gCol = dc.CreateGradientStopCollection(gearStops);
+        using var gearBrush = dc.CreateLinearGradientBrush(
+            new LinearGradientBrushProperties(new Vector2(cx, cy - outerR), new Vector2(cx, cy + outerR)), gCol);
+        using var holeBrush = dc.CreateSolidColorBrush(innerDark);
+
+        // 8 evenly spaced precision teeth
+        for (int t = 0; t < 8; t++)
+        {
+            float a = t * MathF.PI / 4f;
+            dc.DrawLine(
+                new Vector2(cx + MathF.Cos(a) * (ringR * 0.78f), cy + MathF.Sin(a) * (ringR * 0.78f)),
+                new Vector2(cx + MathF.Cos(a) * outerR, cy + MathF.Sin(a) * outerR),
+                gearBrush,
+                toothW);
+        }
+
+        // Main gear body + inner bearing ring + dark center axle
+        dc.FillEllipse(new Ellipse(new Vector2(cx, cy), ringR, ringR), gearBrush);
+        dc.FillEllipse(new Ellipse(new Vector2(cx, cy), holeR, holeR), holeBrush);
+        dc.DrawEllipse(new Ellipse(new Vector2(cx, cy), holeR, holeR), gearBrush, MathF.Max(1.0f, size * 0.045f));
     }
 
     /// <summary>
@@ -1908,7 +1957,9 @@ internal sealed class GlassBarWindow : IDisposable
                 if (zone.Value.AppIndex >= 0 && zone.Value.AppIndex < _appSlots.Count)
                 {
                     DockAppItem app = _appSlots[zone.Value.AppIndex].App;
-                    if (app.IsRunning && app.RunningHwnd != 0)
+                    if (app.ExecutablePath.Equals("glassbar://settings", StringComparison.OrdinalIgnoreCase))
+                        _onOpenSettings(this);
+                    else if (app.IsRunning && app.RunningHwnd != 0)
                         WindowTracker.ActivateOrToggleMinimize(app.RunningHwnd);
                     else
                         PinnedAppIconService.Launch(app.ExecutablePath, app.Arguments);

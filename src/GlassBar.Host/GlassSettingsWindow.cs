@@ -498,10 +498,26 @@ internal sealed class GlassSettingsWindow : IDisposable
                 float ry = y + i * rowH;
                 if (i > 0) DrawRowDivider(dc, x, ry, w, dark);
 
-                nint hIcon = _pinnedIcons.GetIconForPath(pin.ExecutablePath);
-                using ID2D1Bitmap? bmp = _d2d.CreateBitmapFromHIcon(dc, hIcon);
-                if (bmp is not null)
-                    dc.DrawBitmap(bmp, new Vortice.RawRectF(x + 12f, ry + 9f, x + 36f, ry + 33f), 1f, InterpolationMode.HighQualityCubic, null, null);
+                if (pin.ExecutablePath.Equals("glassbar://settings", StringComparison.OrdinalIgnoreCase))
+                {
+                    float gx = x + 24f;
+                    float gy = ry + 21f;
+                    using var gb = dc.CreateSolidColorBrush(primary);
+                    for (int t = 0; t < 8; t++)
+                    {
+                        float a = t * MathF.PI / 4f;
+                        dc.DrawLine(new Vector2(gx + MathF.Cos(a) * 4.5f, gy + MathF.Sin(a) * 4.5f),
+                                    new Vector2(gx + MathF.Cos(a) * 8.0f, gy + MathF.Sin(a) * 8.0f), gb, 2.2f);
+                    }
+                    dc.DrawEllipse(new Ellipse(new Vector2(gx, gy), 5.2f, 5.2f), gb, 2.2f);
+                }
+                else
+                {
+                    nint hIcon = _pinnedIcons.GetIconForPath(pin.ExecutablePath, pin.IconPath);
+                    using ID2D1Bitmap? bmp = _d2d.CreateBitmapFromHIcon(dc, hIcon);
+                    if (bmp is not null)
+                        dc.DrawBitmap(bmp, new Vortice.RawRectF(x + 12f, ry + 9f, x + 36f, ry + 33f), 1f, InterpolationMode.HighQualityCubic, null, null);
+                }
 
                 DrawRowLabel(dc, x + 46f, ry, w - 190f, rowH, pin.Name, primary);
 
