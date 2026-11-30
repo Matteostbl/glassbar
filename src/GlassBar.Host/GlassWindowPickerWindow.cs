@@ -178,8 +178,8 @@ internal sealed class GlassWindowPickerWindow : IDisposable
         if (_disposed) return;
 
         bool dark = _theme.IsDark;
-        Color4 primary = dark ? new Color4(0.97f, 0.98f, 1.00f, 0.96f) : new Color4(0.08f, 0.09f, 0.12f, 0.94f);
-        Color4 secondary = dark ? new Color4(0.84f, 0.87f, 0.92f, 0.66f) : new Color4(0.22f, 0.25f, 0.30f, 0.60f);
+        Color4 primary = dark ? new Color4(0.98f, 0.99f, 1.00f, 0.98f) : new Color4(0.07f, 0.08f, 0.11f, 0.96f);
+        Color4 secondary = dark ? new Color4(0.86f, 0.89f, 0.94f, 0.78f) : new Color4(0.20f, 0.23f, 0.28f, 0.72f);
         Color4 macBlue = new Color4(0.04f, 0.52f, 1.00f, 1f);
         Color4 macRed = new Color4(1.00f, 0.37f, 0.34f, 1f);
 
@@ -188,14 +188,14 @@ internal sealed class GlassWindowPickerWindow : IDisposable
             using var primaryBrush = dc.CreateSolidColorBrush(primary);
             using var secondaryBrush = dc.CreateSolidColorBrush(secondary);
             using var whiteBrush = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.98f));
-            using var cardBg = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.055f) : new Color4(1f, 1f, 1f, 0.36f));
-            using var cardBgHov = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.13f) : new Color4(1f, 1f, 1f, 0.62f));
-            using var cardRim = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.14f) : new Color4(0f, 0f, 0f, 0.10f));
-            using var cardRimHov = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.36f) : new Color4(0.04f, 0.52f, 1f, 0.55f));
-            using var activeRim = dc.CreateSolidColorBrush(new Color4(macBlue.R, macBlue.G, macBlue.B, 0.85f));
-            using var previewBg = dc.CreateSolidColorBrush(dark ? new Color4(0.06f, 0.08f, 0.12f, 0.56f) : new Color4(0.90f, 0.92f, 0.96f, 0.65f));
-            using var closeHovBg = dc.CreateSolidColorBrush(new Color4(macRed.R, macRed.G, macRed.B, 0.86f));
-            using var closeBg = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.08f) : new Color4(0f, 0f, 0f, 0.06f));
+            using var cardBg = dc.CreateSolidColorBrush(dark ? new Color4(0.04f, 0.05f, 0.08f, 0.26f) : new Color4(1f, 1f, 1f, 0.42f));
+            using var cardBgHov = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.14f) : new Color4(1f, 1f, 1f, 0.72f));
+            using var cardRim = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.16f) : new Color4(0f, 0f, 0f, 0.12f));
+            using var cardRimHov = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.40f) : new Color4(0.04f, 0.52f, 1f, 0.55f));
+            using var activeRim = dc.CreateSolidColorBrush(new Color4(macBlue.R, macBlue.G, macBlue.B, 0.90f));
+            using var previewBg = dc.CreateSolidColorBrush(dark ? new Color4(0.05f, 0.07f, 0.11f, 0.65f) : new Color4(0.90f, 0.92f, 0.96f, 0.72f));
+            using var closeHovBg = dc.CreateSolidColorBrush(new Color4(macRed.R, macRed.G, macRed.B, 0.88f));
+            using var closeBg = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.12f) : new Color4(0f, 0f, 0f, 0.08f));
 
             for (int i = 0; i < _hits.Count; i++)
             {
