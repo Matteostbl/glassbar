@@ -889,17 +889,18 @@ internal sealed class GlassBarWindow : IDisposable
         using var pBrush = dc.CreateSolidColorBrush(primary);
         using var sBrush = dc.CreateSolidColorBrush(secondary);
 
-        float titleY = r.Y + 4.5f;
-        float artistY = r.Y + 17.5f;
+        float stackTop = r.Y + (r.Height - 37.5f) * 0.5f;
+        float titleY = stackTop;
+        float artistY = stackTop + 15.5f;
         _bold11.TextAlignment = TextAlignment.Leading;
-        dc.DrawText(title, _bold11, new Vortice.Mathematics.Rect(textX, titleY, textW, 14f), pBrush);
+        dc.DrawText(title, _bold11, new Vortice.Mathematics.Rect(textX, titleY, textW, 14.5f), pBrush);
 
         _regular10.TextAlignment = TextAlignment.Leading;
-        dc.DrawText(artist, _regular10, new Vortice.Mathematics.Rect(textX, artistY, textW, 12.5f), sBrush);
+        dc.DrawText(artist, _regular10, new Vortice.Mathematics.Rect(textX, artistY, textW, 13f), sBrush);
 
-        // Live white pill progress bar (reference match)
-        float barH = 3.0f;
-        float barY = r.Bottom - 8.0f;
+        // Live white pill progress bar (tightly grouped beneath artist at any bar height!)
+        float barH = 3.2f;
+        float barY = stackTop + 33.5f;
         using (var trackBrush = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.18f) : new Color4(0f, 0f, 0f, 0.15f)))
             dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(textX, barY, textW, barH), barH * 0.5f, barH * 0.5f), trackBrush);
 
@@ -1017,11 +1018,12 @@ internal sealed class GlassBarWindow : IDisposable
         using var redBrush = dc.CreateSolidColorBrush(new Color4(1.00f, 0.35f, 0.32f, 1f));
         using var whiteBrush = dc.CreateSolidColorBrush(primary);
 
+        float tileMidY = leftTile.Y + leftTile.Height * 0.5f;
         _microBold9.TextAlignment = TextAlignment.Center;
-        dc.DrawText(shortDay, _microBold9, new Vortice.Mathematics.Rect(leftTile.X, leftTile.Y + 2f, leftTile.Width, 12f), redBrush);
+        dc.DrawText(shortDay, _microBold9, new Vortice.Mathematics.Rect(leftTile.X, tileMidY - 15.0f, leftTile.Width, 12.5f), redBrush);
 
         _bold15.TextAlignment = TextAlignment.Center;
-        dc.DrawText(dayNum, _bold15, new Vortice.Mathematics.Rect(leftTile.X, leftTile.Y + 12f, leftTile.Width, leftTile.Height - 13f), whiteBrush);
+        dc.DrawText(dayNum, _bold15, new Vortice.Mathematics.Rect(leftTile.X, tileMidY - 3.0f, leftTile.Width, 19f), whiteBrush);
 
         // Glowing live status dot on corner of mini calendar badge when active or imminent
         if (isLive || isImminent)
@@ -1032,8 +1034,10 @@ internal sealed class GlassBarWindow : IDisposable
             dc.FillEllipse(new Ellipse(new Vector2(leftTile.Right - 3.5f, leftTile.Top + 3.5f), 3.0f, 3.0f), dotCol);
         }
 
-        float textX = leftTile.Right + 8f;
-        float textW = r.Right - textX - 9f;
+        float textX = leftTile.Right + 9f;
+        float textW = r.Right - textX - 10f;
+        int maxTitleChars = Math.Max(15, (int)((textW - 6f) / 5.8f));
+        int maxSubChars = Math.Max(18, (int)(textW / 5.2f));
 
         Color4 accentBarColor;
         string title;
@@ -1044,8 +1048,8 @@ internal sealed class GlassBarWindow : IDisposable
             accentBarColor = isLive
                 ? new Color4(0.20f, 0.88f, 0.48f, 1f)
                 : Direct2DContext.ToColor4(RgbaColor.ParseHex(ev.AccentColorHex));
-            title = Truncate(ev.Title, 16);
-            subtitle = Truncate(ev.FormatSubtitle(now), 19);
+            title = Truncate(ev.Title, maxTitleChars);
+            subtitle = Truncate(ev.FormatSubtitle(now), maxSubChars);
         }
         else if (_calendar.HasConfiguredCalendars)
         {
@@ -1065,21 +1069,22 @@ internal sealed class GlassBarWindow : IDisposable
 
         if (isLive && ev is not null)
         {
-            // Live active layout: Title + remaining time + real-time meeting progress bar (matches Music Bar!)
-            float titleY = r.Y + 4.5f;
-            float subY = r.Y + 17.5f;
+            // Live active layout: tightly grouped centered stack (Title + remaining time + progress bar)
+            float stackTop = r.Y + (r.Height - 37.5f) * 0.5f;
+            float titleY = stackTop;
+            float subY = stackTop + 15.5f;
 
             using (var barBrush = dc.CreateSolidColorBrush(accentBarColor))
                 dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(textX, titleY + 2f, 2.5f, 10.5f), 1.25f, 1.25f), barBrush);
 
             _bold11.TextAlignment = TextAlignment.Leading;
-            dc.DrawText(title, _bold11, new Vortice.Mathematics.Rect(textX + 6f, titleY, textW - 6f, 14f), pBrush);
+            dc.DrawText(title, _bold11, new Vortice.Mathematics.Rect(textX + 6f, titleY, textW - 6f, 14.5f), pBrush);
 
             _regular10.TextAlignment = TextAlignment.Leading;
-            dc.DrawText(subtitle, _regular10, new Vortice.Mathematics.Rect(textX, subY, textW, 12.5f), sBrush);
+            dc.DrawText(subtitle, _regular10, new Vortice.Mathematics.Rect(textX, subY, textW, 13f), sBrush);
 
-            float barH = 3.0f;
-            float barY = r.Bottom - 8.0f;
+            float barH = 3.2f;
+            float barY = stackTop + 33.5f;
             using (var trackBrush = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.18f) : new Color4(0f, 0f, 0f, 0.14f)))
                 dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(textX, barY, textW, barH), barH * 0.5f, barH * 0.5f), trackBrush);
 
@@ -1090,8 +1095,9 @@ internal sealed class GlassBarWindow : IDisposable
         }
         else
         {
-            float line1Y = r.Y + 7f;
-            float line2Y = r.Y + r.Height * 0.50f;
+            float stackTop = r.Y + (r.Height - 31f) * 0.5f;
+            float line1Y = stackTop;
+            float line2Y = stackTop + 16f;
 
             using (var barBrush = dc.CreateSolidColorBrush(accentBarColor))
                 dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(textX, line1Y + 2f, 2.5f, 12.5f), 1.25f, 1.25f), barBrush);
