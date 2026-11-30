@@ -583,6 +583,14 @@ internal static class Program
             var pin = _pinnedStore.Items[i];
             if (pin.ExecutablePath.Equals("glassbar://settings", StringComparison.OrdinalIgnoreCase))
             {
+                TrackedWindow? winSettings = openWindows.FirstOrDefault(w =>
+                    w.ProcessName.Equals("ApplicationFrameHost", StringComparison.OrdinalIgnoreCase) &&
+                    (w.Title.Equals("Paramètres", StringComparison.OrdinalIgnoreCase) ||
+                     w.Title.Equals("Settings", StringComparison.OrdinalIgnoreCase)));
+
+                if (winSettings is not null)
+                    consumedIdentityKeys.Add(GetWindowIdentityKey(winSettings));
+
                 result.Add(new DockAppItem
                 {
                     Name = pin.Name,
@@ -592,10 +600,10 @@ internal static class Program
                     IconPath = pin.IconPath,
                     IconHandle = 0,
                     IsPinned = true,
-                    IsRunning = _settingsWindow is not null,
-                    IsActive = _settingsWindow is not null,
-                    IsMinimized = false,
-                    RunningHwnd = _settingsWindow?.Hwnd ?? 0
+                    IsRunning = winSettings is not null,
+                    IsActive = winSettings?.IsActive ?? false,
+                    IsMinimized = winSettings?.IsMinimized ?? false,
+                    RunningHwnd = winSettings?.Hwnd ?? 0
                 });
                 continue;
             }
@@ -809,8 +817,16 @@ internal static class Program
 
         if (app.ExecutablePath.Equals("glassbar://settings", StringComparison.OrdinalIgnoreCase))
         {
-            items.Add(new("Ouvrir Réglages GlassBar", OnClick: () => OpenSettingsWindow(sourceBar)));
-            items.Add(new("Paramètres Windows…", OnClick: () => ShellActions.OpenSettingsUri("ms-settings:")));
+            if (app.IsRunning && app.RunningHwnd != 0)
+            {
+                items.Add(new(app.IsMinimized ? "Afficher Paramètres" : (app.IsActive ? "Masquer Paramètres" : "Afficher Paramètres"),
+                    OnClick: () => WindowTracker.ActivateOrToggleMinimize(app.RunningHwnd)));
+            }
+            else
+            {
+                items.Add(new("Ouvrir Paramètres Windows", OnClick: () => ShellActions.OpenSettingsUri("ms-settings:")));
+            }
+            items.Add(new("Réglages GlassBar…", OnClick: () => OpenSettingsWindow(sourceBar)));
         }
         else if (app.IsRunning && app.RunningHwnd != 0)
         {

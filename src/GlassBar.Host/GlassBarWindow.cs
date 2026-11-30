@@ -2147,10 +2147,10 @@ internal sealed class GlassBarWindow : IDisposable
                 if (zone.Value.AppIndex >= 0 && zone.Value.AppIndex < _appSlots.Count)
                 {
                     DockAppItem app = _appSlots[zone.Value.AppIndex].App;
-                    if (app.ExecutablePath.Equals("glassbar://settings", StringComparison.OrdinalIgnoreCase))
-                        _onOpenSettings(this);
-                    else if (app.IsRunning && app.RunningHwnd != 0)
+                    if (app.IsRunning && app.RunningHwnd != 0)
                         WindowTracker.ActivateOrToggleMinimize(app.RunningHwnd);
+                    else if (app.ExecutablePath.Equals("glassbar://settings", StringComparison.OrdinalIgnoreCase))
+                        ShellActions.OpenSettingsUri("ms-settings:");
                     else
                         PinnedAppIconService.Launch(app.ExecutablePath, app.Arguments);
                 }
