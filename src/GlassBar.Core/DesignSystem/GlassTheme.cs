@@ -69,7 +69,7 @@ public sealed class LayoutTokens
     public float CapsuleHeight { get; set; } = 58.0f;
     public float CompactCapsuleHeight { get; set; } = 46.0f;
     public float CornerRadius { get; set; } = 19.0f;
-    public float BottomMargin { get; set; } = 14.0f;
+    public float BottomMargin { get; set; } = 20.0f;
     public float SideMargin { get; set; } = 16.0f;
     public float CapsuleGap { get; set; } = 6.0f;
     public float HorizontalPadding { get; set; } = 8.0f;

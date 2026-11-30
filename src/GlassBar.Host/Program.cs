@@ -15,6 +15,7 @@ internal static class Program
     private const string WindowClassName = "GlassBarLiquidGlassHostWindow";
     private const nuint WidgetTimerId = 2001;
     private const nuint CalendarTimerId = 2002;
+    private const nuint WeatherTimerId = 2003;
     private const int ExitHotKeyId = 9001;
     private const int RestoreHotKeyId = 9002;
 
@@ -41,6 +42,7 @@ internal static class Program
     private static CoreAudioProvider? _audioProvider;
     private static MonitorBrightnessProvider? _brightnessProvider;
     private static NetworkStatusProvider? _networkProvider;
+    private static WeatherProvider? _weatherProvider;
     private static GlassPopupWindow? _activePopup;
     private static GlassStartMenuWindow? _startMenu;
     private static GlassAgendaWindow? _agendaWindow;
@@ -120,8 +122,17 @@ internal static class Program
             };
             _ = _calendarProvider.RefreshAsync();
 
+            _weatherProvider = new WeatherProvider();
+            _weatherProvider.WeatherChanged += () =>
+            {
+                if (_messageHwnd != 0)
+                    HostWin32.PostMessageW(_messageHwnd, HostWin32.WM_APP_CALENDAR_CHANGED, 0, 0);
+            };
+            _ = _weatherProvider.RefreshAsync();
+
             HostWin32.SetTimer(_messageHwnd, WidgetTimerId, 1000, 0);
             HostWin32.SetTimer(_messageHwnd, CalendarTimerId, 90_000, 0); // Sync Google Calendars live every 90s
+            HostWin32.SetTimer(_messageHwnd, WeatherTimerId, 900_000, 0); // Refresh live weather every 15 min
 
             _windowTracker = new WindowTracker();
             _windowTracker.WindowsChanged += OnWindowsChanged;
@@ -1181,9 +1192,11 @@ internal static class Program
                     ?? new AudioSnapshot(0, true, false);
         var network = _networkProvider?.Sample()
                     ?? new NetworkSnapshot(NetworkKind.Offline, "Hors ligne", false);
+        var weather = _weatherProvider?.Current
+                    ?? new WeatherSnapshot(false, 0, WeatherCondition.PartlyCloudy, string.Empty, string.Empty);
 
         foreach (var bar in WindowsByHwnd.Values)
-            bar.UpdateWidgets(media, calendar, audio, network);
+            bar.UpdateWidgets(media, calendar, audio, network, weather);
 
         _activePopup?.UpdateAudioSnapshot(audio);
         _audioWindow?.UpdateAudioSnapshot(audio);
@@ -1352,6 +1365,11 @@ internal static class Program
                         _ = _calendarProvider.RefreshAsync();
                     return 0;
 
+                case HostWin32.WM_TIMER when (nuint)wParam == WeatherTimerId:
+                    if (_weatherProvider is not null)
+                        _ = _weatherProvider.RefreshAsync();
+                    return 0;
+
                 case HostWin32.WM_APP_MEDIA_CHANGED:
                 case HostWin32.WM_APP_CALENDAR_CHANGED:
                     PushWidgetSnapshots();
@@ -1392,6 +1410,7 @@ internal static class Program
         _winKeyInterceptor = null;
         _mediaProvider?.Dispose();
         _calendarProvider?.Dispose();
+        _weatherProvider?.Dispose();
         _audioProvider?.Dispose();
         _brightnessProvider?.Dispose();
         _bgAppsScanner?.Dispose();
@@ -1406,6 +1425,7 @@ internal static class Program
         {
             HostWin32.KillTimer(_messageHwnd, WidgetTimerId);
             HostWin32.KillTimer(_messageHwnd, CalendarTimerId);
+            HostWin32.KillTimer(_messageHwnd, WeatherTimerId);
             HostWin32.UnregisterHotKey(_messageHwnd, ExitHotKeyId);
             HostWin32.UnregisterHotKey(_messageHwnd, RestoreHotKeyId);
             HostWin32.DestroyWindow(_messageHwnd);

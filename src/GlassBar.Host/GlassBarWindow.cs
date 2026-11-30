@@ -70,6 +70,7 @@ internal sealed class GlassBarWindow : IDisposable
     private CalendarSnapshot _calendar = new(false, 0, null, [], null);
     private AudioSnapshot _audio = new(75, false, true);
     private NetworkSnapshot _network = new(NetworkKind.Ethernet, "Ethernet", true);
+    private WeatherSnapshot _weather = new(false, 0, WeatherCondition.PartlyCloudy, string.Empty, string.Empty);
 
     private float _barWidthDip;
     private float _barHeightDip;
@@ -364,13 +365,14 @@ internal sealed class GlassBarWindow : IDisposable
         LayoutAndRender(animateDock: _settings.EnableAnimations);
     }
 
-    public void UpdateWidgets(MediaSnapshot media, CalendarSnapshot calendar, AudioSnapshot audio, NetworkSnapshot network)
+    public void UpdateWidgets(MediaSnapshot media, CalendarSnapshot calendar, AudioSnapshot audio, NetworkSnapshot network, WeatherSnapshot weather)
     {
         bool hadActiveMusic = _showMusic;
         _media = media;
         _calendar = calendar;
         _audio = audio;
         _network = network;
+        _weather = weather;
 
         bool isNarrow = _barWidthDip < 1200f || _monitor.IsPortrait;
         bool shouldShowMusic = _settings.ShowMusicWidget && !isNarrow && _media.HasSession && _media.IsPlaying;
@@ -422,7 +424,7 @@ internal sealed class GlassBarWindow : IDisposable
         float circleBtnSize = tileH - 4f; // Crisp standalone iOS Control Center circular glass buttons
         float circlePadY = tilePadY + 2f;
         float circleGap = compact ? 5f : 6f;
-        float clockW = isNarrow ? 92f : (compact ? 128f : 142f);
+        float clockW = isNarrow ? 96f : (compact ? 142f : 158f);
         float dividerSpace = 14f;
         float appSlotW = compact ? 38f : _theme.Layout.IconSlotWidth;
         float appGap = compact ? 3f : _theme.Layout.IconSlotGap;
@@ -1291,25 +1293,138 @@ internal sealed class GlassBarWindow : IDisposable
         if (narrowClock)
         {
             _bold15.TextAlignment = TextAlignment.Center;
-            dc.DrawText(timeStr, _bold15, new Vortice.Mathematics.Rect(r.X, r.Y + 4f, r.Width, r.Height * 0.52f), primaryBrush);
+            dc.DrawText(timeStr, _bold15, new Vortice.Mathematics.Rect(r.X, r.Y + 4f, r.Width, r.Height * 0.50f), primaryBrush);
+            string sub = _weather.HasData ? $"{dateStr} · {_weather.TemperatureC}°" : dateStr;
             _regular10.TextAlignment = TextAlignment.Center;
-            dc.DrawText(dateStr, _regular10, new Vortice.Mathematics.Rect(r.X, r.Y + r.Height * 0.52f, r.Width, r.Height * 0.40f), secondaryBrush);
+            dc.DrawText(sub, _regular10, new Vortice.Mathematics.Rect(r.X, r.Y + r.Height * 0.52f, r.Width, r.Height * 0.42f), secondaryBrush);
             return;
         }
 
+        // Left half: Day (coral-red uppercase) + Date (bold white), matching reference!
+        float divX = r.X + r.Width * 0.515f;
         float leftX = r.X + 11f;
-        float leftW = r.Width * 0.52f;
+        float leftW = divX - leftX - 6f;
+
         _microBold9.TextAlignment = TextAlignment.Leading;
         dc.DrawText(dayName, _microBold9, new Vortice.Mathematics.Rect(leftX, r.Y + 6.5f, leftW, 13f), redBrush);
 
         _bold13.TextAlignment = TextAlignment.Leading;
         dc.DrawText(dateStr, _bold13, new Vortice.Mathematics.Rect(leftX, r.Y + 19.5f, leftW, 18f), primaryBrush);
 
-        // Clean vertically centered clock — no "Sombre"/"Clair" label underneath!
-        float rightW = r.Width * 0.44f;
-        float rightX = r.Right - rightW - 11f;
-        _bold16.TextAlignment = TextAlignment.Trailing;
-        dc.DrawText(timeStr, _bold16, new Vortice.Mathematics.Rect(rightX, r.Y, rightW, r.Height), primaryBrush);
+        // Delicate center vertical divider (exact reference match)
+        using (var divBrush = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.16f) : new Color4(0f, 0f, 0f, 0.12f)))
+            dc.DrawLine(new Vector2(divX, r.Y + 9.5f), new Vector2(divX, r.Bottom - 9.5f), divBrush, 0.85f);
+
+        // Right half: Bold time at top + crisp live weather icon & temperature underneath!
+        float rightX = divX + 6f;
+        float rightEdge = r.Right - 11f;
+        float rightW = rightEdge - rightX;
+
+        if (_weather.HasData)
+        {
+            _bold15.TextAlignment = TextAlignment.Trailing;
+            dc.DrawText(timeStr, _bold15, new Vortice.Mathematics.Rect(rightX, r.Y + 3.5f, rightW, 20f), primaryBrush);
+
+            string tempStr = $"{_weather.TemperatureC}°";
+            float tempW = tempStr.Length >= 3 ? 25f : 19f;
+            float tempY = r.Y + 23.0f;
+            float iconCenterY = tempY + 7.5f;
+            float iconCenterX = rightEdge - tempW - 8.5f;
+
+            DrawWeatherGlyph(dc, iconCenterX, iconCenterY, _weather.Condition, dark);
+
+            _bold11.TextAlignment = TextAlignment.Trailing;
+            dc.DrawText(tempStr, _bold11, new Vortice.Mathematics.Rect(rightEdge - tempW - 2f, tempY, tempW + 2f, 15f), secondaryBrush);
+        }
+        else
+        {
+            _bold16.TextAlignment = TextAlignment.Trailing;
+            dc.DrawText(timeStr, _bold16, new Vortice.Mathematics.Rect(rightX, r.Y, rightW, r.Height), primaryBrush);
+        }
+    }
+
+    private void DrawWeatherGlyph(ID2D1DeviceContext dc, float cx, float cy, WeatherCondition cond, bool dark)
+    {
+        var sunYellow = new Color4(1.00f, 0.82f, 0.08f, 1f);
+        var cloudLight = dark ? new Color4(0.90f, 0.94f, 0.99f, 0.92f) : new Color4(0.42f, 0.48f, 0.58f, 0.92f);
+        var rainBlue = new Color4(0.26f, 0.72f, 1.00f, 1f);
+
+        switch (cond)
+        {
+            case WeatherCondition.ClearDay:
+            {
+                using var sb = dc.CreateSolidColorBrush(sunYellow);
+                dc.FillEllipse(new Ellipse(new Vector2(cx, cy), 3.1f, 3.1f), sb);
+                for (int i = 0; i < 8; i++)
+                {
+                    float a = i * MathF.PI / 4f;
+                    dc.DrawLine(
+                        new Vector2(cx + MathF.Cos(a) * 4.5f, cy + MathF.Sin(a) * 4.5f),
+                        new Vector2(cx + MathF.Cos(a) * 5.9f, cy + MathF.Sin(a) * 5.9f),
+                        sb, 1.15f);
+                }
+                break;
+            }
+            case WeatherCondition.ClearNight:
+            {
+                using var mb = dc.CreateSolidColorBrush(new Color4(0.96f, 0.86f, 0.48f, 1f));
+                dc.DrawEllipse(new Ellipse(new Vector2(cx, cy), 4.0f, 4.0f), mb, 1.35f);
+                dc.FillEllipse(new Ellipse(new Vector2(cx - 1.2f, cy + 0.6f), 2.2f, 2.2f), mb);
+                break;
+            }
+            case WeatherCondition.PartlyCloudy:
+            {
+                using var sb = dc.CreateSolidColorBrush(sunYellow);
+                dc.FillEllipse(new Ellipse(new Vector2(cx - 2.1f, cy - 1.6f), 2.7f, 2.7f), sb);
+                using var cb = dc.CreateSolidColorBrush(cloudLight);
+                DrawMiniCloud(dc, cx + 1.0f, cy + 1.4f, cb);
+                break;
+            }
+            case WeatherCondition.Rain:
+            {
+                using var cb = dc.CreateSolidColorBrush(cloudLight);
+                DrawMiniCloud(dc, cx, cy - 0.8f, cb);
+                using var rb = dc.CreateSolidColorBrush(rainBlue);
+                dc.DrawLine(new Vector2(cx - 2.2f, cy + 3.0f), new Vector2(cx - 3.0f, cy + 5.2f), rb, 1.15f);
+                dc.DrawLine(new Vector2(cx + 0.6f, cy + 3.0f), new Vector2(cx - 0.2f, cy + 5.2f), rb, 1.15f);
+                dc.DrawLine(new Vector2(cx + 3.2f, cy + 3.0f), new Vector2(cx + 2.4f, cy + 5.2f), rb, 1.15f);
+                break;
+            }
+            case WeatherCondition.Snow:
+            {
+                using var cb = dc.CreateSolidColorBrush(cloudLight);
+                DrawMiniCloud(dc, cx, cy - 0.8f, cb);
+                using var sn = dc.CreateSolidColorBrush(new Color4(0.86f, 0.94f, 1.00f, 0.96f));
+                dc.FillEllipse(new Ellipse(new Vector2(cx - 2.4f, cy + 4.2f), 1.0f, 1.0f), sn);
+                dc.FillEllipse(new Ellipse(new Vector2(cx + 0.4f, cy + 4.6f), 1.0f, 1.0f), sn);
+                dc.FillEllipse(new Ellipse(new Vector2(cx + 3.0f, cy + 4.1f), 1.0f, 1.0f), sn);
+                break;
+            }
+            case WeatherCondition.Storm:
+            {
+                using var cb = dc.CreateSolidColorBrush(cloudLight);
+                DrawMiniCloud(dc, cx, cy - 1.0f, cb);
+                using var bolt = dc.CreateSolidColorBrush(sunYellow);
+                dc.DrawLine(new Vector2(cx + 0.6f, cy + 1.8f), new Vector2(cx - 1.2f, cy + 4.0f), bolt, 1.25f);
+                dc.DrawLine(new Vector2(cx - 1.2f, cy + 4.0f), new Vector2(cx + 0.8f, cy + 4.0f), bolt, 1.25f);
+                dc.DrawLine(new Vector2(cx + 0.8f, cy + 4.0f), new Vector2(cx - 0.6f, cy + 6.0f), bolt, 1.25f);
+                break;
+            }
+            default: // Cloudy / Fog
+            {
+                using var cb = dc.CreateSolidColorBrush(cloudLight);
+                DrawMiniCloud(dc, cx, cy + 0.6f, cb);
+                break;
+            }
+        }
+    }
+
+    private static void DrawMiniCloud(ID2D1DeviceContext dc, float cx, float cy, ID2D1Brush brush)
+    {
+        dc.FillEllipse(new Ellipse(new Vector2(cx - 2.3f, cy + 0.6f), 2.5f, 2.3f), brush);
+        dc.FillEllipse(new Ellipse(new Vector2(cx + 0.4f, cy - 0.8f), 3.0f, 2.8f), brush);
+        dc.FillEllipse(new Ellipse(new Vector2(cx + 3.1f, cy + 0.8f), 2.2f, 2.1f), brush);
+        dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(cx - 4.6f, cy + 0.4f, 9.6f, 2.6f), 1.3f, 1.3f), brush);
     }
 
     private static string Truncate(string text, int maxChars) =>
