@@ -437,8 +437,8 @@ internal sealed class GlassBarWindow : IDisposable
         float startW = tileH;
         float musicW = compact ? 204f : 236f;
         float calendarW = compact ? 156f : 178f;
-        float circleBtnSize = tileH - 4f; // Crisp standalone iOS Control Center circular glass buttons
-        float circlePadY = tilePadY + 2f;
+        float circleBtnSize = tileH; // Unified height & concentric squircle radius with Start / Agenda / Clock
+        float circlePadY = tilePadY;
         float circleGap = compact ? 5f : 6f;
         float clockW = isNarrow ? 96f : (compact ? 136f : 150f);
         float dividerSpace = 14f;
@@ -664,13 +664,13 @@ internal sealed class GlassBarWindow : IDisposable
             if (_showCalendar)
                 DrawCalendarCard(dc, _calendarRect, tileRadius, dark, primary, secondary);
 
-            DrawBgAppsCircleButton(dc, _bgAppsRect, dark, primary, accent);
+            DrawBgAppsCircleButton(dc, _bgAppsRect, tileRadius, dark, primary, accent);
 
             if (_showSystem)
             {
-                DrawNetworkCircleButton(dc, _networkRect, dark, primary, accent);
-                DrawBrightnessCircleButton(dc, _brightnessRect, dark, primary, accent);
-                DrawVolumeCircleButton(dc, _volumeRect, dark, primary, accent);
+                DrawNetworkCircleButton(dc, _networkRect, tileRadius, dark, primary, accent);
+                DrawBrightnessCircleButton(dc, _brightnessRect, tileRadius, dark, primary, accent);
+                DrawVolumeCircleButton(dc, _volumeRect, tileRadius, dark, primary, accent);
             }
 
             if (_showClock)
@@ -682,9 +682,7 @@ internal sealed class GlassBarWindow : IDisposable
                 var dragged = _sectionBounds.FirstOrDefault(s => s.SectionId == _dragSectionId);
                 if (dragged.Rect.Width > 0)
                 {
-                    float r = _dragSectionId is "bgapps" or "network" or "brightness" or "volume"
-                        ? dragged.Rect.Height * 0.5f
-                        : tileRadius;
+                    float r = tileRadius;
                     using var haloFill = dc.CreateSolidColorBrush(new Color4(0.04f, 0.52f, 1.00f, 0.16f));
                     using var haloRim = dc.CreateSolidColorBrush(new Color4(0.24f, 0.68f, 1.00f, 0.85f));
                     var rr = new RoundedRectangle(dragged.Rect, r, r);
@@ -1374,12 +1372,8 @@ internal sealed class GlassBarWindow : IDisposable
         }
     }
 
-    private static void DrawCircularQuickToggle(ID2D1DeviceContext dc, RectangleF r, bool dark, bool hovered, bool activeBlue = false, bool alertRed = false)
+    private static void DrawCircularQuickToggle(ID2D1DeviceContext dc, RectangleF r, float radius, bool dark, bool hovered, bool activeBlue = false, bool alertRed = false)
     {
-        float cx = r.X + r.Width * 0.5f;
-        float cy = r.Y + r.Height * 0.5f;
-        float rad = MathF.Min(r.Width, r.Height) * 0.5f - 0.5f;
-
         Color4 fill;
         Color4 rim;
         if (alertRed)
@@ -1389,31 +1383,30 @@ internal sealed class GlassBarWindow : IDisposable
         }
         else if (activeBlue)
         {
-            // Exact iOS / Control Center translucent blue glow pill from reference!
             fill = new Color4(0.04f, 0.46f, 0.96f, hovered ? 0.30f : 0.20f);
             rim = new Color4(0.14f, 0.62f, 1.00f, hovered ? 0.78f : 0.56f);
         }
         else
         {
             fill = dark
-                ? new Color4(1f, 1f, 1f, hovered ? 0.15f : 0.075f)
-                : new Color4(1f, 1f, 1f, hovered ? 0.55f : 0.32f);
+                ? new Color4(1f, 1f, 1f, hovered ? 0.14f : 0.065f)
+                : new Color4(1f, 1f, 1f, hovered ? 0.52f : 0.30f);
             rim = dark
-                ? new Color4(1f, 1f, 1f, hovered ? 0.28f : 0.14f)
-                : new Color4(1f, 1f, 1f, hovered ? 0.68f : 0.42f);
+                ? new Color4(1f, 1f, 1f, hovered ? 0.26f : 0.13f)
+                : new Color4(1f, 1f, 1f, hovered ? 0.64f : 0.40f);
         }
 
+        var insetRect = new RectangleF(r.X + 0.45f, r.Y + 0.45f, r.Width - 0.9f, r.Height - 0.9f);
         using var bgBrush = dc.CreateSolidColorBrush(fill);
         using var rimBrush = dc.CreateSolidColorBrush(rim);
-        var ellipse = new Ellipse(new Vector2(cx, cy), rad, rad);
-        dc.FillEllipse(ellipse, bgBrush);
-        dc.DrawEllipse(ellipse, rimBrush, 0.9f);
+        dc.FillRoundedRectangle(new RoundedRectangle(r, radius, radius), bgBrush);
+        dc.DrawRoundedRectangle(new RoundedRectangle(insetRect, radius, radius), rimBrush, 0.85f);
     }
 
-    private void DrawBgAppsCircleButton(ID2D1DeviceContext dc, RectangleF r, bool dark, Color4 primary, Color4 accent)
+    private void DrawBgAppsCircleButton(ID2D1DeviceContext dc, RectangleF r, float radius, bool dark, Color4 primary, Color4 accent)
     {
         bool hovered = _hoveredZoneId == "bgapps";
-        DrawCircularQuickToggle(dc, r, dark, hovered || _bgAppsOpen);
+        DrawCircularQuickToggle(dc, r, radius, dark, hovered || _bgAppsOpen);
 
         float cx = r.X + r.Width * 0.5f;
         float cy = r.Y + r.Height * 0.5f;
@@ -1431,12 +1424,12 @@ internal sealed class GlassBarWindow : IDisposable
         }
     }
 
-    private void DrawNetworkCircleButton(ID2D1DeviceContext dc, RectangleF r, bool dark, Color4 primary, Color4 accent)
+    private void DrawNetworkCircleButton(ID2D1DeviceContext dc, RectangleF r, float radius, bool dark, Color4 primary, Color4 accent)
     {
         bool hovered = _hoveredZoneId == "network";
         bool connected = _network.IsConnected;
-        // Neutral frosted glass circle by default (matches ^, Brightness, Sound) — soft red only when offline
-        DrawCircularQuickToggle(dc, r, dark, hovered, activeBlue: false, alertRed: !connected);
+        // Neutral frosted glass tile matching Start / Agenda / Clock — soft red only when offline
+        DrawCircularQuickToggle(dc, r, radius, dark, hovered, activeBlue: false, alertRed: !connected);
 
         float ncx = r.X + r.Width * 0.5f;
         float ncy = r.Y + r.Height * 0.5f;
@@ -1464,10 +1457,10 @@ internal sealed class GlassBarWindow : IDisposable
         }
     }
 
-    private void DrawBrightnessCircleButton(ID2D1DeviceContext dc, RectangleF r, bool dark, Color4 primary, Color4 accent)
+    private void DrawBrightnessCircleButton(ID2D1DeviceContext dc, RectangleF r, float radius, bool dark, Color4 primary, Color4 accent)
     {
         bool hovered = _hoveredZoneId == "brightness";
-        DrawCircularQuickToggle(dc, r, dark, hovered);
+        DrawCircularQuickToggle(dc, r, radius, dark, hovered);
 
         float bcx = r.X + r.Width * 0.5f;
         float bcy = r.Y + r.Height * 0.5f;
@@ -1483,11 +1476,11 @@ internal sealed class GlassBarWindow : IDisposable
         }
     }
 
-    private void DrawVolumeCircleButton(ID2D1DeviceContext dc, RectangleF r, bool dark, Color4 primary, Color4 accent)
+    private void DrawVolumeCircleButton(ID2D1DeviceContext dc, RectangleF r, float radius, bool dark, Color4 primary, Color4 accent)
     {
         bool hovered = _hoveredZoneId == "volume";
         bool muted = _audio.IsMuted || _audio.VolumePercent == 0;
-        DrawCircularQuickToggle(dc, r, dark, hovered, alertRed: muted);
+        DrawCircularQuickToggle(dc, r, radius, dark, hovered, alertRed: muted);
 
         float scx = r.X + r.Width * 0.5f - 1.5f;
         float scy = r.Y + r.Height * 0.5f;
