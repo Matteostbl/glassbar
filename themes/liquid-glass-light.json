@@ -25,7 +25,7 @@
     "capsuleHeight": 64.0,
     "compactCapsuleHeight": 50.0,
     "cornerRadius": 22.0,
-    "bottomMargin": 20.0,
+    "bottomMargin": 9.0,
     "sideMargin": 16.0,
     "capsuleGap": 8.0,
     "horizontalPadding": 12.0,

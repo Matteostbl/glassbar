@@ -171,7 +171,7 @@ internal sealed class GlassBarWindow : IDisposable
         get
         {
             float dockH = _settings.IsCompactMode ? _theme.Layout.CompactCapsuleHeight : _theme.Layout.CapsuleHeight;
-            return (int)MathF.Round((dockH + _theme.Layout.BottomMargin + 8f) * _dpiScale);
+            return (int)MathF.Round((dockH + _theme.Layout.BottomMargin + 6f) * _dpiScale);
         }
     }
 
@@ -242,7 +242,7 @@ internal sealed class GlassBarWindow : IDisposable
         _onVolumeScroll = onVolumeScroll;
         _onVolumeMuteToggle = onVolumeMuteToggle;
         _onBrightnessScroll = onBrightnessScroll;
-        _dpiScale = monitor.ScaleFactor;
+        _dpiScale = ComputeEffectiveVisualScale(monitor);
 
         (_bold11, _bold13, _bold15, _bold16, _regular10, _microBold9) = CreateTextFormats(theme);
 
@@ -599,11 +599,21 @@ internal sealed class GlassBarWindow : IDisposable
 
     public (int screenX, int screenY) StartButtonAnchor() => DockTopAnchorForZone(_startRect);
 
+    private static float ComputeEffectiveVisualScale(MonitorDescriptor monitor)
+    {
+        // Keep identical screen-relative proportions across 1440p, 1080p, 4K, and portrait monitors:
+        // 1440p logical short edge -> 1.00x (64px tall); 1080p -> 0.75x (48px tall, exact same % of screen!)
+        float shortEdgeDip = MathF.Min(monitor.Bounds.Width, monitor.Bounds.Height) / MathF.Max(0.5f, monitor.ScaleFactor);
+        float resolutionScale = Math.Clamp(shortEdgeDip / 1440f, 0.75f, 1.15f);
+        return monitor.ScaleFactor * resolutionScale;
+    }
+
     public (int centerX, int topY, float dockWidthDip) DockAnchorGeometry()
     {
         int centerX = _winScreenX + (int)MathF.Round((_dockCapsule.X + _dockCapsule.WidthDip * 0.5f) * _dpiScale);
         int topY = _winScreenY + (int)MathF.Round(_dockCapsule.Y * _dpiScale);
-        return (centerX, topY, _dockCapsule.WidthDip);
+        float monitorDipWidth = _dockCapsule.WidthDip * (_dpiScale / MathF.Max(0.5f, _monitor.ScaleFactor));
+        return (centerX, topY, monitorDipWidth);
     }
 
     public void LayoutAndRender(bool animateDock, bool isLiveFrame = false)
@@ -2316,7 +2326,7 @@ internal sealed class GlassBarWindow : IDisposable
                 int newDpi = (int)(wParam & 0xFFFF);
                 if (newDpi >= 96)
                 {
-                    _dpiScale = newDpi / 96f;
+                    _dpiScale = ComputeEffectiveVisualScale(_monitor with { DpiX = (uint)newDpi, DpiY = (uint)newDpi });
                     RepositionWindow();
                     LayoutAndRender(animateDock: false);
                 }
