@@ -37,6 +37,8 @@ public sealed record TrackedWindow
     public required bool IsActive { get; init; }
     public required bool IsMinimized { get; init; }
     public required nint IconHandle { get; init; }
+    public int UnreadCount { get; init; }
+    public bool HasUnreadBadge { get; init; }
 }
 
 public sealed record DockAppItem
@@ -52,5 +54,7 @@ public sealed record DockAppItem
     public required bool IsActive { get; init; }
     public required bool IsMinimized { get; init; }
     public nint RunningHwnd { get; init; }
+    public int UnreadCount { get; init; }
+    public bool HasUnreadBadge { get; init; }
     public IReadOnlyList<TrackedWindow> OpenWindows { get; init; } = [];
 }

@@ -225,4 +225,13 @@ internal static class HostWin32
 
     [DllImport("user32.dll")]
     public static extern bool PostMessageW(nint hWnd, uint Msg, nint wParam, nint lParam);
+
+    [DllImport("user32.dll")]
+    public static extern bool RegisterShellHookWindow(nint hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern bool DeregisterShellHookWindow(nint hWnd);
+
+    public const int HSHELL_REDRAW = 6;
+    public const int HSHELL_FLASH = 0x8006;
 }

@@ -1165,6 +1165,12 @@ internal sealed class GlassBarWindow : IDisposable
                             null,
                             null);
                     }
+
+                    // 3. Authentic macOS / iOS red unread notification badge (Discord, Slack, Teams, WhatsApp, etc.)
+                    if (app.UnreadCount > 0 || app.HasUnreadBadge)
+                    {
+                        DrawNotificationBadge(dc, tileRect, app.UnreadCount, scale * presenceScale, easeP);
+                    }
                 }
             }
         }
@@ -1172,6 +1178,81 @@ internal sealed class GlassBarWindow : IDisposable
         {
             CompositionInterop.EndDraw(_iconOverlaySurface);
         }
+    }
+
+    private void DrawNotificationBadge(ID2D1DeviceContext dc, RectangleF tileRect, int unreadCount, float scaleFactor, float opacity)
+    {
+        if (opacity <= 0.02f) return;
+
+        float s = Math.Clamp(scaleFactor, 0.5f, 1.38f);
+        float centerX = tileRect.Right - 2.0f * s;
+        float centerY = tileRect.Top + 2.0f * s;
+
+        if (unreadCount <= 0)
+        {
+            // Sleek solid macOS red unread dot (Slack * / !, Discord •, window flash)
+            float r = 5.4f * s;
+            using (var sh = dc.CreateSolidColorBrush(new Color4(0f, 0f, 0f, 0.34f * opacity)))
+                dc.FillEllipse(new Ellipse(new Vector2(centerX, centerY + 1.0f * s), r + 0.6f, r + 0.6f), sh);
+
+            GradientStop[] dotStops =
+            [
+                new GradientStop(0f, new Color4(1.00f, 0.27f, 0.23f, opacity)),
+                new GradientStop(1f, new Color4(0.88f, 0.14f, 0.14f, opacity))
+            ];
+            using (var sc = dc.CreateGradientStopCollection(dotStops))
+            using (var grad = dc.CreateLinearGradientBrush(
+                new LinearGradientBrushProperties(new Vector2(centerX, centerY - r), new Vector2(centerX, centerY + r)), sc))
+            {
+                dc.FillEllipse(new Ellipse(new Vector2(centerX, centerY), r, r), grad);
+            }
+
+            using var rim = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.32f * opacity));
+            dc.DrawEllipse(new Ellipse(new Vector2(centerX, centerY), r - 0.35f, r - 0.35f), rim, 0.75f);
+            return;
+        }
+
+        string text = unreadCount > 99 ? "99+" : unreadCount.ToString();
+        float badgeH = 16.5f * s;
+        float badgeW = text.Length switch
+        {
+            1 => badgeH,
+            2 => badgeH + 4.8f * s,
+            _ => badgeH + 9.2f * s
+        };
+        float radius = badgeH * 0.5f;
+
+        // Slightly shift wider pills inward so they stay gracefully balanced on the top-right corner
+        float rx = centerX - badgeW * 0.5f - (text.Length > 1 ? 1.8f * s : 0f);
+        float ry = centerY - badgeH * 0.5f;
+        var badgeRect = new RectangleF(rx, ry, badgeW, badgeH);
+
+        // Soft drop shadow
+        using (var sh = dc.CreateSolidColorBrush(new Color4(0f, 0f, 0f, 0.36f * opacity)))
+            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(rx, ry + 1.1f * s, badgeW, badgeH), radius, radius), sh);
+
+        // Vibrant macOS coral-red gradient pill
+        GradientStop[] stops =
+        [
+            new GradientStop(0f, new Color4(1.00f, 0.27f, 0.23f, opacity)),
+            new GradientStop(1f, new Color4(0.86f, 0.13f, 0.13f, opacity))
+        ];
+        using (var sc = dc.CreateGradientStopCollection(stops))
+        using (var grad = dc.CreateLinearGradientBrush(
+            new LinearGradientBrushProperties(new Vector2(rx, ry), new Vector2(rx, ry + badgeH)), sc))
+        {
+            dc.FillRoundedRectangle(new RoundedRectangle(badgeRect, radius, radius), grad);
+        }
+
+        // Delicate specular rim
+        using (var rim = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.30f * opacity)))
+            dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(rx + 0.35f, ry + 0.35f, badgeW - 0.7f, badgeH - 0.7f), radius, radius), rim, 0.75f);
+
+        // Crisp bold white count centered inside the red pill
+        using var txtBrush = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.98f * opacity));
+        var fmt = text.Length >= 3 ? _microBold9 : _bold11;
+        fmt.TextAlignment = TextAlignment.Center;
+        dc.DrawText(text, fmt, new Vortice.Mathematics.Rect(rx, ry - 0.4f, badgeW, badgeH), txtBrush);
     }
 
     private void BakeMacOsAppTile(ID2D1DeviceContext dc, float tileSize, DockAppItem app)

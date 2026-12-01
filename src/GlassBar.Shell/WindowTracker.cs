@@ -1,14 +1,35 @@
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using GlassBar.Core.Models;
 
 namespace GlassBar.Shell;
 
+public readonly record struct AppBadgeInfo(int UnreadCount, bool HasUnreadBadge);
+
 public sealed class WindowTracker : IDisposable
 {
+    private static readonly HashSet<string> BadgeAppProcesses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "discord", "discordptb", "discordcanary", "vesktop",
+        "slack",
+        "teams", "ms-teams",
+        "whatsapp", "whatsapp.root",
+        "telegram", "ayugram",
+        "signal", "messenger",
+        "outlook", "olk", "hxoutlook", "thunderbird",
+        "zoom", "beeper", "element", "mattermost", "skype"
+    };
+
+    private static readonly Regex LeadingCountRegex = new(@"^\s*[\(\[](\d{1,4})\+?[\)\]]\s", RegexOptions.Compiled);
+    private static readonly Regex TrailingCountRegex = new(@"\s\((\d{1,4})\+?\)(\s*[-–|]\s*(Slack|Discord|Teams|WhatsApp|Telegram))?\s*$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex InlineUnreadRegex = new(@"\b(\d{1,4})\s+(?:new\s+items?|nouveaux?\s+éléments?|unread|non\s+lus?|mentions?)\b", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
     private readonly List<nint> _hooks = [];
     private readonly NativeWin32.WinEventDelegate _hookProc;
     private readonly Dictionary<nint, (nint Icon, string IconKey)> _ownedIconCache = [];
+    private readonly HashSet<nint> _flashingHwnds = [];
+    private Dictionary<string, AppBadgeInfo> _backgroundBadgesByProcess = new(StringComparer.OrdinalIgnoreCase);
     private readonly uint _ownProcessId;
     private bool _disposed;
 
@@ -104,16 +125,123 @@ public sealed class WindowTracker : IDisposable
         Refresh();
     }
 
+    public void NotifyWindowFlashed(nint hwnd)
+    {
+        if (hwnd == 0 || _disposed) return;
+        if (hwnd == NativeWin32.GetForegroundWindow()) return;
+        if (_flashingHwnds.Add(hwnd))
+            Refresh();
+    }
+
+    public AppBadgeInfo GetBackgroundBadge(string? executablePath, string? appName)
+    {
+        if (!string.IsNullOrWhiteSpace(executablePath))
+        {
+            string proc = Path.GetFileNameWithoutExtension(executablePath);
+            if (_backgroundBadgesByProcess.TryGetValue(proc, out var byExe))
+                return byExe;
+        }
+        if (!string.IsNullOrWhiteSpace(appName))
+        {
+            string norm = appName.Trim().Split(' ')[0];
+            if (_backgroundBadgesByProcess.TryGetValue(norm, out var byName))
+                return byName;
+        }
+        return default;
+    }
+
+    private static bool IsBadgeEligibleApp(string processName, string title)
+    {
+        if (BadgeAppProcesses.Contains(processName))
+            return true;
+
+        // Also support Discord/Slack/Teams/WhatsApp web apps or PWAs
+        if (title.EndsWith("- Discord", StringComparison.OrdinalIgnoreCase) ||
+            title.EndsWith("- Slack", StringComparison.OrdinalIgnoreCase) ||
+            title.EndsWith("| Slack", StringComparison.OrdinalIgnoreCase) ||
+            title.StartsWith("Slack |", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        return false;
+    }
+
+    private static AppBadgeInfo ParseNotificationBadge(string processName, string title, bool isFlashing)
+    {
+        if (!IsBadgeEligibleApp(processName, title))
+            return default;
+
+        int count = 0;
+        if (!string.IsNullOrWhiteSpace(title))
+        {
+            Match m = LeadingCountRegex.Match(title);
+            if (!m.Success) m = InlineUnreadRegex.Match(title);
+            if (!m.Success) m = TrailingCountRegex.Match(title);
+            if (m.Success && int.TryParse(m.Groups[1].Value, out int parsed) && parsed > 0)
+                count = Math.Min(parsed, 999);
+        }
+
+        if (count > 0)
+            return new AppBadgeInfo(count, true);
+
+        bool hasUnreadMarker = false;
+        if (!string.IsNullOrWhiteSpace(title))
+        {
+            string trimmed = title.TrimStart();
+            if (trimmed.StartsWith("• ", StringComparison.Ordinal) ||
+                trimmed.StartsWith("● ", StringComparison.Ordinal) ||
+                trimmed.StartsWith("· ", StringComparison.Ordinal) ||
+                trimmed.StartsWith("▪ ", StringComparison.Ordinal) ||
+                trimmed.StartsWith("* ", StringComparison.Ordinal) ||
+                trimmed.StartsWith("! ", StringComparison.Ordinal))
+            {
+                hasUnreadMarker = true;
+            }
+        }
+
+        return new AppBadgeInfo(0, hasUnreadMarker || isFlashing);
+    }
+
     public void Refresh()
     {
         nint foreground = NativeWin32.GetForegroundWindow();
+        if (foreground != 0)
+            _flashingHwnds.Remove(foreground);
+
         var list = new List<TrackedWindow>();
         var seenHwnds = new HashSet<nint>();
+        var bgBadges = new Dictionary<string, AppBadgeInfo>(StringComparer.OrdinalIgnoreCase);
 
         NativeWin32.EnumWindows((hwnd, _) =>
         {
             if (!IsTaskbarWindow(hwnd))
+            {
+                // Still inspect hidden top-level windows of pinned messaging apps (e.g. Discord/Slack minimized to tray!)
+                bool isFlashing = _flashingHwnds.Contains(hwnd);
+                string hiddenTitle = GetWindowTitle(hwnd);
+                bool mayHaveBadge = isFlashing || (hiddenTitle.Length >= 2 && (
+                    hiddenTitle[0] is '(' or '[' or '•' or '●' or '·' or '▪' or '*' or '!' ||
+                    hiddenTitle.Contains("Slack", StringComparison.OrdinalIgnoreCase) ||
+                    hiddenTitle.Contains("Discord", StringComparison.OrdinalIgnoreCase)));
+                if (mayHaveBadge)
+                {
+                    NativeWin32.GetWindowThreadProcessId(hwnd, out uint hPid);
+                    if (hPid != 0 && hPid != _ownProcessId)
+                    {
+                        string hExe = GetProcessExePath(hPid);
+                        string hProc = string.IsNullOrEmpty(hExe) ? string.Empty : Path.GetFileNameWithoutExtension(hExe);
+                        if (!string.IsNullOrEmpty(hProc) && BadgeAppProcesses.Contains(hProc))
+                        {
+                            var b = ParseNotificationBadge(hProc, hiddenTitle, isFlashing);
+                            if (b.HasUnreadBadge)
+                            {
+                                if (!bgBadges.TryGetValue(hProc, out var prev) || b.UnreadCount > prev.UnreadCount)
+                                    bgBadges[hProc] = new AppBadgeInfo(Math.Max(prev.UnreadCount, b.UnreadCount), true);
+                            }
+                        }
+                    }
+                }
                 return true;
+            }
 
             seenHwnds.Add(hwnd);
             NativeWin32.GetWindowThreadProcessId(hwnd, out uint pid);
@@ -123,6 +251,7 @@ public sealed class WindowTracker : IDisposable
             nint monitor = NativeWin32.MonitorFromWindow(hwnd, NativeWin32.MONITOR_DEFAULTTONEAREST);
             var (aumid, relaunchCmd, relaunchName, relaunchIconPath) = ReadWindowShellProps(hwnd);
             nint icon = GetOrExtractIcon(hwnd, exePath, relaunchIconPath);
+            var badge = ParseNotificationBadge(processName, title, _flashingHwnds.Contains(hwnd));
 
             list.Add(new TrackedWindow
             {
@@ -138,13 +267,16 @@ public sealed class WindowTracker : IDisposable
                 MonitorHandle = monitor,
                 IsActive = hwnd == foreground,
                 IsMinimized = NativeWin32.IsIconic(hwnd),
-                IconHandle = icon
+                IconHandle = icon,
+                UnreadCount = badge.UnreadCount,
+                HasUnreadBadge = badge.HasUnreadBadge
             });
 
             return true;
         }, 0);
 
-        // Clean up icons for windows that no longer exist
+        // Clean up flashing entries & icons for windows that no longer exist
+        _flashingHwnds.RemoveWhere(h => !seenHwnds.Contains(h));
         var stale = _ownedIconCache.Keys.Where(k => !seenHwnds.Contains(k)).ToList();
         foreach (nint hwnd in stale)
         {
@@ -152,6 +284,7 @@ public sealed class WindowTracker : IDisposable
                 NativeWin32.DestroyIcon(entry.Icon);
         }
 
+        _backgroundBadgesByProcess = bgBadges;
         CurrentWindows = list;
         WindowsChanged?.Invoke();
     }

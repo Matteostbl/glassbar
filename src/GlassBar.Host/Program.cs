@@ -56,6 +56,7 @@ internal static class Program
     private static GlassSettingsWindow? _settingsWindow;
     private static readonly HashSet<string> NotifiedEventKeys = new(StringComparer.OrdinalIgnoreCase);
     private static uint _taskbarCreatedMsg;
+    private static uint _shellHookMsg;
 
     private static GlassTheme _darkTheme = GlassTheme.CreateDarkDefault();
     private static GlassTheme _lightTheme = GlassTheme.CreateLightDefault();
@@ -84,10 +85,13 @@ internal static class Program
 
             RegisterWindowClass();
             _taskbarCreatedMsg = NativeTaskbarController.RegisterWindowMessageW("TaskbarCreated");
+            _shellHookMsg = NativeTaskbarController.RegisterWindowMessageW("SHELLHOOK");
 
             _messageHwnd = HostWin32.CreateWindowExW(
                 0, WindowClassName, "GlassBarCoordinator", 0,
                 0, 0, 0, 0, 0, 0, HostWin32.GetModuleHandleW(null), 0);
+
+            HostWin32.RegisterShellHookWindow(_messageHwnd);
 
             HostWin32.RegisterHotKey(_messageHwnd, ExitHotKeyId,
                 HostWin32.MOD_CONTROL | HostWin32.MOD_ALT | HostWin32.MOD_SHIFT, HostWin32.VK_Q);
@@ -625,6 +629,20 @@ internal static class Program
                 ? openWindows.Where(w => string.Equals(GetWindowIdentityKey(w), GetWindowIdentityKey(match), StringComparison.OrdinalIgnoreCase)).ToList()
                 : [];
 
+            int unreadCount = 0;
+            bool hasUnreadBadge = false;
+            foreach (var gw in groupWins)
+            {
+                if (gw.UnreadCount > unreadCount) unreadCount = gw.UnreadCount;
+                if (gw.HasUnreadBadge) hasUnreadBadge = true;
+            }
+            if (!hasUnreadBadge && _windowTracker is not null)
+            {
+                var bgBadge = _windowTracker.GetBackgroundBadge(pin.ExecutablePath, pin.Name);
+                unreadCount = bgBadge.UnreadCount;
+                hasUnreadBadge = bgBadge.HasUnreadBadge;
+            }
+
             nint icon = match is not null && match.IconHandle != 0
                 ? match.IconHandle
                 : _pinnedIcons.GetIconForPath(pin.ExecutablePath, pin.IconPath);
@@ -642,6 +660,8 @@ internal static class Program
                 IsActive = match?.IsActive ?? false,
                 IsMinimized = match?.IsMinimized ?? false,
                 RunningHwnd = match?.Hwnd ?? 0,
+                UnreadCount = unreadCount,
+                HasUnreadBadge = hasUnreadBadge,
                 OpenWindows = groupWins
             });
         }
@@ -686,6 +706,14 @@ internal static class Program
                 ? win.IconHandle
                 : (!string.IsNullOrWhiteSpace(win.ExecutablePath) ? _pinnedIcons.GetIconForPath(win.ExecutablePath, win.RelaunchIconPath) : 0);
 
+            int openUnreadCount = 0;
+            bool openHasUnreadBadge = false;
+            foreach (var gw in groupList)
+            {
+                if (gw.UnreadCount > openUnreadCount) openUnreadCount = gw.UnreadCount;
+                if (gw.HasUnreadBadge) openHasUnreadBadge = true;
+            }
+
             result.Add(new DockAppItem
             {
                 Name = displayName,
@@ -699,6 +727,8 @@ internal static class Program
                 IsActive = win.IsActive,
                 IsMinimized = win.IsMinimized,
                 RunningHwnd = win.Hwnd,
+                UnreadCount = openUnreadCount,
+                HasUnreadBadge = openHasUnreadBadge,
                 OpenWindows = groupList
             });
         }
@@ -1612,6 +1642,13 @@ internal static class Program
 
         if (hwnd == _messageHwnd)
         {
+            if (_shellHookMsg != 0 && msg == _shellHookMsg)
+            {
+                if ((int)wParam == HostWin32.HSHELL_FLASH && lParam != 0)
+                    _windowTracker?.NotifyWindowFlashed(lParam);
+                return 0;
+            }
+
             switch (msg)
             {
                 case HostWin32.WM_TIMER when (nuint)wParam == WidgetTimerId:
@@ -1702,6 +1739,7 @@ internal static class Program
 
         if (_messageHwnd != 0)
         {
+            HostWin32.DeregisterShellHookWindow(_messageHwnd);
             HostWin32.KillTimer(_messageHwnd, WidgetTimerId);
             HostWin32.KillTimer(_messageHwnd, CalendarTimerId);
             HostWin32.KillTimer(_messageHwnd, WeatherTimerId);
