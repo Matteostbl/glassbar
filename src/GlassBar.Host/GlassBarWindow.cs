@@ -601,10 +601,9 @@ internal sealed class GlassBarWindow : IDisposable
 
     private static float ComputeEffectiveVisualScale(MonitorDescriptor monitor)
     {
-        // Keep identical screen-relative proportions across 1440p, 1080p, 4K, and portrait monitors:
-        // 1440p logical short edge -> 1.00x (64px tall); 1080p -> 0.75x (48px tall, exact same % of screen!)
+        // Balanced per-monitor scaling: 1440p -> 1.00x (64px tall), 1080p -> 0.875x (56px tall — crisp & well proportioned)
         float shortEdgeDip = MathF.Min(monitor.Bounds.Width, monitor.Bounds.Height) / MathF.Max(0.5f, monitor.ScaleFactor);
-        float resolutionScale = Math.Clamp(shortEdgeDip / 1440f, 0.75f, 1.15f);
+        float resolutionScale = Math.Clamp(0.50f + 0.50f * (shortEdgeDip / 1440f), 0.86f, 1.08f);
         return monitor.ScaleFactor * resolutionScale;
     }
 
