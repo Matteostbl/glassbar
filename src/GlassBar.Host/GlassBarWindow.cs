@@ -90,16 +90,18 @@ internal sealed class GlassBarWindow : IDisposable
         public required string Key { get; init; }
         public required DockAppItem App { get; set; }
         public float Presence { get; set; } = 1f;
+        public float PresenceVel { get; set; }
         public float TargetPresence { get; set; } = 1f;
         public bool IsClosing { get; set; }
         public float HoverScale { get; set; } = 1f;
     }
 
-    // macOS magnification & smooth 144Hz layout resize animation state (true native DWM VSync pacer)
+    // macOS magnification & smooth 144Hz critically-damped spring layout state (true native DWM VSync pacer)
     private readonly List<AnimatedAppSlot> _animatedSlots = [];
     private bool _hasInitialDockLayout;
     private float _pinnedOpenDividerPresence;
     private float _musicPresence;
+    private float _musicPresenceVel;
     private float _targetMusicPresence;
     private MediaSnapshot _lastVisibleMedia = new(false, string.Empty, string.Empty, false, null, 0);
     private float _mouseClientXDip = -1000f;
@@ -396,10 +398,35 @@ internal sealed class GlassBarWindow : IDisposable
     private static string GetDockAppKey(DockAppItem app) =>
         $"{app.ExecutablePath}|{app.Arguments ?? string.Empty}|{app.AppUserModelId ?? string.Empty}|{app.Name}";
 
-    private static float EaseOutCubic(float t)
+    /// <summary>
+    /// Exact analytical critically-damped 2nd-order macOS spring solver (zeta = 1.0).
+    /// Produces a natural S-curve with zero initial jerk, silky liquid momentum, zero overshoot,
+    /// and 100% symmetrical ease-in-out for both opening (0 -> 1) and closing (1 -> 0) at any refresh rate.
+    /// </summary>
+    private static bool StepCriticallyDampedSpring(ref float value, ref float velocity, float target, float omega, float dt)
     {
-        float inv = 1f - Math.Clamp(t, 0f, 1f);
-        return 1f - inv * inv * inv;
+        float x = value - target;
+        if (MathF.Abs(x) <= 0.0012f && MathF.Abs(velocity) <= 0.01f)
+        {
+            bool snapped = value != target;
+            value = target;
+            velocity = 0f;
+            return snapped;
+        }
+
+        float exp = MathF.Exp(-omega * dt);
+        float c1 = x;
+        float c2 = velocity + omega * x;
+        float poly = c1 + c2 * dt;
+        value = target + poly * exp;
+        velocity = (c2 - omega * poly) * exp;
+
+        if (MathF.Abs(value - target) <= 0.0012f && MathF.Abs(velocity) <= 0.01f)
+        {
+            value = target;
+            velocity = 0f;
+        }
+        return true;
     }
 
     public void UpdateDockApps(IReadOnlyList<DockAppItem> dockApps)
@@ -582,8 +609,8 @@ internal sealed class GlassBarWindow : IDisposable
         float appSlotW = compact ? 38f : _theme.Layout.IconSlotWidth;
         float appGap = compact ? 5.5f : _theme.Layout.IconSlotGap;
 
-        float musicEase = EaseOutCubic(_musicPresence);
-        _showMusic = _settings.ShowMusicWidget && !isNarrow && _musicPresence > 0.006f;
+        float musicEase = Math.Clamp(_musicPresence, 0f, 1f);
+        _showMusic = _settings.ShowMusicWidget && !isNarrow && musicEase > 0.004f;
         _showCalendar = _settings.ShowCalendarWidget && !isNarrow;
         _showSystem = _settings.ShowSystemClusterWidget;
         _showClock = _settings.ShowClockWidget;
@@ -684,16 +711,16 @@ internal sealed class GlassBarWindow : IDisposable
                         var slot = slotsToLayout[i];
                         // Subtle hairline separator between Fixed Pinned Apps and Currently Open Unpinned Apps
                         // Smoothly collapses its 9px width and opacity when the last unpinned app closes!
-                        if (!insertedPinnedDivider && hasPinned && !slot.App.IsPinned && _pinnedOpenDividerPresence > 0.006f)
+                        if (!insertedPinnedDivider && hasPinned && !slot.App.IsPinned && _pinnedOpenDividerPresence > 0.004f)
                         {
                             insertedPinnedDivider = true;
                             _hasPinnedOpenDivider = true;
-                            float divW = 9f * EaseOutCubic(_pinnedOpenDividerPresence);
+                            float divW = 9f * Math.Clamp(_pinnedOpenDividerPresence, 0f, 1f);
                             _pinnedOpenDividerX = cursor + divW * 0.40f;
                             cursor += divW;
                         }
 
-                        float p = EaseOutCubic(slot.Presence);
+                        float p = Math.Clamp(slot.Presence, 0f, 1f);
                         float slotW = appSlotW * p;
                         var r = new RectangleF(cursor, tilePadY, slotW, tileH);
                         _appSlots.Add((r, slot.App, slot.Presence, slot.IsClosing, slot.HoverScale));
@@ -817,14 +844,14 @@ internal sealed class GlassBarWindow : IDisposable
             for (int i = 0; i < _appSlots.Count; i++)
             {
                 var slot = _appSlots[i];
-                if (slot.Presence > 0.02f)
-                    DrawMacOsRunningDot(dc, slot.Rect, slot.App, dark, primary, accent, EaseOutCubic(slot.Presence));
+                if (slot.Presence > 0.01f)
+                    DrawMacOsRunningDot(dc, slot.Rect, slot.App, dark, primary, accent, Math.Clamp(slot.Presence, 0f, 1f));
             }
 
             // Whisper-subtle hairline separating Pinned Apps (left) from Open Unpinned Apps (right)
             if (_hasPinnedOpenDivider && _pinnedOpenDividerPresence > 0.01f)
             {
-                float divAlpha = EaseOutCubic(_pinnedOpenDividerPresence);
+                float divAlpha = Math.Clamp(_pinnedOpenDividerPresence, 0f, 1f);
                 using var pDiv = dc.CreateSolidColorBrush(dark
                     ? new Color4(1f, 1f, 1f, 0.13f * divAlpha)
                     : new Color4(0f, 0f, 0f, 0.12f * divAlpha));
@@ -923,15 +950,15 @@ internal sealed class GlassBarWindow : IDisposable
 
                     var rect = slot.Rect;
                     var app = slot.App;
-                    float easeP = EaseOutCubic(slot.Presence);
-                    float presenceScale = 0.28f + 0.72f * easeP;
+                    float easeP = Math.Clamp(slot.Presence, 0f, 1f);
+                    float presenceScale = 0.34f + 0.66f * easeP;
                     float scale = slot.IsClosing ? 1.0f : slot.HoverScale;
                     float progress = isDraggedApp ? 0.55f : Math.Clamp((scale - 1.0f) / (maxScale - 1.0f), 0f, 1f);
 
                     float restTileSize = MathF.Min(baseIcon + 10f, MathF.Min(appSlotW - 2f, rect.Height - 8f));
                     float tileSize = (isDraggedApp ? restTileSize * 1.18f : restTileSize * scale) * presenceScale;
                     float liftY = (isDraggedApp ? 11f : progress * 13f) * easeP;
-                    float dropY = (1f - easeP) * 8f;
+                    float dropY = (1f - easeP) * 6.5f;
 
                     float cx = isDraggedApp
                         ? Math.Clamp(_dragCursorClientXDip, dockX + _appSlots[0].Rect.X, dockX + _appSlots[^1].Rect.Right)
@@ -1282,7 +1309,7 @@ internal sealed class GlassBarWindow : IDisposable
 
         MediaSnapshot shown = _media.HasSession ? _media : _lastVisibleMedia;
         bool isFading = _musicPresence < 0.995f;
-        float cardOpacity = EaseOutCubic(_musicPresence);
+        float cardOpacity = Math.Clamp(_musicPresence, 0f, 1f);
         using ID2D1RoundedRectangleGeometry? cardClip = isFading
             ? _d2d.D2DFactory.CreateRoundedRectangleGeometry(new RoundedRectangle(r, MathF.Min(radius, r.Width * 0.5f), MathF.Min(radius, r.Height * 0.5f)))
             : null;
@@ -1323,23 +1350,30 @@ internal sealed class GlassBarWindow : IDisposable
             };
             dc.PushLayer(artLayer, null!);
 
-            using ID2D1Bitmap? cover = shown.HasSession ? _d2d.CreateBitmapFromBytes(dc, shown.ThumbnailBytes) : null;
+            // GPU-cached center-cropped album artwork (decoded ONCE per track instead of 144x/sec during dock resize!)
+            ID2D1Bitmap1? cover = shown.HasSession && shown.ThumbnailBytes is { Length: > 0 }
+                ? _d2d.GetOrBakeTileBitmap($"media_art_{shown.ThumbnailVersion}", 128, (bdc, sz) =>
+                {
+                    using ID2D1Bitmap? raw = _d2d.CreateBitmapFromBytes(bdc, shown.ThumbnailBytes);
+                    if (raw is null) return;
+                    var rsz = raw.Size;
+                    float bw = rsz.Width;
+                    float bh = rsz.Height;
+                    Vortice.RawRectF srcRect = bw > bh
+                        ? new Vortice.RawRectF((bw - bh) * 0.5f, 0f, bw - (bw - bh) * 0.5f, bh)
+                        : new Vortice.RawRectF(0f, (bh - bw) * 0.5f, bw, bh - (bh - bw) * 0.5f);
+                    bdc.DrawBitmap(raw, new Vortice.RawRectF(0f, 0f, sz, sz), 1f, InterpolationMode.HighQualityCubic, srcRect, null);
+                })
+                : null;
+
             if (cover is not null)
             {
-                // True center-crop Fill (object-fit: cover) so 16:9 YouTube thumbnails never stretch into a 1:1 square
-                var sz = cover.Size;
-                float bw = sz.Width;
-                float bh = sz.Height;
-                Vortice.RawRectF srcRect = bw > bh
-                    ? new Vortice.RawRectF((bw - bh) * 0.5f, 0f, bw - (bw - bh) * 0.5f, bh)
-                    : new Vortice.RawRectF(0f, (bh - bw) * 0.5f, bw, bh - (bh - bw) * 0.5f);
-
                 dc.DrawBitmap(
                     cover,
                     new Vortice.RawRectF(artRect.X, artRect.Y, artRect.Right, artRect.Bottom),
                     1f,
                     InterpolationMode.HighQualityCubic,
-                    srcRect,
+                    null,
                     null);
             }
             else
@@ -2168,52 +2202,38 @@ internal sealed class GlassBarWindow : IDisposable
         _lastAnimTicks = nowTicks;
         dt = Math.Clamp(dt, 0.001f, 0.033f);
 
-        // 1. Smooth 144Hz app slot open/close presence & dock resize animation
-        float layoutAlpha = 1f - MathF.Exp(-14.5f * dt);
-        float musicAlpha = 1f - MathF.Exp(-13.0f * dt);
+        // 1. True critically-damped 2nd-order macOS spring for app slot open/close & dock resize (144Hz)
+        const float slotSpringOmega = 16.5f;
+        const float musicSpringOmega = 14.5f;
         bool layoutMoved = false;
         bool layoutStillMoving = false;
 
         for (int i = _animatedSlots.Count - 1; i >= 0; i--)
         {
             var slot = _animatedSlots[i];
-            float diff = slot.TargetPresence - slot.Presence;
-            if (MathF.Abs(diff) > 0.004f)
+            float p = slot.Presence;
+            float v = slot.PresenceVel;
+            if (StepCriticallyDampedSpring(ref p, ref v, slot.TargetPresence, slotSpringOmega, dt))
             {
-                slot.Presence += diff * layoutAlpha;
+                slot.Presence = p;
+                slot.PresenceVel = v;
                 layoutMoved = true;
-                if (MathF.Abs(slot.TargetPresence - slot.Presence) > 0.004f)
+                if (MathF.Abs(slot.TargetPresence - p) > 0.0012f || MathF.Abs(v) > 0.01f)
                     layoutStillMoving = true;
-                else
-                    slot.Presence = slot.TargetPresence;
-            }
-            else if (slot.Presence != slot.TargetPresence)
-            {
-                slot.Presence = slot.TargetPresence;
-                layoutMoved = true;
             }
 
-            if (slot.IsClosing && slot.Presence <= 0.008f)
+            if (slot.IsClosing && slot.Presence <= 0.004f)
             {
                 _animatedSlots.RemoveAt(i);
                 layoutMoved = true;
             }
         }
 
-        float musicDiff = _targetMusicPresence - _musicPresence;
-        if (MathF.Abs(musicDiff) > 0.004f)
+        if (StepCriticallyDampedSpring(ref _musicPresence, ref _musicPresenceVel, _targetMusicPresence, musicSpringOmega, dt))
         {
-            _musicPresence += musicDiff * musicAlpha;
             layoutMoved = true;
-            if (MathF.Abs(_targetMusicPresence - _musicPresence) > 0.004f)
+            if (MathF.Abs(_targetMusicPresence - _musicPresence) > 0.0012f || MathF.Abs(_musicPresenceVel) > 0.01f)
                 layoutStillMoving = true;
-            else
-                _musicPresence = _targetMusicPresence;
-        }
-        else if (_musicPresence != _targetMusicPresence)
-        {
-            _musicPresence = _targetMusicPresence;
-            layoutMoved = true;
         }
 
         // 2. True framerate-independent exponential hover magnification (silky & identical speed at 60Hz, 144Hz, 240Hz)

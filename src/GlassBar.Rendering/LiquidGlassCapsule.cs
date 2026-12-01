@@ -144,12 +144,16 @@ public sealed class LiquidGlassCapsule : IDisposable
         _cornerRadiusDip = cornerRadiusDip;
         _dpiScale = dpiScale;
 
-        // Composition visuals use physical pixels in a PerMonitorV2 Win32 DesktopWindowTarget
-        float xPx = MathF.Round(xDip * dpiScale);
+        // Composition visuals use physical pixels in a PerMonitorV2 Win32 DesktopWindowTarget.
+        // During live 144Hz resize frames, keep exact sub-pixel coordinates so left & right edges
+        // glide symmetrically with zero 1-pixel rounding vibration!
+        float xPx = isLiveLayoutFrame ? xDip * dpiScale : MathF.Round(xDip * dpiScale);
         float yPx = MathF.Round(yDip * dpiScale);
-        float wPx = MathF.Round(widthDip * dpiScale);
+        float wPx = isLiveLayoutFrame ? widthDip * dpiScale : MathF.Round(widthDip * dpiScale);
         float hPx = MathF.Round(heightDip * dpiScale);
         float rPx = cornerRadiusDip * dpiScale;
+        int wPxInt = Math.Max(1, (int)MathF.Ceiling(wPx));
+        int hPxInt = Math.Max(1, (int)hPx);
 
         var targetOffset = new Vector3(xPx, yPx, 0f);
         if (!isLiveLayoutFrame && animatePosition && _theme.Motion.SpringPeriodMs > 0)
@@ -167,7 +171,7 @@ public sealed class LiquidGlassCapsule : IDisposable
         }
 
         bool needsShadowSync = !isLiveLayoutFrame &&
-            (_shadowMaskSurface is null || _shadowMaskW != (int)wPx || _shadowMaskH != (int)hPx || MathF.Abs(_shadowMaskR - rPx) > 0.5f);
+            (_shadowMaskSurface is null || _shadowMaskW != wPxInt || _shadowMaskH != hPxInt || MathF.Abs(_shadowMaskR - rPx) > 0.5f);
 
         if (!sizeChanged && !needsShadowSync && _overlaySurface is not null)
             return;
@@ -187,7 +191,7 @@ public sealed class LiquidGlassCapsule : IDisposable
         _dropShadow.BlurRadius = _theme.Glass.ShadowBlurRadius * dpiScale;
         _dropShadow.Offset = new Vector3(0f, _theme.Glass.ShadowOffsetY * dpiScale, 0f);
 
-        RecreateSurfaces((int)wPx, (int)hPx, rPx, isLiveLayoutFrame);
+        RecreateSurfaces(wPxInt, hPxInt, rPx, isLiveLayoutFrame);
     }
 
     public void PlayEntranceAnimation()
