@@ -110,6 +110,44 @@ public sealed class Direct2DContext : IDisposable
         }
     }
 
+    public ID2D1Bitmap1? BakeOffscreenBitmap(int widthPx, int heightPx, float dpiScale, Action<ID2D1DeviceContext> renderDip)
+    {
+        if (_disposed || widthPx <= 0 || heightPx <= 0)
+            return null;
+
+        try
+        {
+            var props = new BitmapProperties1(
+                new Vortice.DCommon.PixelFormat(Format.B8G8R8A8_UNorm, Vortice.DCommon.AlphaMode.Premultiplied),
+                96f,
+                96f,
+                BitmapOptions.Target);
+
+            var targetBmp = _offscreenDc.CreateBitmap(new SizeI(widthPx, heightPx), IntPtr.Zero, 0, props);
+            _offscreenDc.Target = targetBmp;
+            _offscreenDc.BeginDraw();
+            try
+            {
+                _offscreenDc.AntialiasMode = AntialiasMode.PerPrimitive;
+                _offscreenDc.TextAntialiasMode = Vortice.Direct2D1.TextAntialiasMode.Grayscale;
+                _offscreenDc.Transform = Matrix3x2.CreateScale(dpiScale, dpiScale);
+                _offscreenDc.Clear(new Color4(0f, 0f, 0f, 0f));
+                renderDip(_offscreenDc);
+            }
+            finally
+            {
+                _offscreenDc.EndDraw();
+                _offscreenDc.Target = null;
+            }
+
+            return targetBmp;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     public void ClearBakedTileCache()
     {
         foreach (var bmp in _bakedTileCache.Values)

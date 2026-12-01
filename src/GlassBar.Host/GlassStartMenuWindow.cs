@@ -79,12 +79,10 @@ internal sealed class GlassStartMenuWindow : IDisposable
     private float _targetScrollOffset;
     private float _maxScroll;
 
-    // 144Hz VSync Animation Engine state
+    // True 144Hz High-Resolution Kernel Frame Pacer state
     private const nuint CaretTimerId = 9001;
-    private readonly Thread _vsyncThread;
-    private readonly AutoResetEvent _vsyncWake = new(false);
+    private readonly HighResFramePacer _framePacer;
     private volatile bool _animActive;
-    private int _vsyncPending;
     private long _lastAnimTicks;
 
     private float _tabPillX;
@@ -207,13 +205,7 @@ internal sealed class GlassStartMenuWindow : IDisposable
         _card.SetBounds(PadDip, PadDip, _cardW, CardH, OuterRadius, _dpiScale, animatePosition: false);
         _tabPillX = GetTabX(_activeTab, _cardW);
 
-        _vsyncThread = new Thread(VsyncLoop)
-        {
-            IsBackground = true,
-            Name = "GlassStartMenuVSync",
-            Priority = ThreadPriority.AboveNormal
-        };
-        _vsyncThread.Start();
+        _framePacer = new HighResFramePacer(Hwnd, HostWin32.WM_APP_VSYNC_TICK, monitor.RefreshRateHz, $"GlassStartMenu-{monitor.RefreshRateHz}Hz");
 
         HostWin32.SetTimer(Hwnd, CaretTimerId, 520, 0);
 
@@ -301,30 +293,7 @@ internal sealed class GlassStartMenuWindow : IDisposable
         if (_animActive) return;
         _lastAnimTicks = Stopwatch.GetTimestamp();
         _animActive = true;
-        _vsyncWake.Set();
-    }
-
-    private void VsyncLoop()
-    {
-        while (!_disposed)
-        {
-            if (!_animActive)
-            {
-                try { _vsyncWake.WaitOne(); }
-                catch (ObjectDisposedException) { break; }
-                if (_disposed) break;
-            }
-
-            int hr = HostWin32.DwmFlush();
-            if (hr != 0)
-                Thread.Sleep(6);
-
-            if (_disposed || !_animActive)
-                continue;
-
-            if (Interlocked.CompareExchange(ref _vsyncPending, 1, 0) == 0 && Hwnd != 0)
-                HostWin32.PostMessageW(Hwnd, HostWin32.WM_APP_VSYNC_TICK, 0, 0);
-        }
+        _framePacer.Start();
     }
 
     private void StepAnimations()
@@ -478,7 +447,10 @@ internal sealed class GlassStartMenuWindow : IDisposable
         }
 
         if (!stillMoving)
+        {
             _animActive = false;
+            _framePacer.Stop();
+        }
 
         Redraw();
     }
@@ -1566,7 +1538,7 @@ internal sealed class GlassStartMenuWindow : IDisposable
                 return 0;
 
             case HostWin32.WM_APP_VSYNC_TICK:
-                Volatile.Write(ref _vsyncPending, 0);
+                _framePacer.AcknowledgeTick();
                 StepAnimations();
                 return 0;
 
@@ -1788,7 +1760,7 @@ internal sealed class GlassStartMenuWindow : IDisposable
         if (_disposed) return;
         _disposed = true;
         _animActive = false;
-        _vsyncWake.Set();
+        _framePacer.Dispose();
 
         HostWin32.KillTimer(Hwnd, CaretTimerId);
         _card.Dispose();
@@ -1800,6 +1772,5 @@ internal sealed class GlassStartMenuWindow : IDisposable
         _itemSubFont.Dispose();
         _pillBtnFont.Dispose();
         HostWin32.DestroyWindow(Hwnd);
-        _vsyncWake.Dispose();
     }
 }

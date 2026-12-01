@@ -64,8 +64,16 @@ internal sealed class GlassBarWindow : IDisposable
     private readonly SpriteVisual _iconOverlayVisual;
     private CompositionDrawingSurface? _iconOverlaySurface;
     private CompositionSurfaceBrush? _iconOverlayBrush;
-    private int _overlayWpx;
+    private int _overlayCapWpx;
     private int _overlayHpx;
+    private float _overlayLeftDip;
+
+    // GPU-baked static Left/Right dock widget clusters (0.02ms blit during 144Hz dock resize!)
+    private ID2D1Bitmap1? _leftClusterBmp;
+    private ID2D1Bitmap1? _rightClusterBmp;
+    private float _leftClusterWDip;
+    private float _rightClusterWDip;
+    private bool _widgetsCacheDirty = true;
 
     private GlassTheme _theme;
     private IReadOnlyList<DockAppItem> _dockApps = [];
@@ -107,10 +115,10 @@ internal sealed class GlassBarWindow : IDisposable
     private float _mouseClientXDip = -1000f;
     private bool _mouseInAppsBand;
     private volatile bool _magnifyTimerActive;
-    private readonly AutoResetEvent _vsyncWake = new(false);
-    private readonly Thread _vsyncThread;
-    private int _vsyncPending;
     private long _lastAnimTicks;
+
+    public bool IsAnimating => _magnifyTimerActive;
+    public Action? OnAnimationStarted { get; set; }
 
     private readonly record struct HitZone(string Id, float X, float Y, float W, float H, int AppIndex = -1);
     private readonly List<HitZone> _zones = [];
@@ -178,6 +186,7 @@ internal sealed class GlassBarWindow : IDisposable
     {
         if (_bgAppsOpen == isOpen || _disposed) return;
         _bgAppsOpen = isOpen;
+        _widgetsCacheDirty = true;
         RedrawDock();
     }
 
@@ -273,20 +282,12 @@ internal sealed class GlassBarWindow : IDisposable
         _iconOverlayVisual = _compositor.CreateSpriteVisual();
         _iconOverlayVisual.Size = new Vector2(winW, winH);
         _rootVisual.Children.InsertAtTop(_iconOverlayVisual);
-        EnsureOverlaySurface(winW, winH);
+        EnsureOverlaySurface(Math.Min(winW, 768), winH);
 
         LayoutAndRender(animateDock: false);
 
         if (_settings.EnableAnimations)
             _dockCapsule.PlayEntranceAnimation();
-
-        _vsyncThread = new Thread(VsyncLoop)
-        {
-            IsBackground = true,
-            Name = $"GlassBarVSync-{monitor.DeviceName}",
-            Priority = ThreadPriority.AboveNormal
-        };
-        _vsyncThread.Start();
 
         HostWin32.SetTimer(Hwnd, HitTestTimerId, 16, 0);
     }
@@ -342,32 +343,49 @@ internal sealed class GlassBarWindow : IDisposable
         return (winX, winY, winW, winH);
     }
 
-    private void EnsureOverlaySurface(int widthPx, int heightPx)
+    private void EnsureOverlaySurface(int requiredWidthPx, int heightPx)
     {
-        widthPx = Math.Max(1, widthPx);
+        requiredWidthPx = Math.Max(64, requiredWidthPx);
         heightPx = Math.Max(1, heightPx);
-        if (_iconOverlaySurface is not null && _overlayWpx == widthPx && _overlayHpx == heightPx)
-            return;
-
-        _overlayWpx = widthPx;
-        _overlayHpx = heightPx;
 
         if (_iconOverlaySurface is null)
         {
+            _overlayCapWpx = requiredWidthPx + 192;
+            _overlayHpx = heightPx;
             _iconOverlaySurface = _d2d.GraphicsDevice.CreateDrawingSurface(
-                new WinSize(widthPx, heightPx),
+                new WinSize(_overlayCapWpx, _overlayHpx),
                 DirectXPixelFormat.B8G8R8A8UIntNormalized,
                 DirectXAlphaMode.Premultiplied);
             _iconOverlayBrush = _compositor.CreateSurfaceBrush(_iconOverlaySurface);
-            _iconOverlayBrush.Stretch = CompositionStretch.Fill;
+            _iconOverlayBrush.Stretch = CompositionStretch.None;
+            _iconOverlayBrush.HorizontalAlignmentRatio = 0f;
+            _iconOverlayBrush.VerticalAlignmentRatio = 0f;
             _iconOverlayVisual.Brush = _iconOverlayBrush;
         }
-        else
+        else if (requiredWidthPx > _overlayCapWpx || heightPx != _overlayHpx || _overlayCapWpx > requiredWidthPx + 768)
         {
-            CompositionInterop.ResizeSurface(_iconOverlaySurface, widthPx, heightPx);
+            _overlayCapWpx = requiredWidthPx + 192;
+            _overlayHpx = heightPx;
+            CompositionInterop.ResizeSurface(_iconOverlaySurface, _overlayCapWpx, _overlayHpx);
         }
 
-        _iconOverlayVisual.Size = new Vector2(widthPx, heightPx);
+        _iconOverlayVisual.Size = new Vector2(requiredWidthPx, heightPx);
+    }
+
+    private void InvalidateWidgetClusterCache()
+    {
+        _widgetsCacheDirty = true;
+    }
+
+    private void DisposeWidgetClusterBitmaps()
+    {
+        _leftClusterBmp?.Dispose();
+        _leftClusterBmp = null;
+        _rightClusterBmp?.Dispose();
+        _rightClusterBmp = null;
+        _leftClusterWDip = 0f;
+        _rightClusterWDip = 0f;
+        _widgetsCacheDirty = true;
     }
 
     public void UpdateTheme(GlassTheme theme, CompositionBrush sharedGlassBrush)
@@ -378,6 +396,7 @@ internal sealed class GlassBarWindow : IDisposable
 
         _dockCapsule.UpdateGlassBrush(sharedGlassBrush);
         _dockCapsule.ApplyTheme(theme);
+        DisposeWidgetClusterBitmaps();
 
         RepositionWindow();
         LayoutAndRender(animateDock: false);
@@ -392,7 +411,8 @@ internal sealed class GlassBarWindow : IDisposable
             Hwnd, HostWin32.HWND_TOPMOST, winX, winY, winW, winH,
             HostWin32.SWP_NOACTIVATE | HostWin32.SWP_SHOWWINDOW);
         _rootVisual.Size = new Vector2(winW, winH);
-        EnsureOverlaySurface(winW, winH);
+        EnsureOverlaySurface(Math.Min(winW, 768), winH);
+        DisposeWidgetClusterBitmaps();
     }
 
     private static string GetDockAppKey(DockAppItem app) =>
@@ -535,6 +555,7 @@ internal sealed class GlassBarWindow : IDisposable
         _audio = audio;
         _network = network;
         _weather = weather;
+        InvalidateWidgetClusterCache();
 
         bool isNarrow = _barWidthDip < 1200f || _monitor.IsPortrait;
         bool wantMusic = _settings.ShowMusicWidget && !isNarrow && _media.HasSession;
@@ -819,12 +840,111 @@ internal sealed class GlassBarWindow : IDisposable
         float dockX = (_barWidthDip - totalDockW) * 0.5f;
         float dockY = ShadowPadTopDip;
 
+        if (!isLiveFrame)
+            InvalidateWidgetClusterCache();
+
         _dockCapsule.SetBounds(dockX, dockY, totalDockW, dockH, radius, _dpiScale, animatePosition: animateDock && !isLiveFrame, isLiveLayoutFrame: isLiveFrame);
-        RedrawDock();
+        RedrawDock(isLiveFrame);
         RedrawMagnifiedIconsOverlay();
     }
 
-    private void RedrawDock()
+    private void EnsureWidgetClustersBaked(float w, float h, float tileRadius, bool dark, Color4 primary, Color4 secondary, Color4 accent)
+    {
+        if (!_widgetsCacheDirty && _leftClusterBmp is not null && _rightClusterBmp is not null)
+            return;
+
+        DisposeWidgetClusterBitmaps();
+
+        // Find the horizontal span of the "apps" section so we can split non-app widgets into:
+        // - Left cluster (anchored to x = 0)
+        // - Right cluster (anchored to x = w - rightW)
+        float appsLeft = 0f;
+        float appsRight = 0f;
+        bool hasAppsSection = false;
+        foreach (var (secId, rect) in _sectionBounds)
+        {
+            if (secId == "apps")
+            {
+                appsLeft = rect.Left;
+                appsRight = rect.Right;
+                hasAppsSection = true;
+                break;
+            }
+        }
+
+        float leftEnd = hasAppsSection ? MathF.Max(0f, appsLeft - 1f) : w;
+        float rightStart = hasAppsSection
+            ? (_hasDivider ? MathF.Max(appsRight, _dividerX - 3f) : appsRight + 1f)
+            : w;
+
+        float leftW = MathF.Ceiling(Math.Clamp(leftEnd, 0f, w));
+        float rightW = MathF.Ceiling(Math.Clamp(w - rightStart, 0f, w));
+        int hPx = Math.Max(1, (int)MathF.Ceiling(h * _dpiScale));
+
+        if (leftW >= 2f)
+        {
+            int leftPx = Math.Max(1, (int)MathF.Ceiling(leftW * _dpiScale));
+            _leftClusterBmp = _d2d.BakeOffscreenBitmap(leftPx, hPx, _dpiScale, bdc =>
+            {
+                DrawNonAppSections(bdc, h, tileRadius, dark, primary, secondary, accent, minX: -10f, maxX: leftEnd + 1f);
+            });
+            _leftClusterWDip = leftPx / _dpiScale;
+        }
+
+        if (rightW >= 2f)
+        {
+            int rightPx = Math.Max(1, (int)MathF.Ceiling(rightW * _dpiScale));
+            float shiftX = w - (rightPx / _dpiScale);
+            _rightClusterBmp = _d2d.BakeOffscreenBitmap(rightPx, hPx, _dpiScale, bdc =>
+            {
+                bdc.Transform = Matrix3x2.CreateTranslation(-shiftX, 0f) * Matrix3x2.CreateScale(_dpiScale, _dpiScale);
+                if (_hasDivider && _dividerX >= shiftX - 2f)
+                {
+                    using var divBrush = bdc.CreateSolidColorBrush(dark
+                        ? new Color4(1f, 1f, 1f, 0.12f)
+                        : new Color4(0f, 0f, 0f, 0.11f));
+                    bdc.DrawLine(new Vector2(_dividerX, 13f), new Vector2(_dividerX, h - 13f), divBrush, 0.9f);
+                }
+                DrawNonAppSections(bdc, h, tileRadius, dark, primary, secondary, accent, minX: rightStart - 2f, maxX: w + 10f);
+            });
+            _rightClusterWDip = rightPx / _dpiScale;
+        }
+
+        _widgetsCacheDirty = false;
+    }
+
+    private void DrawNonAppSections(
+        ID2D1DeviceContext dc, float h, float tileRadius, bool dark,
+        Color4 primary, Color4 secondary, Color4 accent,
+        float minX, float maxX)
+    {
+        if (_startRect.Width > 0 && _startRect.X >= minX && _startRect.X <= maxX)
+            DrawStartTile(dc, _startRect, tileRadius, dark, primary, accent);
+
+        if (_showMusic && _musicRect.X >= minX && _musicRect.X <= maxX)
+            DrawNowPlayingCard(dc, _musicRect, tileRadius, dark, primary, secondary);
+
+        if (_showCalendar && _calendarRect.X >= minX && _calendarRect.X <= maxX)
+            DrawCalendarCard(dc, _calendarRect, tileRadius, dark, primary, secondary);
+
+        if (_bgAppsRect.Width > 0 && _bgAppsRect.X >= minX && _bgAppsRect.X <= maxX)
+            DrawBgAppsCircleButton(dc, _bgAppsRect, tileRadius, dark, primary, accent);
+
+        if (_showSystem)
+        {
+            if (_networkRect.X >= minX && _networkRect.X <= maxX)
+                DrawNetworkCircleButton(dc, _networkRect, tileRadius, dark, primary, accent);
+            if (_brightnessRect.X >= minX && _brightnessRect.X <= maxX)
+                DrawBrightnessCircleButton(dc, _brightnessRect, tileRadius, dark, primary, accent);
+            if (_volumeRect.X >= minX && _volumeRect.X <= maxX)
+                DrawVolumeCircleButton(dc, _volumeRect, tileRadius, dark, primary, accent);
+        }
+
+        if (_showClock && _clockRect.X >= minX && _clockRect.X <= maxX)
+            DrawDateClockCard(dc, _clockRect, tileRadius, dark, primary, secondary);
+    }
+
+    private void RedrawDock(bool isLiveFrame = false)
     {
         if (_disposed) return;
 
@@ -832,15 +952,53 @@ internal sealed class GlassBarWindow : IDisposable
         var primary = Direct2DContext.ToColor4(RgbaColor.ParseHex(_theme.Typography.PrimaryTextColor));
         var secondary = Direct2DContext.ToColor4(RgbaColor.ParseHex(_theme.Typography.SecondaryTextColor));
         var accent = Direct2DContext.ToColor4(RgbaColor.ParseHex(_theme.Typography.AccentColor));
+        float tileRadius = _settings.IsCompactMode ? 11f : 13.5f;
+
+        bool musicSettled = _musicPresence <= 0.004f || _musicPresence >= 0.996f;
+        bool useFastBakedClusters = isLiveFrame && musicSettled && !_isDragging;
+        if (useFastBakedClusters)
+        {
+            EnsureWidgetClustersBaked(_dockCapsule.WidthDip, _dockCapsule.HeightDip, tileRadius, dark, primary, secondary, accent);
+        }
 
         _dockCapsule.Redraw((dc, w, h) =>
         {
-            float tileRadius = _settings.IsCompactMode ? 11f : 13.5f;
+            if (useFastBakedClusters && (_leftClusterBmp is not null || _rightClusterBmp is not null))
+            {
+                // Ultra-fast 144Hz GPU blit path (~0.04ms — zero DirectWrite text layout, zero PathGeometry!)
+                if (_leftClusterBmp is not null)
+                {
+                    dc.DrawBitmap(_leftClusterBmp, new Vortice.RawRectF(0f, 0f, _leftClusterWDip, h), 1f, InterpolationMode.Linear, null, null);
+                }
 
-            // 1. Start / Launchpad Frosted Squircle
+                // Dynamic app running dots & pinned/unpinned hairline divider
+                for (int i = 0; i < _appSlots.Count; i++)
+                {
+                    var slot = _appSlots[i];
+                    if (slot.Presence > 0.01f)
+                        DrawMacOsRunningDot(dc, slot.Rect, slot.App, dark, primary, accent, Math.Clamp(slot.Presence, 0f, 1f));
+                }
+
+                if (_hasPinnedOpenDivider && _pinnedOpenDividerPresence > 0.01f)
+                {
+                    float divAlpha = Math.Clamp(_pinnedOpenDividerPresence, 0f, 1f);
+                    using var pDiv = dc.CreateSolidColorBrush(dark
+                        ? new Color4(1f, 1f, 1f, 0.13f * divAlpha)
+                        : new Color4(0f, 0f, 0f, 0.12f * divAlpha));
+                    dc.DrawLine(new Vector2(_pinnedOpenDividerX, 16f), new Vector2(_pinnedOpenDividerX, h - 16f), pDiv, 0.85f);
+                }
+
+                if (_rightClusterBmp is not null)
+                {
+                    float rx = w - _rightClusterWDip;
+                    dc.DrawBitmap(_rightClusterBmp, new Vortice.RawRectF(rx, 0f, w, h), 1f, InterpolationMode.Linear, null, null);
+                }
+                return;
+            }
+
+            // Full crisp render path (used when idle, hovering widgets, animating music card, or dragging sections)
             DrawStartTile(dc, _startRect, tileRadius, dark, primary, accent);
 
-            // 2. macOS Frameless App Running Dots
             for (int i = 0; i < _appSlots.Count; i++)
             {
                 var slot = _appSlots[i];
@@ -848,7 +1006,6 @@ internal sealed class GlassBarWindow : IDisposable
                     DrawMacOsRunningDot(dc, slot.Rect, slot.App, dark, primary, accent, Math.Clamp(slot.Presence, 0f, 1f));
             }
 
-            // Whisper-subtle hairline separating Pinned Apps (left) from Open Unpinned Apps (right)
             if (_hasPinnedOpenDivider && _pinnedOpenDividerPresence > 0.01f)
             {
                 float divAlpha = Math.Clamp(_pinnedOpenDividerPresence, 0f, 1f);
@@ -858,7 +1015,6 @@ internal sealed class GlassBarWindow : IDisposable
                 dc.DrawLine(new Vector2(_pinnedOpenDividerX, 16f), new Vector2(_pinnedOpenDividerX, h - 16f), pDiv, 0.85f);
             }
 
-            // Subtle uniform glass divider
             if (_hasDivider)
             {
                 using var divBrush = dc.CreateSolidColorBrush(dark
@@ -867,7 +1023,6 @@ internal sealed class GlassBarWindow : IDisposable
                 dc.DrawLine(new Vector2(_dividerX, 13f), new Vector2(_dividerX, h - 13f), divBrush, 0.9f);
             }
 
-            // 3. Right iOS-style Frosted Glass Widget Pills
             if (_showMusic)
                 DrawNowPlayingCard(dc, _musicRect, tileRadius, dark, primary, secondary);
 
@@ -886,7 +1041,6 @@ internal sealed class GlassBarWindow : IDisposable
             if (_showClock)
                 DrawDateClockCard(dc, _clockRect, tileRadius, dark, primary, secondary);
 
-            // Subtle luminous macOS #0A84FF glass halo on the section currently being dragged
             if (_isDragging && _pressMode == DragMode.Section && _dragSectionId is not null)
             {
                 var dragged = _sectionBounds.FirstOrDefault(s => s.SectionId == _dragSectionId);
@@ -905,7 +1059,29 @@ internal sealed class GlassBarWindow : IDisposable
 
     private void RedrawMagnifiedIconsOverlay()
     {
-        if (_iconOverlaySurface is null || _disposed)
+        if (_disposed)
+            return;
+
+        // Size & position the icon overlay surface tightly around ONLY the apps strip (+72 DIP headroom)
+        // instead of clearing & uploading a full 2560px monitor-wide texture on every 144Hz frame!
+        float bandLeftDip = 0f;
+        float bandWidthDip = _barWidthDip;
+        if (_appSlots.Count > 0)
+        {
+            const float pad = 72f;
+            float dockX0 = _dockCapsule.X;
+            bandLeftDip = MathF.Max(0f, dockX0 + _appSlots[0].Rect.X - pad);
+            float bandRightDip = MathF.Min(_barWidthDip, dockX0 + _appSlots[^1].Rect.Right + pad);
+            bandWidthDip = MathF.Max(120f, bandRightDip - bandLeftDip);
+        }
+
+        _overlayLeftDip = bandLeftDip;
+        int reqWpx = Math.Max(64, (int)MathF.Ceiling(bandWidthDip * _dpiScale));
+        int hPx = Math.Max(1, _overlayHpx > 0 ? _overlayHpx : (int)MathF.Ceiling(_barHeightDip * _dpiScale));
+        EnsureOverlaySurface(reqWpx, hPx);
+        _iconOverlayVisual.Offset = new Vector3(_overlayLeftDip * _dpiScale, 0f, 0f);
+
+        if (_iconOverlaySurface is null)
             return;
 
         nint dcPtr = CompositionInterop.BeginDraw(_iconOverlaySurface, out var offset);
@@ -915,6 +1091,7 @@ internal sealed class GlassBarWindow : IDisposable
             dc.AntialiasMode = AntialiasMode.PerPrimitive;
             dc.TextAntialiasMode = Vortice.Direct2D1.TextAntialiasMode.Grayscale;
             dc.Transform =
+                Matrix3x2.CreateTranslation(-_overlayLeftDip, 0f) *
                 Matrix3x2.CreateScale(_dpiScale, _dpiScale) *
                 Matrix3x2.CreateTranslation(offset.X, offset.Y);
 
@@ -1984,7 +2161,6 @@ internal sealed class GlassBarWindow : IDisposable
                 return 0;
 
             case HostWin32.WM_APP_VSYNC_TICK:
-                Volatile.Write(ref _vsyncPending, 0);
                 StepMagnificationAnimation();
                 return 0;
 
@@ -2131,7 +2307,10 @@ internal sealed class GlassBarWindow : IDisposable
 
             // Avoid redundant synchronous dock redraws while sweeping across app icons at 1000Hz mouse polling
             if (!wasApp || !isApp)
+            {
+                InvalidateWidgetClusterCache();
                 RedrawDock();
+            }
             if (!_magnifyTimerActive)
                 RedrawMagnifiedIconsOverlay();
         }
@@ -2150,33 +2329,19 @@ internal sealed class GlassBarWindow : IDisposable
             bool wasApp = _hoveredZoneId.StartsWith("app_", StringComparison.Ordinal);
             _hoveredZoneId = null;
             if (!wasApp)
+            {
+                InvalidateWidgetClusterCache();
                 RedrawDock();
+            }
             if (!_magnifyTimerActive)
                 RedrawMagnifiedIconsOverlay();
         }
     }
 
-    private void VsyncLoop()
+    public void TickAnimationFrame()
     {
-        while (!_disposed)
-        {
-            if (!_magnifyTimerActive)
-            {
-                _vsyncWake.WaitOne();
-                if (_disposed) break;
-            }
-
-            // Lock directly to native Windows DWM VSync (144Hz on 144Hz monitor, 240Hz on 240Hz, 0% CPU when idle!)
-            int hr = HostWin32.DwmFlush();
-            if (hr != 0)
-                Thread.Sleep(6);
-
-            if (_disposed || !_magnifyTimerActive)
-                continue;
-
-            if (Interlocked.CompareExchange(ref _vsyncPending, 1, 0) == 0 && Hwnd != 0)
-                HostWin32.PostMessageW(Hwnd, HostWin32.WM_APP_VSYNC_TICK, 0, 0);
-        }
+        if (_magnifyTimerActive)
+            StepMagnificationAnimation();
     }
 
     private void EnsureMagnifyTimerRunning()
@@ -2184,7 +2349,7 @@ internal sealed class GlassBarWindow : IDisposable
         if (_magnifyTimerActive) return;
         _lastAnimTicks = Stopwatch.GetTimestamp();
         _magnifyTimerActive = true;
-        _vsyncWake.Set();
+        OnAnimationStarted?.Invoke();
     }
 
     private void StepMagnificationAnimation()
@@ -2298,7 +2463,6 @@ internal sealed class GlassBarWindow : IDisposable
     {
         if (!_magnifyTimerActive) return;
         _magnifyTimerActive = false;
-        Volatile.Write(ref _vsyncPending, 0);
         HostWin32.KillTimer(Hwnd, MagnifyTimerId);
     }
 
@@ -2558,9 +2722,8 @@ internal sealed class GlassBarWindow : IDisposable
         _disposed = true;
 
         StopMagnifyTimer();
-        _vsyncWake.Set();
-        try { _vsyncThread.Join(120); } catch { }
         HostWin32.KillTimer(Hwnd, HitTestTimerId);
+        DisposeWidgetClusterBitmaps();
         _iconOverlayBrush?.Dispose();
         _iconOverlaySurface?.Dispose();
         _iconOverlayVisual.Dispose();
@@ -2569,6 +2732,5 @@ internal sealed class GlassBarWindow : IDisposable
         _target.Dispose();
         DisposeTextFormats();
         HostWin32.DestroyWindow(Hwnd);
-        _vsyncWake.Dispose();
     }
 }

@@ -16,6 +16,7 @@ public sealed record MonitorDescriptor
     public required uint DpiX { get; init; }
     public required uint DpiY { get; init; }
     public required bool IsPrimary { get; init; }
+    public int RefreshRateHz { get; init; } = 144;
 
     public float ScaleFactor => DpiX / 96f;
     public bool IsPortrait => Bounds.Height > Bounds.Width;

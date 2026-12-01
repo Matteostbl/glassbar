@@ -61,6 +61,7 @@ internal static class Program
     private static GlassTheme _lightTheme = GlassTheme.CreateLightDefault();
     private static GlassTheme _activeTheme = _darkTheme;
     private static nint _messageHwnd;
+    private static HighResFramePacer? _framePacer;
 
     [STAThread]
     private static void Main()
@@ -373,6 +374,8 @@ internal static class Program
         CloseActivePopup();
         _taskbarController?.ClearAllReservedWorkAreas();
 
+        _framePacer?.Dispose();
+        _framePacer = null;
         foreach (var bar in WindowsByHwnd.Values.ToList())
             bar.Dispose();
         WindowsByHwnd.Clear();
@@ -381,6 +384,10 @@ internal static class Program
             return;
 
         var monitors = MonitorManager.GetMonitors();
+        int targetHz = monitors.Count > 0 ? monitors.Max(m => m.RefreshRateHz) : 144;
+        _framePacer?.Dispose();
+        _framePacer = new HighResFramePacer(_messageHwnd, HostWin32.WM_APP_VSYNC_TICK, targetHz, $"GlassBarPacer-{targetHz}Hz");
+
         foreach (var monitor in monitors)
         {
             if (!Settings.ShowOnAllMonitors && !monitor.IsPrimary)
@@ -440,9 +447,10 @@ internal static class Program
                 },
                 onBrightnessScroll: (hMon, delta) => _brightnessProvider?.AdjustBrightness(hMon, delta));
 
+            bar.OnAnimationStarted = () => _framePacer?.Start();
             WindowsByHwnd[bar.Hwnd] = bar;
             int hrHostBackdrop = CompositionInterop.EnableHostBackdropBrush(bar.Hwnd);
-            Log(Path.Combine(AppContext.BaseDirectory, "glassbar.log"), $"Monitor {monitor.DeviceName}: DWMWA_USE_HOSTBACKDROPBRUSH hr=0x{hrHostBackdrop:X8}");
+            Log(Path.Combine(AppContext.BaseDirectory, "glassbar.log"), $"Monitor {monitor.DeviceName} ({monitor.RefreshRateHz}Hz, pacer {targetHz}Hz): DWMWA_USE_HOSTBACKDROPBRUSH hr=0x{hrHostBackdrop:X8}");
 
             if (Settings.HideNativeTaskbar)
             {
@@ -1629,6 +1637,22 @@ internal static class Program
                     _settingsWindow?.RefreshUi();
                     return 0;
 
+                case HostWin32.WM_APP_VSYNC_TICK:
+                    _framePacer?.AcknowledgeTick();
+                    bool anyBarAnimating = false;
+                    foreach (var bar in WindowsByHwnd.Values)
+                    {
+                        if (bar.IsAnimating)
+                        {
+                            bar.TickAnimationFrame();
+                            if (bar.IsAnimating)
+                                anyBarAnimating = true;
+                        }
+                    }
+                    if (!anyBarAnimating)
+                        _framePacer?.Stop();
+                    return 0;
+
                 case HostWin32.WM_APP_TOGGLE_START_MENU:
                     ToggleStartMenuOnCursorMonitor();
                     return 0;
@@ -1670,6 +1694,8 @@ internal static class Program
         _pinnedIcons?.Dispose();
         _taskbarController?.Dispose();
 
+        _framePacer?.Dispose();
+        _framePacer = null;
         foreach (var bar in WindowsByHwnd.Values.ToList())
             bar.Dispose();
         WindowsByHwnd.Clear();

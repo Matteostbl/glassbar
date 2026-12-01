@@ -41,16 +41,20 @@ public sealed class MonitorManager
                     ? "Écran principal"
                     : portrait ? $"Écran vertical #{index}" : $"Écran #{index}";
 
+                string deviceName = info.szDevice ?? $"DISPLAY{index}";
+                int refreshHz = QueryMonitorRefreshRateHz(deviceName);
+
                 results.Add(new MonitorDescriptor
                 {
                     Handle = hMonitor,
-                    DeviceName = info.szDevice ?? $"DISPLAY{index}",
+                    DeviceName = deviceName,
                     FriendlyName = label,
                     Bounds = bounds,
                     WorkArea = workArea,
                     DpiX = dpiX,
                     DpiY = dpiY,
-                    IsPrimary = isPrimary
+                    IsPrimary = isPrimary,
+                    RefreshRateHz = refreshHz
                 });
                 index++;
             }
@@ -67,4 +71,48 @@ public sealed class MonitorManager
 
         return results;
     }
+
+    private static int QueryMonitorRefreshRateHz(string deviceName)
+    {
+        try
+        {
+            var dm = new DEVMODEW { dmSize = (ushort)Marshal.SizeOf<DEVMODEW>() };
+            if (EnumDisplaySettingsW(deviceName, -1 /* ENUM_CURRENT_SETTINGS */, ref dm) && dm.dmDisplayFrequency > 1)
+                return Math.Clamp((int)dm.dmDisplayFrequency, 60, 240);
+        }
+        catch { }
+        return 144;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct DEVMODEW
+    {
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string dmDeviceName;
+        public ushort dmSpecVersion;
+        public ushort dmDriverVersion;
+        public ushort dmSize;
+        public ushort dmDriverExtra;
+        public uint dmFields;
+        public int dmPositionX;
+        public int dmPositionY;
+        public uint dmDisplayOrientation;
+        public uint dmDisplayFixedOutput;
+        public short dmColor;
+        public short dmDuplex;
+        public short dmYResolution;
+        public short dmTTOption;
+        public short dmCollate;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string dmFormName;
+        public ushort dmLogPixels;
+        public uint dmBitsPerPel;
+        public uint dmPelsWidth;
+        public uint dmPelsHeight;
+        public uint dmDisplayFlags;
+        public uint dmDisplayFrequency;
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool EnumDisplaySettingsW(string lpszDeviceName, int iModeNum, ref DEVMODEW lpDevMode);
 }
