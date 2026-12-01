@@ -42,6 +42,11 @@ public sealed class LiquidGlassCapsule : IDisposable
     private float _heightDip;
     private float _cornerRadiusDip;
     private float _dpiScale = 1f;
+    private int _overlayCapW;
+    private int _overlayCapH;
+    private int _shadowMaskW;
+    private int _shadowMaskH;
+    private float _shadowMaskR;
     private GlassTheme _theme;
     private bool _disposed;
 
@@ -88,6 +93,7 @@ public sealed class LiquidGlassCapsule : IDisposable
 
         // 4. Crisp Direct2D glass sheen, specular rim & foreground content
         _overlayVisual = compositor.CreateSpriteVisual();
+        _overlayVisual.Clip = _geometricClip;
         RootVisual.Children.InsertAtTop(_overlayVisual);
 
         ApplyTheme(theme);
@@ -111,16 +117,24 @@ public sealed class LiquidGlassCapsule : IDisposable
         _dropShadow.Offset = new Vector3(0f, theme.Glass.ShadowOffsetY, 0f);
     }
 
-    public void SetBounds(float xDip, float yDip, float widthDip, float heightDip, float cornerRadiusDip, float dpiScale, bool animatePosition = false)
+    public void SetBounds(
+        float xDip,
+        float yDip,
+        float widthDip,
+        float heightDip,
+        float cornerRadiusDip,
+        float dpiScale,
+        bool animatePosition = false,
+        bool isLiveLayoutFrame = false)
     {
         widthDip = MathF.Max(16f, widthDip);
         heightDip = MathF.Max(16f, heightDip);
         cornerRadiusDip = MathF.Min(cornerRadiusDip, heightDip * 0.5f);
 
         bool sizeChanged =
-            MathF.Abs(widthDip - _widthDip) > 0.5f ||
-            MathF.Abs(heightDip - _heightDip) > 0.5f ||
-            MathF.Abs(cornerRadiusDip - _cornerRadiusDip) > 0.5f ||
+            MathF.Abs(widthDip - _widthDip) > 0.1f ||
+            MathF.Abs(heightDip - _heightDip) > 0.1f ||
+            MathF.Abs(cornerRadiusDip - _cornerRadiusDip) > 0.1f ||
             MathF.Abs(dpiScale - _dpiScale) > 0.01f;
 
         X = xDip;
@@ -138,7 +152,7 @@ public sealed class LiquidGlassCapsule : IDisposable
         float rPx = cornerRadiusDip * dpiScale;
 
         var targetOffset = new Vector3(xPx, yPx, 0f);
-        if (animatePosition && _theme.Motion.SpringPeriodMs > 0)
+        if (!isLiveLayoutFrame && animatePosition && _theme.Motion.SpringPeriodMs > 0)
         {
             var spring = _compositor.CreateSpringVector3Animation();
             spring.FinalValue = targetOffset;
@@ -152,7 +166,10 @@ public sealed class LiquidGlassCapsule : IDisposable
             RootVisual.Offset = targetOffset;
         }
 
-        if (!sizeChanged && _overlaySurface is not null)
+        bool needsShadowSync = !isLiveLayoutFrame &&
+            (_shadowMaskSurface is null || _shadowMaskW != (int)wPx || _shadowMaskH != (int)hPx || MathF.Abs(_shadowMaskR - rPx) > 0.5f);
+
+        if (!sizeChanged && !needsShadowSync && _overlaySurface is not null)
             return;
 
         var sizePx = new Vector2(wPx, hPx);
@@ -170,7 +187,7 @@ public sealed class LiquidGlassCapsule : IDisposable
         _dropShadow.BlurRadius = _theme.Glass.ShadowBlurRadius * dpiScale;
         _dropShadow.Offset = new Vector3(0f, _theme.Glass.ShadowOffsetY * dpiScale, 0f);
 
-        RecreateSurfaces((int)wPx, (int)hPx, rPx);
+        RecreateSurfaces((int)wPx, (int)hPx, rPx, isLiveLayoutFrame);
     }
 
     public void PlayEntranceAnimation()
@@ -199,25 +216,39 @@ public sealed class LiquidGlassCapsule : IDisposable
         RootVisual.StartAnimation(nameof(Visual.Scale), spring);
     }
 
-    private void RecreateSurfaces(int widthPx, int heightPx, float radiusPx)
+    private void RecreateSurfaces(int widthPx, int heightPx, float radiusPx, bool isLiveLayoutFrame)
     {
         widthPx = Math.Max(1, widthPx);
         heightPx = Math.Max(1, heightPx);
 
         if (_overlaySurface is null)
         {
+            _overlayCapW = isLiveLayoutFrame ? widthPx + 256 : widthPx;
+            _overlayCapH = heightPx;
             _overlaySurface = _d2d.GraphicsDevice.CreateDrawingSurface(
-                new WinSize(widthPx, heightPx),
+                new WinSize(_overlayCapW, _overlayCapH),
                 DirectXPixelFormat.B8G8R8A8UIntNormalized,
                 DirectXAlphaMode.Premultiplied);
             _overlayBrush = _compositor.CreateSurfaceBrush(_overlaySurface);
-            _overlayBrush.Stretch = CompositionStretch.Fill;
+            _overlayBrush.Stretch = CompositionStretch.None;
+            _overlayBrush.HorizontalAlignmentRatio = 0f;
+            _overlayBrush.VerticalAlignmentRatio = 0f;
             _overlayVisual.Brush = _overlayBrush;
         }
-        else
+        else if (widthPx > _overlayCapW || heightPx != _overlayCapH || (!isLiveLayoutFrame && _overlayCapW > widthPx + 512))
         {
-            CompositionInterop.ResizeSurface(_overlaySurface, widthPx, heightPx);
+            _overlayCapW = isLiveLayoutFrame ? widthPx + 256 : Math.Max(widthPx, _overlayCapW <= widthPx + 512 ? _overlayCapW : widthPx);
+            _overlayCapH = heightPx;
+            CompositionInterop.ResizeSurface(_overlaySurface, _overlayCapW, _overlayCapH);
         }
+
+        // During 144Hz live width transitions, GPU-stretch the existing blurred shadow mask (0ms, zero stutter)
+        // and snap the shadow mask to exact final pixels once the animation settles!
+        bool redrawShadow = _shadowMaskSurface is null || heightPx != _shadowMaskH ||
+            (!isLiveLayoutFrame && (widthPx != _shadowMaskW || MathF.Abs(radiusPx - _shadowMaskR) > 0.5f));
+
+        if (!redrawShadow)
+            return;
 
         if (_shadowMaskSurface is null)
         {
@@ -226,12 +257,17 @@ public sealed class LiquidGlassCapsule : IDisposable
                 DirectXPixelFormat.B8G8R8A8UIntNormalized,
                 DirectXAlphaMode.Premultiplied);
             _shadowMaskBrush = _compositor.CreateSurfaceBrush(_shadowMaskSurface);
+            _shadowMaskBrush.Stretch = CompositionStretch.Fill;
             _dropShadow.Mask = _shadowMaskBrush;
         }
         else
         {
             CompositionInterop.ResizeSurface(_shadowMaskSurface, widthPx, heightPx);
         }
+
+        _shadowMaskW = widthPx;
+        _shadowMaskH = heightPx;
+        _shadowMaskR = radiusPx;
 
         // Draw solid rounded-pill alpha mask for DropShadow
         nint maskDcPtr = CompositionInterop.BeginDraw(_shadowMaskSurface, out var maskOffset);

@@ -85,8 +85,23 @@ internal sealed class GlassBarWindow : IDisposable
     private bool _hiddenForFullscreen;
     private bool _disposed;
 
-    // macOS magnification animation state (true native DWM VSync 144Hz/240Hz frame pacer)
-    private float[] _appScales = [];
+    private sealed class AnimatedAppSlot
+    {
+        public required string Key { get; init; }
+        public required DockAppItem App { get; set; }
+        public float Presence { get; set; } = 1f;
+        public float TargetPresence { get; set; } = 1f;
+        public bool IsClosing { get; set; }
+        public float HoverScale { get; set; } = 1f;
+    }
+
+    // macOS magnification & smooth 144Hz layout resize animation state (true native DWM VSync pacer)
+    private readonly List<AnimatedAppSlot> _animatedSlots = [];
+    private bool _hasInitialDockLayout;
+    private float _pinnedOpenDividerPresence;
+    private float _musicPresence;
+    private float _targetMusicPresence;
+    private MediaSnapshot _lastVisibleMedia = new(false, string.Empty, string.Empty, false, null, 0);
     private float _mouseClientXDip = -1000f;
     private bool _mouseInAppsBand;
     private volatile bool _magnifyTimerActive;
@@ -111,7 +126,7 @@ internal sealed class GlassBarWindow : IDisposable
 
     // Layout rects (dock-local DIPs)
     private RectangleF _startRect;
-    private readonly List<(RectangleF Rect, DockAppItem App)> _appSlots = [];
+    private readonly List<(RectangleF Rect, DockAppItem App, float Presence, bool IsClosing, float HoverScale)> _appSlots = [];
     private float _pinnedOpenDividerX;
     private bool _hasPinnedOpenDivider;
     private float _dividerX;
@@ -378,29 +393,148 @@ internal sealed class GlassBarWindow : IDisposable
         EnsureOverlaySurface(winW, winH);
     }
 
+    private static string GetDockAppKey(DockAppItem app) =>
+        $"{app.ExecutablePath}|{app.Arguments ?? string.Empty}|{app.AppUserModelId ?? string.Empty}|{app.Name}";
+
+    private static float EaseOutCubic(float t)
+    {
+        float inv = 1f - Math.Clamp(t, 0f, 1f);
+        return 1f - inv * inv * inv;
+    }
+
     public void UpdateDockApps(IReadOnlyList<DockAppItem> dockApps)
     {
         _dockApps = dockApps;
-        LayoutAndRender(animateDock: _settings.EnableAnimations);
+
+        if (!_hasInitialDockLayout || !_settings.EnableAnimations)
+        {
+            _animatedSlots.Clear();
+            foreach (var app in dockApps)
+            {
+                _animatedSlots.Add(new AnimatedAppSlot
+                {
+                    Key = GetDockAppKey(app),
+                    App = app,
+                    Presence = 1f,
+                    TargetPresence = 1f,
+                    IsClosing = false,
+                    HoverScale = 1f
+                });
+            }
+            _hasInitialDockLayout = true;
+            LayoutAndRender(animateDock: false, isLiveFrame: false);
+            return;
+        }
+
+        var existingByKey = new Dictionary<string, (AnimatedAppSlot Slot, int OldIndex)>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < _animatedSlots.Count; i++)
+        {
+            var s = _animatedSlots[i];
+            if (!existingByKey.ContainsKey(s.Key))
+                existingByKey[s.Key] = (s, i);
+        }
+
+        var incomingKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var merged = new List<AnimatedAppSlot>(dockApps.Count + 2);
+
+        foreach (var app in dockApps)
+        {
+            string key = GetDockAppKey(app);
+            incomingKeys.Add(key);
+
+            if (existingByKey.TryGetValue(key, out var found))
+            {
+                found.Slot.App = app;
+                found.Slot.IsClosing = false;
+                found.Slot.TargetPresence = 1f;
+                merged.Add(found.Slot);
+            }
+            else
+            {
+                merged.Add(new AnimatedAppSlot
+                {
+                    Key = key,
+                    App = app,
+                    Presence = 0.02f,
+                    TargetPresence = 1f,
+                    IsClosing = false,
+                    HoverScale = 1f
+                });
+            }
+        }
+
+        // Keep recently closed/unpinned apps in-place so their slot & icon smoothly shrink and collapse at 144Hz
+        int insertedClosing = 0;
+        for (int i = 0; i < _animatedSlots.Count; i++)
+        {
+            var old = _animatedSlots[i];
+            if (incomingKeys.Contains(old.Key))
+                continue;
+
+            if (old.Presence > 0.015f)
+            {
+                old.IsClosing = true;
+                old.TargetPresence = 0f;
+                int insertAt = Math.Clamp(i, 0, merged.Count);
+                merged.Insert(insertAt, old);
+                insertedClosing++;
+            }
+        }
+
+        _animatedSlots.Clear();
+        _animatedSlots.AddRange(merged);
+
+        bool needsAnim = insertedClosing > 0 ||
+            _animatedSlots.Any(s => MathF.Abs(s.Presence - s.TargetPresence) > 0.004f);
+
+        if (needsAnim)
+        {
+            LayoutAndRender(animateDock: false, isLiveFrame: true);
+            EnsureMagnifyTimerRunning();
+        }
+        else
+        {
+            LayoutAndRender(animateDock: false, isLiveFrame: false);
+        }
     }
 
     public void UpdateWidgets(MediaSnapshot media, CalendarSnapshot calendar, AudioSnapshot audio, NetworkSnapshot network, WeatherSnapshot weather)
     {
         bool hadActiveMusic = _showMusic;
         _media = media;
+        if (media.HasSession)
+            _lastVisibleMedia = media;
         _calendar = calendar;
         _audio = audio;
         _network = network;
         _weather = weather;
 
         bool isNarrow = _barWidthDip < 1200f || _monitor.IsPortrait;
-        bool shouldShowMusic = _settings.ShowMusicWidget && !isNarrow && _media.HasSession;
+        bool wantMusic = _settings.ShowMusicWidget && !isNarrow && _media.HasSession;
+        _targetMusicPresence = wantMusic ? 1f : 0f;
 
-        if (hadActiveMusic != shouldShowMusic)
+        if (!_settings.EnableAnimations)
         {
-            if (!shouldShowMusic && _hoveredZoneId is "music" or "music_play" or "music_next")
+            _musicPresence = _targetMusicPresence;
+            if (hadActiveMusic != wantMusic)
+            {
+                if (!wantMusic && _hoveredZoneId is "music" or "music_play" or "music_next")
+                    _hoveredZoneId = null;
+                LayoutAndRender(animateDock: false, isLiveFrame: false);
+            }
+            else
+            {
+                RedrawDock();
+            }
+            return;
+        }
+
+        if (MathF.Abs(_musicPresence - _targetMusicPresence) > 0.004f)
+        {
+            if (!wantMusic && _hoveredZoneId is "music" or "music_play" or "music_next")
                 _hoveredZoneId = null;
-            LayoutAndRender(animateDock: _settings.EnableAnimations);
+            LayoutAndRender(animateDock: false, isLiveFrame: true);
+            EnsureMagnifyTimerRunning();
         }
         else
         {
@@ -424,7 +558,7 @@ internal sealed class GlassBarWindow : IDisposable
         return (centerX, topY, _dockCapsule.WidthDip);
     }
 
-    public void LayoutAndRender(bool animateDock)
+    public void LayoutAndRender(bool animateDock, bool isLiveFrame = false)
     {
         bool compact = _settings.IsCompactMode;
         float dockH = compact ? _theme.Layout.CompactCapsuleHeight : _theme.Layout.CapsuleHeight;
@@ -448,14 +582,17 @@ internal sealed class GlassBarWindow : IDisposable
         float appSlotW = compact ? 38f : _theme.Layout.IconSlotWidth;
         float appGap = compact ? 5.5f : _theme.Layout.IconSlotGap;
 
-        _showMusic = _settings.ShowMusicWidget && !isNarrow && _media.HasSession;
+        float musicEase = EaseOutCubic(_musicPresence);
+        _showMusic = _settings.ShowMusicWidget && !isNarrow && _musicPresence > 0.006f;
         _showCalendar = _settings.ShowCalendarWidget && !isNarrow;
         _showSystem = _settings.ShowSystemClusterWidget;
         _showClock = _settings.ShowClockWidget;
 
+        float curMusicW = _showMusic ? musicW * musicEase : 0f;
+
         bool anyRightItem = _showMusic || _showCalendar || _showSystem || _showClock;
         float fixedWidth = padX * 2f + startW + gap + circleBtnSize + circleGap;
-        if (_showMusic) fixedWidth += musicW + gap;
+        if (_showMusic) fixedWidth += curMusicW + gap * musicEase;
         if (_showCalendar) fixedWidth += calendarW + gap;
         if (_showSystem) fixedWidth += (circleBtnSize + circleGap) * 3f;
         if (_showClock) fixedWidth += clockW;
@@ -463,18 +600,29 @@ internal sealed class GlassBarWindow : IDisposable
 
         float remainingForApps = MathF.Max(appSlotW, maxDockW - fixedWidth - gap);
         int maxApps = Math.Max(1, (int)((remainingForApps + appGap) / (appSlotW + appGap)));
-        int appCount = Math.Min(_dockApps.Count, maxApps);
 
-        var nextScales = new float[appCount];
-        for (int i = 0; i < appCount; i++)
-            nextScales[i] = i < _appScales.Length ? _appScales[i] : 1.0f;
-        _appScales = nextScales;
+        // Count active slots + include any currently closing slots so they finish shrinking cleanly
+        var slotsToLayout = new List<AnimatedAppSlot>(_animatedSlots.Count);
+        int activeCount = 0;
+        foreach (var s in _animatedSlots)
+        {
+            if (s.IsClosing)
+            {
+                slotsToLayout.Add(s);
+            }
+            else if (activeCount < maxApps)
+            {
+                slotsToLayout.Add(s);
+                activeCount++;
+            }
+        }
 
         _zones.Clear();
         _appSlots.Clear();
         _sectionBounds.Clear();
         _hasDivider = false;
         _hasPinnedOpenDivider = false;
+        _pinnedOpenDividerPresence = 0f;
 
         _settings.NormalizeSectionOrder();
 
@@ -485,7 +633,7 @@ internal sealed class GlassBarWindow : IDisposable
             bool visible = sec switch
             {
                 "start" => true,
-                "apps" => appCount > 0,
+                "apps" => slotsToLayout.Count > 0,
                 "music" => _showMusic,
                 "calendar" => _showCalendar,
                 "bgapps" => true,
@@ -519,22 +667,49 @@ internal sealed class GlassBarWindow : IDisposable
                 case "apps":
                 {
                     float appsLeft = cursor;
-                    for (int i = 0; i < appCount; i++)
+                    bool hasPinned = slotsToLayout.Any(s => s.App.IsPinned && s.Presence > 0.006f);
+                    float maxUnpinnedP = 0f;
+                    foreach (var s in slotsToLayout)
                     {
+                        if (!s.App.IsPinned && s.Presence > maxUnpinnedP)
+                            maxUnpinnedP = s.Presence;
+                    }
+                    _pinnedOpenDividerPresence = hasPinned ? maxUnpinnedP : 0f;
+
+                    bool insertedPinnedDivider = false;
+                    float sumP = 0f;
+
+                    for (int i = 0; i < slotsToLayout.Count; i++)
+                    {
+                        var slot = slotsToLayout[i];
                         // Subtle hairline separator between Fixed Pinned Apps and Currently Open Unpinned Apps
-                        if (i > 0 && _dockApps[i - 1].IsPinned && !_dockApps[i].IsPinned)
+                        // Smoothly collapses its 9px width and opacity when the last unpinned app closes!
+                        if (!insertedPinnedDivider && hasPinned && !slot.App.IsPinned && _pinnedOpenDividerPresence > 0.006f)
                         {
+                            insertedPinnedDivider = true;
                             _hasPinnedOpenDivider = true;
-                            _pinnedOpenDividerX = cursor + 3.5f;
-                            cursor += 9f;
+                            float divW = 9f * EaseOutCubic(_pinnedOpenDividerPresence);
+                            _pinnedOpenDividerX = cursor + divW * 0.40f;
+                            cursor += divW;
                         }
 
-                        var r = new RectangleF(cursor, tilePadY, appSlotW, tileH);
-                        _appSlots.Add((r, _dockApps[i]));
-                        _zones.Add(new HitZone($"app_{i}", r.X, r.Y, r.Width, r.Height, AppIndex: i));
-                        cursor += appSlotW + (i < appCount - 1 ? appGap : 0f);
+                        float p = EaseOutCubic(slot.Presence);
+                        float slotW = appSlotW * p;
+                        var r = new RectangleF(cursor, tilePadY, slotW, tileH);
+                        _appSlots.Add((r, slot.App, slot.Presence, slot.IsClosing, slot.HoverScale));
+
+                        if (!slot.IsClosing && p > 0.25f)
+                            _zones.Add(new HitZone($"app_{i}", r.X, r.Y, r.Width, r.Height, AppIndex: i));
+
+                        cursor += (appSlotW + appGap) * p;
+                        sumP += p;
                     }
-                    _sectionBounds.Add(("apps", new RectangleF(appsLeft, tilePadY, cursor - appsLeft, tileH)));
+
+                    // Remove trailing inter-slot gap smoothly so removing first, middle, or last app NEVER jumps!
+                    if (sumP > 0f)
+                        cursor -= appGap * MathF.Min(1f, sumP);
+
+                    _sectionBounds.Add(("apps", new RectangleF(appsLeft, tilePadY, MathF.Max(0f, cursor - appsLeft), tileH)));
 
                     if (nextSec is not null && nextSec != "start")
                     {
@@ -551,18 +726,21 @@ internal sealed class GlassBarWindow : IDisposable
 
                 case "music":
                 {
-                    _musicRect = new RectangleF(cursor, tilePadY, musicW, tileH);
+                    _musicRect = new RectangleF(cursor, tilePadY, MathF.Max(1f, curMusicW), tileH);
                     float nextBtnSize = 22f;
                     float playBtnSize = MathF.Min(28f, tileH - 12f);
                     _musicNextRect = new RectangleF(_musicRect.Right - nextBtnSize - 6f, _musicRect.Y + (_musicRect.Height - nextBtnSize) * 0.5f, nextBtnSize, nextBtnSize);
                     _musicPlayRect = new RectangleF(_musicNextRect.X - playBtnSize - 5f, _musicRect.Y + (_musicRect.Height - playBtnSize) * 0.5f, playBtnSize, playBtnSize);
 
-                    // Register interactive play & next buttons first so they take priority over body hit
-                    _zones.Add(new HitZone("music_play", _musicPlayRect.X, _musicPlayRect.Y, _musicPlayRect.Width, _musicPlayRect.Height));
-                    _zones.Add(new HitZone("music_next", _musicNextRect.X, _musicNextRect.Y, _musicNextRect.Width, _musicNextRect.Height));
-                    _zones.Add(new HitZone("music", cursor, tilePadY, musicW, tileH));
+                    if (_targetMusicPresence > 0.5f && _musicPresence > 0.4f)
+                    {
+                        // Register interactive play & next buttons first so they take priority over body hit
+                        _zones.Add(new HitZone("music_play", _musicPlayRect.X, _musicPlayRect.Y, _musicPlayRect.Width, _musicPlayRect.Height));
+                        _zones.Add(new HitZone("music_next", _musicNextRect.X, _musicNextRect.Y, _musicNextRect.Width, _musicNextRect.Height));
+                        _zones.Add(new HitZone("music", cursor, tilePadY, curMusicW, tileH));
+                    }
                     _sectionBounds.Add(("music", _musicRect));
-                    cursor += musicW + nextGap;
+                    cursor += curMusicW + nextGap * musicEase;
                     break;
                 }
 
@@ -614,7 +792,7 @@ internal sealed class GlassBarWindow : IDisposable
         float dockX = (_barWidthDip - totalDockW) * 0.5f;
         float dockY = ShadowPadTopDip;
 
-        _dockCapsule.SetBounds(dockX, dockY, totalDockW, dockH, radius, _dpiScale, animatePosition: animateDock);
+        _dockCapsule.SetBounds(dockX, dockY, totalDockW, dockH, radius, _dpiScale, animatePosition: animateDock && !isLiveFrame, isLiveLayoutFrame: isLiveFrame);
         RedrawDock();
         RedrawMagnifiedIconsOverlay();
     }
@@ -638,16 +816,18 @@ internal sealed class GlassBarWindow : IDisposable
             // 2. macOS Frameless App Running Dots
             for (int i = 0; i < _appSlots.Count; i++)
             {
-                var (rect, app) = _appSlots[i];
-                DrawMacOsRunningDot(dc, rect, app, dark, primary, accent);
+                var slot = _appSlots[i];
+                if (slot.Presence > 0.02f)
+                    DrawMacOsRunningDot(dc, slot.Rect, slot.App, dark, primary, accent, EaseOutCubic(slot.Presence));
             }
 
             // Whisper-subtle hairline separating Pinned Apps (left) from Open Unpinned Apps (right)
-            if (_hasPinnedOpenDivider)
+            if (_hasPinnedOpenDivider && _pinnedOpenDividerPresence > 0.01f)
             {
+                float divAlpha = EaseOutCubic(_pinnedOpenDividerPresence);
                 using var pDiv = dc.CreateSolidColorBrush(dark
-                    ? new Color4(1f, 1f, 1f, 0.13f)
-                    : new Color4(0f, 0f, 0f, 0.12f));
+                    ? new Color4(1f, 1f, 1f, 0.13f * divAlpha)
+                    : new Color4(0f, 0f, 0f, 0.12f * divAlpha));
                 dc.DrawLine(new Vector2(_pinnedOpenDividerX, 16f), new Vector2(_pinnedOpenDividerX, h - 16f), pDiv, 0.85f);
             }
 
@@ -714,6 +894,7 @@ internal sealed class GlassBarWindow : IDisposable
             dc.Clear(new Color4(0, 0, 0, 0));
 
             float baseIcon = _settings.IsCompactMode ? 22f : _theme.Layout.IconSize;
+            float appSlotW = _settings.IsCompactMode ? 38f : _theme.Layout.IconSlotWidth;
             float dockX = _dockCapsule.X;
             float dockY = _dockCapsule.Y;
             float maxScale = MathF.Max(1.1f, _theme.Motion.HoverScale);
@@ -724,8 +905,11 @@ internal sealed class GlassBarWindow : IDisposable
             {
                 for (int i = 0; i < _appSlots.Count; i++)
                 {
-                    bool isHovered = _hoveredZoneId == $"app_{i}";
-                    bool isDraggedApp = _isDragging && _pressMode == DragMode.App && _dragAppIndex == i;
+                    var slot = _appSlots[i];
+                    if (slot.Presence <= 0.01f) continue;
+
+                    bool isHovered = !slot.IsClosing && _hoveredZoneId == $"app_{i}";
+                    bool isDraggedApp = !slot.IsClosing && _isDragging && _pressMode == DragMode.App && _dragAppIndex == i;
                     bool isPriority = isDraggedApp || isHovered;
 
                     if (pass == 0)
@@ -737,23 +921,27 @@ internal sealed class GlassBarWindow : IDisposable
                         continue;
                     }
 
-                    var (rect, app) = _appSlots[i];
-                    float scale = i < _appScales.Length ? _appScales[i] : 1.0f;
+                    var rect = slot.Rect;
+                    var app = slot.App;
+                    float easeP = EaseOutCubic(slot.Presence);
+                    float presenceScale = 0.28f + 0.72f * easeP;
+                    float scale = slot.IsClosing ? 1.0f : slot.HoverScale;
                     float progress = isDraggedApp ? 0.55f : Math.Clamp((scale - 1.0f) / (maxScale - 1.0f), 0f, 1f);
 
-                    float restTileSize = MathF.Min(baseIcon + 10f, MathF.Min(rect.Width - 2f, rect.Height - 8f));
-                    float tileSize = isDraggedApp ? restTileSize * 1.18f : restTileSize * scale;
-                    float liftY = isDraggedApp ? 11f : progress * 13f;
+                    float restTileSize = MathF.Min(baseIcon + 10f, MathF.Min(appSlotW - 2f, rect.Height - 8f));
+                    float tileSize = (isDraggedApp ? restTileSize * 1.18f : restTileSize * scale) * presenceScale;
+                    float liftY = (isDraggedApp ? 11f : progress * 13f) * easeP;
+                    float dropY = (1f - easeP) * 8f;
 
                     float cx = isDraggedApp
                         ? Math.Clamp(_dragCursorClientXDip, dockX + _appSlots[0].Rect.X, dockX + _appSlots[^1].Rect.Right)
                         : dockX + rect.X + rect.Width * 0.5f;
-                    float cy = dockY + rect.Y + rect.Height * 0.5f - 2.6f - liftY;
+                    float cy = dockY + rect.Y + rect.Height * 0.5f - 2.6f - liftY + dropY;
 
                     var tileRect = new RectangleF(cx - tileSize * 0.5f, cy - tileSize * 0.5f, tileSize, tileSize);
 
                     // 1. Soft ambient grounding shadow underneath the macOS squircle
-                    using (var shadowBrush = dc.CreateSolidColorBrush(new Color4(0f, 0f, 0f, 0.28f + 0.22f * progress)))
+                    using (var shadowBrush = dc.CreateSolidColorBrush(new Color4(0f, 0f, 0f, (0.28f + 0.22f * progress) * easeP)))
                         dc.FillEllipse(new Ellipse(new Vector2(cx, dockY + rect.Bottom - 6.2f), tileSize * 0.37f, 3.0f), shadowBrush);
 
                     // 2. Single-call GPU draw of pre-baked 128x128 opaque macOS squircle tile (~0.05ms -> rock-solid 144Hz!)
@@ -764,7 +952,7 @@ internal sealed class GlassBarWindow : IDisposable
                     ID2D1Bitmap1? bakedTile = _d2d.GetOrBakeTileBitmap(tileCacheKey, 128, (bdc, size) => BakeMacOsAppTile(bdc, size, app));
                     if (bakedTile is not null)
                     {
-                        float opacity = app.IsMinimized && !isHovered ? 0.80f : 1.0f;
+                        float opacity = (app.IsMinimized && !isHovered ? 0.80f : 1.0f) * easeP;
                         dc.DrawBitmap(
                             bakedTile,
                             new Vortice.RawRectF(tileRect.X, tileRect.Y, tileRect.Right, tileRect.Bottom),
@@ -1051,16 +1239,17 @@ internal sealed class GlassBarWindow : IDisposable
         dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(gx + pane + gap, gy + pane + gap, pane, pane), 2.2f, 2.2f), bBot);
     }
 
-    private static void DrawMacOsRunningDot(ID2D1DeviceContext dc, RectangleF r, DockAppItem app, bool dark, Color4 primary, Color4 accent)
+    private static void DrawMacOsRunningDot(ID2D1DeviceContext dc, RectangleF r, DockAppItem app, bool dark, Color4 primary, Color4 accent, float opacity = 1f)
     {
-        if (!app.IsRunning)
+        if (!app.IsRunning || opacity <= 0.01f)
             return;
 
         float dotH = 3.8f;
         float dy = r.Bottom - 2.4f;
-        Color4 dotColor = app.IsActive
+        Color4 baseColor = app.IsActive
             ? accent
             : (dark ? new Color4(1f, 1f, 1f, 0.84f) : new Color4(0.10f, 0.14f, 0.22f, 0.72f));
+        Color4 dotColor = new(baseColor.R, baseColor.G, baseColor.B, baseColor.A * opacity);
 
         using var dotBrush = dc.CreateSolidColorBrush(dotColor);
 
@@ -1088,166 +1277,210 @@ internal sealed class GlassBarWindow : IDisposable
     /// </summary>
     private void DrawNowPlayingCard(ID2D1DeviceContext dc, RectangleF r, float radius, bool dark, Color4 primary, Color4 secondary)
     {
-        bool hovered = _hoveredZoneId is "music" or "music_play" or "music_next";
-        DrawGlassTile(dc, r, radius, dark, hovered, emphasize: true);
+        if (r.Width < 10f || _musicPresence <= 0.01f)
+            return;
 
-        float artSize = r.Height - 10f;
-        var artRect = new RectangleF(r.X + 5f, r.Y + 5f, artSize, artSize);
-        float artRadius = 9f;
+        MediaSnapshot shown = _media.HasSession ? _media : _lastVisibleMedia;
+        bool isFading = _musicPresence < 0.995f;
+        float cardOpacity = EaseOutCubic(_musicPresence);
+        using ID2D1RoundedRectangleGeometry? cardClip = isFading
+            ? _d2d.D2DFactory.CreateRoundedRectangleGeometry(new RoundedRectangle(r, MathF.Min(radius, r.Width * 0.5f), MathF.Min(radius, r.Height * 0.5f)))
+            : null;
 
-        // 1. Left Album Artwork — live album cover or sleek monochrome glossy vinyl disc matching reference!
-        using var artClip = _d2d.D2DFactory.CreateRoundedRectangleGeometry(new RoundedRectangle(artRect, artRadius, artRadius));
-        var artLayer = new LayerParameters1
+        if (isFading && cardClip is not null)
         {
-            ContentBounds = new Vortice.RawRectF(artRect.X, artRect.Y, artRect.Right, artRect.Bottom),
-            GeometricMask = artClip,
-            MaskAntialiasMode = AntialiasMode.PerPrimitive,
-            MaskTransform = Matrix3x2.Identity,
-            Opacity = 1.0f,
-            LayerOptions = LayerOptions1.None
-        };
-        dc.PushLayer(artLayer, null!);
-
-        using ID2D1Bitmap? cover = _media.HasSession ? _d2d.CreateBitmapFromBytes(dc, _media.ThumbnailBytes) : null;
-        if (cover is not null)
-        {
-            // True center-crop Fill (object-fit: cover) so 16:9 YouTube thumbnails never stretch into a 1:1 square
-            var sz = cover.Size;
-            float bw = sz.Width;
-            float bh = sz.Height;
-            Vortice.RawRectF srcRect = bw > bh
-                ? new Vortice.RawRectF((bw - bh) * 0.5f, 0f, bw - (bw - bh) * 0.5f, bh)
-                : new Vortice.RawRectF(0f, (bh - bw) * 0.5f, bw, bh - (bh - bw) * 0.5f);
-
-            dc.DrawBitmap(
-                cover,
-                new Vortice.RawRectF(artRect.X, artRect.Y, artRect.Right, artRect.Bottom),
-                1f,
-                InterpolationMode.HighQualityCubic,
-                srcRect,
-                null);
-        }
-        else
-        {
-            // Faithful glossy pearl-to-obsidian radial disc with delicate white ring + center dot (reference match)
-            var lightOrigin = new Vector2(artRect.X + artSize * 0.28f, artRect.Y + artSize * 0.24f);
-            GradientStop[] discStops =
-            [
-                new GradientStop(0.00f, dark ? new Color4(0.86f, 0.88f, 0.92f, 0.96f) : new Color4(0.95f, 0.96f, 0.98f, 0.98f)),
-                new GradientStop(0.45f, dark ? new Color4(0.32f, 0.34f, 0.38f, 0.94f) : new Color4(0.62f, 0.65f, 0.70f, 0.92f)),
-                new GradientStop(1.00f, dark ? new Color4(0.06f, 0.07f, 0.09f, 0.98f) : new Color4(0.30f, 0.33f, 0.40f, 0.95f))
-            ];
-            using var stopCol = dc.CreateGradientStopCollection(discStops);
-            using var radBrush = dc.CreateRadialGradientBrush(
-                new RadialGradientBrushProperties(lightOrigin, Vector2.Zero, artSize * 0.88f, artSize * 0.88f), stopCol);
-            dc.FillRectangle(new Vortice.RawRectF(artRect.X, artRect.Y, artRect.Right, artRect.Bottom), radBrush);
-
-            var center = new Vector2(artRect.X + artSize * 0.5f, artRect.Y + artSize * 0.5f);
-            using var ringBrush = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.58f));
-            dc.DrawEllipse(new Ellipse(center, artSize * 0.28f, artSize * 0.28f), ringBrush, 0.95f);
-
-            using var dotBrush = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.95f));
-            dc.FillEllipse(new Ellipse(center, 1.65f, 1.65f), dotBrush);
-        }
-
-        dc.PopLayer();
-
-        using (var artRim = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.14f) : new Color4(0f, 0f, 0f, 0.10f)))
-            dc.DrawRoundedRectangle(new RoundedRectangle(artRect, artRadius, artRadius), artRim, 0.7f);
-
-        // 2. Center Track Title, Artist, and Live Horizontal Progress Bar
-        float textX = artRect.Right + 9f;
-        float textW = MathF.Max(40f, _musicPlayRect.X - textX - 8f);
-
-        string title = _media.HasSession ? Truncate(_media.Title, 16) : "Musique";
-        string artist = _media.HasSession
-            ? (string.IsNullOrWhiteSpace(_media.Artist) ? "Lecture en cours" : Truncate(_media.Artist, 18))
-            : "Aucune lecture";
-
-        using var pBrush = dc.CreateSolidColorBrush(primary);
-        using var sBrush = dc.CreateSolidColorBrush(secondary);
-
-        float stackTop = r.Y + (r.Height - 37.5f) * 0.5f;
-        float titleY = stackTop;
-        float artistY = stackTop + 15.5f;
-        _bold11.TextAlignment = TextAlignment.Leading;
-        dc.DrawText(title, _bold11, new Vortice.Mathematics.Rect(textX, titleY, textW, 14.5f), pBrush);
-
-        _regular10.TextAlignment = TextAlignment.Leading;
-        dc.DrawText(artist, _regular10, new Vortice.Mathematics.Rect(textX, artistY, textW, 13f), sBrush);
-
-        // Live white pill progress bar (tightly grouped beneath artist at any bar height!)
-        float barH = 3.2f;
-        float barY = stackTop + 33.5f;
-        using (var trackBrush = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.18f) : new Color4(0f, 0f, 0f, 0.15f)))
-            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(textX, barY, textW, barH), barH * 0.5f, barH * 0.5f), trackBrush);
-
-        float progress = _media.HasSession ? _media.GetCurrentProgress() : 0f;
-        if (progress > 0.008f)
-        {
-            float fillW = MathF.Max(barH, textW * progress);
-            using var fillBrush = dc.CreateSolidColorBrush(dark ? new Color4(0.96f, 0.97f, 0.99f, 0.96f) : new Color4(0.10f, 0.12f, 0.18f, 0.90f));
-            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(textX, barY, fillW, barH), barH * 0.5f, barH * 0.5f), fillBrush);
-        }
-
-        // 3. Right Circular Play/Pause Button (frosted circle + crisp solid ▶ / ⏸)
-        bool playHov = _hoveredZoneId == "music_play";
-        float pcx = _musicPlayRect.X + _musicPlayRect.Width * 0.5f;
-        float pcy = _musicPlayRect.Y + _musicPlayRect.Height * 0.5f;
-        float pr = _musicPlayRect.Width * 0.5f;
-
-        Color4 playBg = dark
-            ? (playHov ? new Color4(1f, 1f, 1f, 0.22f) : new Color4(1f, 1f, 1f, 0.11f))
-            : (playHov ? new Color4(0f, 0f, 0f, 0.15f) : new Color4(0f, 0f, 0f, 0.08f));
-        using (var pb = dc.CreateSolidColorBrush(playBg))
-            dc.FillEllipse(new Ellipse(new Vector2(pcx, pcy), pr, pr), pb);
-
-        if (_media.HasSession && _media.IsPlaying)
-        {
-            // Crisp dual Pause bars
-            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(pcx - 3.6f, pcy - 4.4f, 2.4f, 8.8f), 1.0f, 1.0f), pBrush);
-            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(pcx + 1.2f, pcy - 4.4f, 2.4f, 8.8f), 1.0f, 1.0f), pBrush);
-        }
-        else
-        {
-            // Crisp solid Play triangle (exact reference match)
-            using var tri = _d2d.D2DFactory.CreatePathGeometry();
-            using (var sink = tri.Open())
+            var cardLayer = new LayerParameters1
             {
-                sink.BeginFigure(new Vector2(pcx - 2.6f, pcy - 4.5f), FigureBegin.Filled);
-                sink.AddLine(new Vector2(pcx + 4.4f, pcy));
-                sink.AddLine(new Vector2(pcx - 2.6f, pcy + 4.5f));
-                sink.EndFigure(FigureEnd.Closed);
-                sink.Close();
-            }
-            dc.FillGeometry(tri, pBrush);
+                ContentBounds = new Vortice.RawRectF(r.X, r.Y, r.Right, r.Bottom),
+                GeometricMask = cardClip,
+                MaskAntialiasMode = AntialiasMode.PerPrimitive,
+                MaskTransform = Matrix3x2.Identity,
+                Opacity = cardOpacity,
+                LayerOptions = LayerOptions1.None
+            };
+            dc.PushLayer(cardLayer, null!);
         }
 
-        // 4. Far-Right Next Track Button (crisp outlined ⏭ icon matching reference!)
-        bool nextHov = _hoveredZoneId == "music_next";
-        float ncx = _musicNextRect.X + _musicNextRect.Width * 0.5f;
-        float ncy = _musicNextRect.Y + _musicNextRect.Height * 0.5f;
-
-        if (nextHov)
+        try
         {
-            using var nhb = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.12f) : new Color4(0f, 0f, 0f, 0.08f));
-            dc.FillEllipse(new Ellipse(new Vector2(ncx, ncy), 10.5f, 10.5f), nhb);
-        }
+            bool hovered = !isFading && _hoveredZoneId is "music" or "music_play" or "music_next";
+            DrawGlassTile(dc, r, MathF.Min(radius, r.Width * 0.5f), dark, hovered, emphasize: true);
 
-        using var nextBrush = dc.CreateSolidColorBrush(nextHov ? primary : new Color4(primary.R, primary.G, primary.B, 0.85f));
-        using (var nextTri = _d2d.D2DFactory.CreatePathGeometry())
-        {
-            using (var sink = nextTri.Open())
+            float artSize = r.Height - 10f;
+            var artRect = new RectangleF(r.X + 5f, r.Y + 5f, artSize, artSize);
+            float artRadius = 9f;
+
+            // 1. Left Album Artwork — live album cover or sleek monochrome glossy vinyl disc matching reference!
+            using var artClip = _d2d.D2DFactory.CreateRoundedRectangleGeometry(new RoundedRectangle(artRect, artRadius, artRadius));
+            var artLayer = new LayerParameters1
             {
-                sink.BeginFigure(new Vector2(ncx - 4.4f, ncy - 4.0f), FigureBegin.Hollow);
-                sink.AddLine(new Vector2(ncx + 1.6f, ncy));
-                sink.AddLine(new Vector2(ncx - 4.4f, ncy + 4.0f));
-                sink.EndFigure(FigureEnd.Closed);
-                sink.Close();
+                ContentBounds = new Vortice.RawRectF(artRect.X, artRect.Y, artRect.Right, artRect.Bottom),
+                GeometricMask = artClip,
+                MaskAntialiasMode = AntialiasMode.PerPrimitive,
+                MaskTransform = Matrix3x2.Identity,
+                Opacity = 1.0f,
+                LayerOptions = LayerOptions1.None
+            };
+            dc.PushLayer(artLayer, null!);
+
+            using ID2D1Bitmap? cover = shown.HasSession ? _d2d.CreateBitmapFromBytes(dc, shown.ThumbnailBytes) : null;
+            if (cover is not null)
+            {
+                // True center-crop Fill (object-fit: cover) so 16:9 YouTube thumbnails never stretch into a 1:1 square
+                var sz = cover.Size;
+                float bw = sz.Width;
+                float bh = sz.Height;
+                Vortice.RawRectF srcRect = bw > bh
+                    ? new Vortice.RawRectF((bw - bh) * 0.5f, 0f, bw - (bw - bh) * 0.5f, bh)
+                    : new Vortice.RawRectF(0f, (bh - bw) * 0.5f, bw, bh - (bh - bw) * 0.5f);
+
+                dc.DrawBitmap(
+                    cover,
+                    new Vortice.RawRectF(artRect.X, artRect.Y, artRect.Right, artRect.Bottom),
+                    1f,
+                    InterpolationMode.HighQualityCubic,
+                    srcRect,
+                    null);
             }
-            dc.DrawGeometry(nextTri, nextBrush, 1.45f);
+            else
+            {
+                // Faithful glossy pearl-to-obsidian radial disc with delicate white ring + center dot (reference match)
+                var lightOrigin = new Vector2(artRect.X + artSize * 0.28f, artRect.Y + artSize * 0.24f);
+                GradientStop[] discStops =
+                [
+                    new GradientStop(0.00f, dark ? new Color4(0.86f, 0.88f, 0.92f, 0.96f) : new Color4(0.95f, 0.96f, 0.98f, 0.98f)),
+                    new GradientStop(0.45f, dark ? new Color4(0.32f, 0.34f, 0.38f, 0.94f) : new Color4(0.62f, 0.65f, 0.70f, 0.92f)),
+                    new GradientStop(1.00f, dark ? new Color4(0.06f, 0.07f, 0.09f, 0.98f) : new Color4(0.30f, 0.33f, 0.40f, 0.95f))
+                ];
+                using var stopCol = dc.CreateGradientStopCollection(discStops);
+                using var radBrush = dc.CreateRadialGradientBrush(
+                    new RadialGradientBrushProperties(lightOrigin, Vector2.Zero, artSize * 0.88f, artSize * 0.88f), stopCol);
+                dc.FillRectangle(new Vortice.RawRectF(artRect.X, artRect.Y, artRect.Right, artRect.Bottom), radBrush);
+
+                var center = new Vector2(artRect.X + artSize * 0.5f, artRect.Y + artSize * 0.5f);
+                using var ringBrush = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.58f));
+                dc.DrawEllipse(new Ellipse(center, artSize * 0.28f, artSize * 0.28f), ringBrush, 0.95f);
+
+                using var dotBrush = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.95f));
+                dc.FillEllipse(new Ellipse(center, 1.65f, 1.65f), dotBrush);
+            }
+
+            dc.PopLayer();
+
+            using (var artRim = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.14f) : new Color4(0f, 0f, 0f, 0.10f)))
+                dc.DrawRoundedRectangle(new RoundedRectangle(artRect, artRadius, artRadius), artRim, 0.7f);
+
+            // 2. Center Track Title, Artist, and Live Horizontal Progress Bar
+            float fullMusicW = _settings.IsCompactMode ? 204f : 236f;
+            float nextBtnSize = 22f;
+            float playBtnSize = MathF.Min(28f, r.Height - 12f);
+            float virtualNextX = r.X + fullMusicW - nextBtnSize - 6f;
+            float virtualPlayX = virtualNextX - playBtnSize - 5f;
+            var playRect = isFading
+                ? new RectangleF(virtualPlayX, r.Y + (r.Height - playBtnSize) * 0.5f, playBtnSize, playBtnSize)
+                : _musicPlayRect;
+            var nextRect = isFading
+                ? new RectangleF(virtualNextX, r.Y + (r.Height - nextBtnSize) * 0.5f, nextBtnSize, nextBtnSize)
+                : _musicNextRect;
+
+            float textX = artRect.Right + 9f;
+            float textW = MathF.Max(40f, playRect.X - textX - 8f);
+
+            string title = shown.HasSession ? Truncate(shown.Title, 16) : "Musique";
+            string artist = shown.HasSession
+                ? (string.IsNullOrWhiteSpace(shown.Artist) ? "Lecture en cours" : Truncate(shown.Artist, 18))
+                : "Aucune lecture";
+
+            using var pBrush = dc.CreateSolidColorBrush(primary);
+            using var sBrush = dc.CreateSolidColorBrush(secondary);
+
+            float stackTop = r.Y + (r.Height - 37.5f) * 0.5f;
+            float titleY = stackTop;
+            float artistY = stackTop + 15.5f;
+            _bold11.TextAlignment = TextAlignment.Leading;
+            dc.DrawText(title, _bold11, new Vortice.Mathematics.Rect(textX, titleY, textW, 14.5f), pBrush);
+
+            _regular10.TextAlignment = TextAlignment.Leading;
+            dc.DrawText(artist, _regular10, new Vortice.Mathematics.Rect(textX, artistY, textW, 13f), sBrush);
+
+            // Live white pill progress bar (tightly grouped beneath artist at any bar height!)
+            float barH = 3.2f;
+            float barY = stackTop + 33.5f;
+            using (var trackBrush = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.18f) : new Color4(0f, 0f, 0f, 0.15f)))
+                dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(textX, barY, textW, barH), barH * 0.5f, barH * 0.5f), trackBrush);
+
+            float progress = shown.HasSession ? shown.GetCurrentProgress() : 0f;
+            if (progress > 0.008f)
+            {
+                float fillW = MathF.Max(barH, textW * progress);
+                using var fillBrush = dc.CreateSolidColorBrush(dark ? new Color4(0.96f, 0.97f, 0.99f, 0.96f) : new Color4(0.10f, 0.12f, 0.18f, 0.90f));
+                dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(textX, barY, fillW, barH), barH * 0.5f, barH * 0.5f), fillBrush);
+            }
+
+            // 3. Right Circular Play/Pause Button (frosted circle + crisp solid ▶ / ⏸)
+            bool playHov = !isFading && _hoveredZoneId == "music_play";
+            float pcx = playRect.X + playRect.Width * 0.5f;
+            float pcy = playRect.Y + playRect.Height * 0.5f;
+            float pr = playRect.Width * 0.5f;
+
+            Color4 playBg = dark
+                ? (playHov ? new Color4(1f, 1f, 1f, 0.22f) : new Color4(1f, 1f, 1f, 0.11f))
+                : (playHov ? new Color4(0f, 0f, 0f, 0.15f) : new Color4(0f, 0f, 0f, 0.08f));
+            using (var pb = dc.CreateSolidColorBrush(playBg))
+                dc.FillEllipse(new Ellipse(new Vector2(pcx, pcy), pr, pr), pb);
+
+            if (shown.HasSession && shown.IsPlaying)
+            {
+                // Crisp dual Pause bars
+                dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(pcx - 3.6f, pcy - 4.4f, 2.4f, 8.8f), 1.0f, 1.0f), pBrush);
+                dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(pcx + 1.2f, pcy - 4.4f, 2.4f, 8.8f), 1.0f, 1.0f), pBrush);
+            }
+            else
+            {
+                // Crisp solid Play triangle (exact reference match)
+                using var tri = _d2d.D2DFactory.CreatePathGeometry();
+                using (var sink = tri.Open())
+                {
+                    sink.BeginFigure(new Vector2(pcx - 2.6f, pcy - 4.5f), FigureBegin.Filled);
+                    sink.AddLine(new Vector2(pcx + 4.4f, pcy));
+                    sink.AddLine(new Vector2(pcx - 2.6f, pcy + 4.5f));
+                    sink.EndFigure(FigureEnd.Closed);
+                    sink.Close();
+                }
+                dc.FillGeometry(tri, pBrush);
+            }
+
+            // 4. Far-Right Next Track Button (crisp outlined ⏭ icon matching reference!)
+            bool nextHov = !isFading && _hoveredZoneId == "music_next";
+            float ncx = nextRect.X + nextRect.Width * 0.5f;
+            float ncy = nextRect.Y + nextRect.Height * 0.5f;
+
+            if (nextHov)
+            {
+                using var nhb = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.12f) : new Color4(0f, 0f, 0f, 0.08f));
+                dc.FillEllipse(new Ellipse(new Vector2(ncx, ncy), 10.5f, 10.5f), nhb);
+            }
+
+            using var nextBrush = dc.CreateSolidColorBrush(nextHov ? primary : new Color4(primary.R, primary.G, primary.B, 0.85f));
+            using (var nextTri = _d2d.D2DFactory.CreatePathGeometry())
+            {
+                using (var sink = nextTri.Open())
+                {
+                    sink.BeginFigure(new Vector2(ncx - 4.4f, ncy - 4.0f), FigureBegin.Hollow);
+                    sink.AddLine(new Vector2(ncx + 1.6f, ncy));
+                    sink.AddLine(new Vector2(ncx - 4.4f, ncy + 4.0f));
+                    sink.EndFigure(FigureEnd.Closed);
+                    sink.Close();
+                }
+                dc.DrawGeometry(nextTri, nextBrush, 1.45f);
+            }
+            dc.DrawLine(new Vector2(ncx + 3.4f, ncy - 4.1f), new Vector2(ncx + 3.4f, ncy + 4.1f), nextBrush, 1.55f);
         }
-        dc.DrawLine(new Vector2(ncx + 3.4f, ncy - 4.1f), new Vector2(ncx + 3.4f, ncy + 4.1f), nextBrush, 1.55f);
+        finally
+        {
+            if (isFading && cardClip is not null)
+                dc.PopLayer();
+        }
     }
 
     private void DrawCalendarCard(ID2D1DeviceContext dc, RectangleF r, float radius, bool dark, Color4 primary, Color4 secondary)
@@ -1922,7 +2155,7 @@ internal sealed class GlassBarWindow : IDisposable
 
     private void StepMagnificationAnimation()
     {
-        if (_disposed || _appSlots.Count == 0 || _appScales.Length != _appSlots.Count)
+        if (_disposed)
         {
             StopMagnifyTimer();
             return;
@@ -1935,19 +2168,68 @@ internal sealed class GlassBarWindow : IDisposable
         _lastAnimTicks = nowTicks;
         dt = Math.Clamp(dt, 0.001f, 0.033f);
 
-        // True framerate-independent exponential smoothing (silky & identical speed at 60Hz, 144Hz, 240Hz)
-        float alpha = 1f - MathF.Exp(-24f * dt);
+        // 1. Smooth 144Hz app slot open/close presence & dock resize animation
+        float layoutAlpha = 1f - MathF.Exp(-14.5f * dt);
+        float musicAlpha = 1f - MathF.Exp(-13.0f * dt);
+        bool layoutMoved = false;
+        bool layoutStillMoving = false;
 
+        for (int i = _animatedSlots.Count - 1; i >= 0; i--)
+        {
+            var slot = _animatedSlots[i];
+            float diff = slot.TargetPresence - slot.Presence;
+            if (MathF.Abs(diff) > 0.004f)
+            {
+                slot.Presence += diff * layoutAlpha;
+                layoutMoved = true;
+                if (MathF.Abs(slot.TargetPresence - slot.Presence) > 0.004f)
+                    layoutStillMoving = true;
+                else
+                    slot.Presence = slot.TargetPresence;
+            }
+            else if (slot.Presence != slot.TargetPresence)
+            {
+                slot.Presence = slot.TargetPresence;
+                layoutMoved = true;
+            }
+
+            if (slot.IsClosing && slot.Presence <= 0.008f)
+            {
+                _animatedSlots.RemoveAt(i);
+                layoutMoved = true;
+            }
+        }
+
+        float musicDiff = _targetMusicPresence - _musicPresence;
+        if (MathF.Abs(musicDiff) > 0.004f)
+        {
+            _musicPresence += musicDiff * musicAlpha;
+            layoutMoved = true;
+            if (MathF.Abs(_targetMusicPresence - _musicPresence) > 0.004f)
+                layoutStillMoving = true;
+            else
+                _musicPresence = _targetMusicPresence;
+        }
+        else if (_musicPresence != _targetMusicPresence)
+        {
+            _musicPresence = _targetMusicPresence;
+            layoutMoved = true;
+        }
+
+        // 2. True framerate-independent exponential hover magnification (silky & identical speed at 60Hz, 144Hz, 240Hz)
+        float hoverAlpha = 1f - MathF.Exp(-24f * dt);
         float maxScale = MathF.Max(1.1f, _theme.Motion.HoverScale);
         const float spreadDip = 112f;
 
-        bool anyMoving = false;
+        bool hoverMoving = false;
         float dockX = _dockCapsule.X;
+        int visibleCount = Math.Min(_appSlots.Count, _animatedSlots.Count);
 
-        for (int i = 0; i < _appSlots.Count; i++)
+        for (int i = 0; i < visibleCount; i++)
         {
+            var slot = _animatedSlots[i];
             float targetScale = 1.0f;
-            if (_mouseInAppsBand)
+            if (_mouseInAppsBand && !slot.IsClosing)
             {
                 float iconCenterX = dockX + _appSlots[i].Rect.X + _appSlots[i].Rect.Width * 0.5f;
                 float dist = MathF.Abs(_mouseClientXDip - iconCenterX);
@@ -1959,22 +2241,36 @@ internal sealed class GlassBarWindow : IDisposable
                 }
             }
 
-            float current = _appScales[i];
-            float delta = targetScale - current;
+            float delta = targetScale - slot.HoverScale;
             if (MathF.Abs(delta) > 0.0008f)
             {
-                _appScales[i] = current + delta * alpha;
-                anyMoving = true;
+                slot.HoverScale += delta * hoverAlpha;
+                hoverMoving = true;
             }
             else
             {
-                _appScales[i] = targetScale;
+                slot.HoverScale = targetScale;
             }
         }
 
-        RedrawMagnifiedIconsOverlay();
+        if (layoutMoved)
+        {
+            // During active frames, isLiveFrame=true avoids GPU texture reallocation;
+            // on the final settled frame (layoutStillMoving==false), shadow mask snaps crisp!
+            LayoutAndRender(animateDock: false, isLiveFrame: layoutStillMoving);
+        }
+        else if (hoverMoving || _mouseInAppsBand)
+        {
+            // Keep _appSlots' cached HoverScale tuples in sync and redraw only the lightweight icon overlay
+            for (int i = 0; i < visibleCount; i++)
+            {
+                var tup = _appSlots[i];
+                _appSlots[i] = (tup.Rect, tup.App, tup.Presence, tup.IsClosing, _animatedSlots[i].HoverScale);
+            }
+            RedrawMagnifiedIconsOverlay();
+        }
 
-        if (!anyMoving && !_mouseInAppsBand)
+        if (!layoutStillMoving && !hoverMoving && !_mouseInAppsBand)
             StopMagnifyTimer();
     }
 
@@ -2057,7 +2353,7 @@ internal sealed class GlassBarWindow : IDisposable
         {
             for (int i = 0; i < _appSlots.Count; i++)
             {
-                if (i == _dragAppIndex || !_appSlots[i].App.IsPinned) continue;
+                if (i == _dragAppIndex || _appSlots[i].IsClosing || !_appSlots[i].App.IsPinned) continue;
                 var slot = _appSlots[i].Rect;
                 float center = slot.X + slot.Width * 0.5f;
                 if ((i < _dragAppIndex && localX < center) || (i > _dragAppIndex && localX > center))
@@ -2155,7 +2451,11 @@ internal sealed class GlassBarWindow : IDisposable
             default:
                 if (zone.Value.AppIndex >= 0 && zone.Value.AppIndex < _appSlots.Count)
                 {
-                    var (slotRect, app) = _appSlots[zone.Value.AppIndex];
+                    var clickedSlot = _appSlots[zone.Value.AppIndex];
+                    if (clickedSlot.IsClosing)
+                        break;
+                    var slotRect = clickedSlot.Rect;
+                    var app = clickedSlot.App;
                     if (app.OpenWindows.Count > 1)
                     {
                         var (px, py) = DockTopAnchorForZone(slotRect);
