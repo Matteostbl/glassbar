@@ -97,9 +97,25 @@ public sealed class PinnedAppIconService : IDisposable
                 return;
             }
 
+            string launchExe = exePath;
+            if (Path.GetFileName(launchExe).Equals("steamwebhelper.exe", StringComparison.OrdinalIgnoreCase))
+            {
+                string? dir = Path.GetDirectoryName(launchExe);
+                for (int depth = 0; depth < 5 && !string.IsNullOrEmpty(dir); depth++)
+                {
+                    string steamExe = Path.Combine(dir, "steam.exe");
+                    if (File.Exists(steamExe))
+                    {
+                        launchExe = steamExe;
+                        break;
+                    }
+                    dir = Path.GetDirectoryName(dir);
+                }
+            }
+
             Process.Start(new ProcessStartInfo
             {
-                FileName = exePath,
+                FileName = launchExe,
                 Arguments = arguments ?? string.Empty,
                 UseShellExecute = true
             });

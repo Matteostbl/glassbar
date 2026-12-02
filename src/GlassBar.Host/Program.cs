@@ -475,8 +475,9 @@ internal static class Program
             return $"aumid:{win.AppUserModelId.Trim()}";
         if (win.ProcessName.Equals("ApplicationFrameHost", StringComparison.OrdinalIgnoreCase))
             return $"uwp:{win.Title}";
-        if (!string.IsNullOrWhiteSpace(win.ExecutablePath))
-            return $"exe:{win.ExecutablePath.Trim()}";
+        string canonicalExe = ResolveCanonicalLauncherPath(win);
+        if (!string.IsNullOrWhiteSpace(canonicalExe))
+            return $"exe:{canonicalExe.Trim()}";
         return $"proc:{win.ProcessName}:{win.Hwnd}";
     }
 
@@ -506,6 +507,52 @@ internal static class Program
         return null;
     }
 
+    private static string? ExtractRelaunchExecutable(TrackedWindow win)
+    {
+        if (string.IsNullOrWhiteSpace(win.RelaunchCommand))
+            return null;
+
+        string cmd = win.RelaunchCommand.Trim();
+        string candidate;
+        if (cmd.StartsWith('"'))
+        {
+            int endQuote = cmd.IndexOf('"', 1);
+            candidate = endQuote > 1 ? cmd[1..endQuote].Trim() : string.Empty;
+        }
+        else
+        {
+            int space = cmd.IndexOf(' ');
+            candidate = space > 0 ? cmd[..space].Trim() : cmd;
+        }
+
+        return !string.IsNullOrWhiteSpace(candidate) && File.Exists(candidate) ? candidate : null;
+    }
+
+    private static string ResolveCanonicalLauncherPath(TrackedWindow win)
+    {
+        // 1. Prefer Windows Shell RelaunchCommand target when present (e.g. Steam CEF -> steam.exe)
+        string? relaunchExe = ExtractRelaunchExecutable(win);
+        if (!string.IsNullOrWhiteSpace(relaunchExe))
+            return relaunchExe;
+
+        // 2. Steam's UI window is hosted inside ...\Steam\bin\cef\cef.win7x64\steamwebhelper.exe;
+        //    resolve back to the parent ...\Steam\steam.exe so pinning & launching always opens Steam!
+        if (win.ProcessName.Equals("steamwebhelper", StringComparison.OrdinalIgnoreCase) &&
+            !string.IsNullOrWhiteSpace(win.ExecutablePath))
+        {
+            string? dir = Path.GetDirectoryName(win.ExecutablePath);
+            for (int depth = 0; depth < 5 && !string.IsNullOrEmpty(dir); depth++)
+            {
+                string candidate = Path.Combine(dir, "steam.exe");
+                if (File.Exists(candidate))
+                    return candidate;
+                dir = Path.GetDirectoryName(dir);
+            }
+        }
+
+        return win.ExecutablePath;
+    }
+
     private static bool IsDefaultBrowserProfile(TrackedWindow win)
     {
         if (string.IsNullOrWhiteSpace(win.RelaunchCommand))
@@ -526,9 +573,18 @@ internal static class Program
         }
 
         string pinExeName = Path.GetFileNameWithoutExtension(pin.ExecutablePath);
+        string canonicalWinExe = ResolveCanonicalLauncherPath(win);
+        string canonicalWinProc = string.IsNullOrWhiteSpace(canonicalWinExe)
+            ? win.ProcessName
+            : Path.GetFileNameWithoutExtension(canonicalWinExe);
+
         bool sameExe = PinnedAppsStore.PathEquals(win.ExecutablePath, pin.ExecutablePath) ||
+                       PinnedAppsStore.PathEquals(canonicalWinExe, pin.ExecutablePath) ||
                        (!string.IsNullOrWhiteSpace(pinExeName) &&
-                        win.ProcessName.Equals(pinExeName, StringComparison.OrdinalIgnoreCase));
+                        (win.ProcessName.Equals(pinExeName, StringComparison.OrdinalIgnoreCase) ||
+                         canonicalWinProc.Equals(pinExeName, StringComparison.OrdinalIgnoreCase))) ||
+                       (pinExeName.Equals("steam", StringComparison.OrdinalIgnoreCase) &&
+                        win.ProcessName.Equals("steamwebhelper", StringComparison.OrdinalIgnoreCase));
         if (!sameExe)
             return false;
 
@@ -714,10 +770,11 @@ internal static class Program
                 if (gw.HasUnreadBadge) openHasUnreadBadge = true;
             }
 
+            string canonicalExe = isUwpHost ? string.Empty : ResolveCanonicalLauncherPath(win);
             result.Add(new DockAppItem
             {
                 Name = displayName,
-                ExecutablePath = isUwpHost ? string.Empty : win.ExecutablePath,
+                ExecutablePath = canonicalExe,
                 Arguments = ExtractRelaunchArguments(win),
                 AppUserModelId = string.IsNullOrWhiteSpace(win.AppUserModelId) ? null : win.AppUserModelId,
                 IconPath = string.IsNullOrWhiteSpace(win.RelaunchIconPath) ? null : win.RelaunchIconPath,
@@ -1139,7 +1196,7 @@ internal static class Program
         var candidates = openWindows
             .Where(w => !string.IsNullOrWhiteSpace(w.ExecutablePath) &&
                         !w.ProcessName.Equals("ApplicationFrameHost", StringComparison.OrdinalIgnoreCase) &&
-                        !_pinnedStore.IsPinned(w.ExecutablePath, ExtractRelaunchArguments(w), w.AppUserModelId))
+                        !_pinnedStore.IsPinned(ResolveCanonicalLauncherPath(w), ExtractRelaunchArguments(w), w.AppUserModelId))
             .GroupBy(GetWindowIdentityKey, StringComparer.OrdinalIgnoreCase)
             .Select(g => g.First())
             .Take(8)
@@ -1147,10 +1204,10 @@ internal static class Program
 
         foreach (var win in candidates)
         {
+            string exe = ResolveCanonicalLauncherPath(win);
             string friendly = !string.IsNullOrWhiteSpace(win.RelaunchDisplayName)
                 ? win.RelaunchDisplayName
-                : PinnedAppIconService.GetFriendlyAppName(win.ExecutablePath, win.ProcessName);
-            string exe = win.ExecutablePath;
+                : PinnedAppIconService.GetFriendlyAppName(exe, win.ProcessName);
             string? args = ExtractRelaunchArguments(win);
             string? aumid = string.IsNullOrWhiteSpace(win.AppUserModelId) ? null : win.AppUserModelId;
             string? iconPath = string.IsNullOrWhiteSpace(win.RelaunchIconPath) ? null : win.RelaunchIconPath;
