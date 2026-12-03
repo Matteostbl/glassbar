@@ -699,7 +699,8 @@ internal static class Program
                 hasUnreadBadge = bgBadge.HasUnreadBadge;
             }
 
-            nint icon = match is not null && match.IconHandle != 0
+            bool isExplorerPin = Path.GetFileName(pin.ExecutablePath).Equals("explorer.exe", StringComparison.OrdinalIgnoreCase);
+            nint icon = !isExplorerPin && match is not null && match.IconHandle != 0
                 ? match.IconHandle
                 : _pinnedIcons.GetIconForPath(pin.ExecutablePath, pin.IconPath);
 
