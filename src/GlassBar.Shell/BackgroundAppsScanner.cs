@@ -250,10 +250,33 @@ public sealed class BackgroundAppsScanner : IDisposable
                 }
             }
 
-            // 4. Special case: Windows Security -> open via official URI
+            // 4. Special cases: UWP / headless container tray apps whose UI lives in a dedicated app/URI
             if (app.ProcessName.Equals("SecurityHealthSystray", StringComparison.OrdinalIgnoreCase))
             {
-                Process.Start(new ProcessStartInfo("windowsdefender:") { UseShellExecute = true });
+                OpenUri("windowsdefender:");
+                return;
+            }
+            if (app.ProcessName.Equals("NVDisplay.Container", StringComparison.OrdinalIgnoreCase) ||
+                app.ProcessName.Equals("nvcontainer", StringComparison.OrdinalIgnoreCase))
+            {
+                OpenNvidiaControlPanel();
+                return;
+            }
+            if (app.ProcessName.Equals("NVIDIA Share", StringComparison.OrdinalIgnoreCase) ||
+                app.ProcessName.Equals("NVIDIA Overlay", StringComparison.OrdinalIgnoreCase))
+            {
+                OpenNvidiaApp();
+                return;
+            }
+            if (app.ProcessName.Equals("DCv2", StringComparison.OrdinalIgnoreCase))
+            {
+                OpenShellApp("9426MICRO-STARINTERNATION.MSICenter_kzh8wxbdkxb8p!App");
+                return;
+            }
+            if (app.ProcessName.Equals("RazerAppEngine", StringComparison.OrdinalIgnoreCase) ||
+                app.ProcessName.Equals("Synapse3", StringComparison.OrdinalIgnoreCase))
+            {
+                OpenShellApp("Razer.Synapse.4");
                 return;
             }
 
@@ -268,6 +291,113 @@ public sealed class BackgroundAppsScanner : IDisposable
             }
         }
         catch { }
+    }
+
+    public static void OpenNvidiaControlPanel()
+    {
+        try
+        {
+            string classic = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "NVIDIA Corporation", "Control Panel Client", "nvcplui.exe");
+            if (File.Exists(classic))
+            {
+                Process.Start(new ProcessStartInfo { FileName = classic, UseShellExecute = true });
+                return;
+            }
+
+            // Modern Windows 11 DCH NVIDIA Control Panel (Microsoft Store app)
+            OpenShellApp("NVIDIACorp.NVIDIAControlPanel_56jybvy8sckqj!NVIDIACorp.NVIDIAControlPanel");
+        }
+        catch { }
+    }
+
+    public static void OpenNvidiaApp()
+    {
+        try
+        {
+            string nvAppExe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "NVIDIA Corporation", "NVIDIA App", "CEF", "NVIDIA App.exe");
+            if (File.Exists(nvAppExe))
+            {
+                Process.Start(new ProcessStartInfo { FileName = nvAppExe, UseShellExecute = true });
+                return;
+            }
+
+            OpenShellApp("com.nvidia.nvapp");
+        }
+        catch { }
+    }
+
+    public static void OpenShellApp(string appUserModelId)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = "explorer.exe",
+                Arguments = $"shell:AppsFolder\\{appUserModelId}",
+                UseShellExecute = true
+            });
+        }
+        catch { }
+    }
+
+    public static void OpenUri(string uriOrCommand)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = uriOrCommand,
+                UseShellExecute = true
+            });
+        }
+        catch { }
+    }
+
+    public static void LaunchAsAdmin(BackgroundAppItem app)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(app.ExecutablePath) || !File.Exists(app.ExecutablePath))
+                return;
+
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = app.ExecutablePath,
+                UseShellExecute = true,
+                Verb = "runas"
+            });
+        }
+        catch { }
+    }
+
+    public static void ShowProperties(BackgroundAppItem app)
+    {
+        if (string.IsNullOrWhiteSpace(app.ExecutablePath) || !File.Exists(app.ExecutablePath))
+            return;
+
+        StartMenuAppsScanner.ShowPropertiesDialog(new StartMenuAppItem(app.Name, app.ExecutablePath));
+    }
+
+    public static void RestartApp(BackgroundAppItem app)
+    {
+        string exe = app.ExecutablePath;
+        QuitApp(app);
+        if (string.IsNullOrWhiteSpace(exe) || !File.Exists(exe))
+            return;
+
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(750);
+            try
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = exe,
+                    UseShellExecute = true
+                });
+            }
+            catch { }
+        });
     }
 
     public static void OpenFileLocation(BackgroundAppItem app)

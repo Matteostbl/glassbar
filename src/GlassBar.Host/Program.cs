@@ -1443,14 +1443,199 @@ internal static class Program
         CloseActivePopup();
 
         string appName = app.Name.Length > 24 ? app.Name[..23] + "…" : app.Name;
-        var items = new List<GlassMenuEntry>
+        string proc = app.ProcessName;
+        var items = new List<GlassMenuEntry>();
+
+        bool isNvidia = proc.Equals("NVDisplay.Container", StringComparison.OrdinalIgnoreCase) ||
+                        proc.Equals("nvcontainer", StringComparison.OrdinalIgnoreCase) ||
+                        proc.Contains("nvidia", StringComparison.OrdinalIgnoreCase) ||
+                        app.Name.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase);
+
+        bool isSteam = proc.Equals("steam", StringComparison.OrdinalIgnoreCase) ||
+                       proc.Equals("steamwebhelper", StringComparison.OrdinalIgnoreCase);
+
+        bool isSecurity = proc.Equals("SecurityHealthSystray", StringComparison.OrdinalIgnoreCase);
+
+        bool isDiscord = proc.Equals("Discord", StringComparison.OrdinalIgnoreCase) ||
+                         proc.Equals("DiscordPTB", StringComparison.OrdinalIgnoreCase) ||
+                         proc.Equals("DiscordCanary", StringComparison.OrdinalIgnoreCase) ||
+                         proc.Equals("Vesktop", StringComparison.OrdinalIgnoreCase);
+
+        bool isSlack = proc.Equals("slack", StringComparison.OrdinalIgnoreCase);
+
+        bool isRazer = proc.Equals("RazerAppEngine", StringComparison.OrdinalIgnoreCase) ||
+                       proc.Equals("Synapse3", StringComparison.OrdinalIgnoreCase) ||
+                       app.Name.Contains("Razer", StringComparison.OrdinalIgnoreCase);
+
+        bool isLogitech = proc.Contains("lghub", StringComparison.OrdinalIgnoreCase) ||
+                          app.Name.Contains("Logitech", StringComparison.OrdinalIgnoreCase) ||
+                          app.Name.Contains("G HUB", StringComparison.OrdinalIgnoreCase);
+
+        bool isMsi = proc.Equals("DCv2", StringComparison.OrdinalIgnoreCase) ||
+                     proc.Contains("MSIAfterburner", StringComparison.OrdinalIgnoreCase) ||
+                     app.Name.Contains("MSI", StringComparison.OrdinalIgnoreCase);
+
+        bool isLittleBigMouse = proc.Contains("LittleBigMouse", StringComparison.OrdinalIgnoreCase);
+        bool isFlux = proc.Equals("flux", StringComparison.OrdinalIgnoreCase);
+        bool isAudioTool = proc.Equals("Peace", StringComparison.OrdinalIgnoreCase) ||
+                           proc.Equals("Spotify", StringComparison.OrdinalIgnoreCase) ||
+                           proc.Equals("obs64", StringComparison.OrdinalIgnoreCase);
+        bool isOneDrive = proc.Equals("OneDrive", StringComparison.OrdinalIgnoreCase);
+        bool isRiot = proc.Equals("vgtray", StringComparison.OrdinalIgnoreCase) ||
+                      proc.Equals("RiotClientServices", StringComparison.OrdinalIgnoreCase);
+
+        if (isNvidia)
         {
-            new($"Ouvrir {appName}", OnClick: () => BackgroundAppsScanner.LaunchOrFocus(app)),
-            new("Afficher dans l’Explorateur", OnClick: () => BackgroundAppsScanner.OpenFileLocation(app)),
-            new(string.Empty, IsSeparator: true),
-            new($"Quitter {appName}", IsDanger: true, Shortcut: "Clic molette",
-                OnClick: () => BackgroundAppsScanner.QuitApp(app))
-        };
+            items.Add(new("Panneau de configuration NVIDIA", OnClick: BackgroundAppsScanner.OpenNvidiaControlPanel));
+            items.Add(new("NVIDIA App", OnClick: BackgroundAppsScanner.OpenNvidiaApp));
+            items.Add(new(string.Empty, IsSeparator: true));
+            items.Add(new("Paramètres d’affichage Windows", OnClick: () => ShellActions.OpenSettingsUri("ms-settings:display")));
+            items.Add(new("Paramètres graphiques Windows", OnClick: () => ShellActions.OpenSettingsUri("ms-settings:display-advancedgraphics")));
+            items.Add(new(string.Empty, IsSeparator: true));
+            items.Add(new("Ouvrir l’emplacement du fichier", OnClick: () => BackgroundAppsScanner.OpenFileLocation(app)));
+            items.Add(new("Propriétés", OnClick: () => BackgroundAppsScanner.ShowProperties(app)));
+            items.Add(new(string.Empty, IsSeparator: true));
+            items.Add(new($"Quitter {appName}", IsDanger: true, Shortcut: "Clic molette",
+                OnClick: () => BackgroundAppsScanner.QuitApp(app)));
+        }
+        else if (isSteam)
+        {
+            items.Add(new("Ouvrir Steam", OnClick: () => BackgroundAppsScanner.OpenUri("steam://open/main")));
+            items.Add(new("Bibliothèque", OnClick: () => BackgroundAppsScanner.OpenUri("steam://open/games")));
+            items.Add(new("Magasin", OnClick: () => BackgroundAppsScanner.OpenUri("steam://store")));
+            items.Add(new("Téléchargements", OnClick: () => BackgroundAppsScanner.OpenUri("steam://open/downloads")));
+            items.Add(new("Amis et chat", OnClick: () => BackgroundAppsScanner.OpenUri("steam://open/friends")));
+            items.Add(new(string.Empty, IsSeparator: true));
+            items.Add(new("Mode Big Picture", OnClick: () => BackgroundAppsScanner.OpenUri("steam://open/bigpicture")));
+            items.Add(new("Paramètres Steam", OnClick: () => BackgroundAppsScanner.OpenUri("steam://open/settings")));
+            items.Add(new(string.Empty, IsSeparator: true));
+            items.Add(new("Ouvrir l’emplacement du fichier", OnClick: () => BackgroundAppsScanner.OpenFileLocation(app)));
+            items.Add(new("Quitter Steam", IsDanger: true, Shortcut: "Clic molette",
+                OnClick: () => BackgroundAppsScanner.QuitApp(app)));
+        }
+        else if (isSecurity)
+        {
+            items.Add(new("Ouvrir Sécurité Windows", OnClick: () => BackgroundAppsScanner.OpenUri("windowsdefender:")));
+            items.Add(new("Protection virus et menaces", OnClick: () => BackgroundAppsScanner.OpenUri("windowsdefender://threat/")));
+            items.Add(new("Pare-feu et protection réseau", OnClick: () => BackgroundAppsScanner.OpenUri("windowsdefender://network/")));
+            items.Add(new("Sécurité de l’appareil", OnClick: () => BackgroundAppsScanner.OpenUri("windowsdefender://devicesecurity/")));
+            items.Add(new(string.Empty, IsSeparator: true));
+            items.Add(new("Windows Update", OnClick: () => ShellActions.OpenSettingsUri("ms-settings:windowsupdate")));
+        }
+        else if (isDiscord)
+        {
+            items.Add(new("Ouvrir Discord", OnClick: () => BackgroundAppsScanner.LaunchOrFocus(app)));
+            items.Add(new("Mixeur de volume", OnClick: () => ShellActions.OpenSettingsUri("ms-settings:apps-volume")));
+            items.Add(new("Paramètres audio / Micro", OnClick: () => ShellActions.OpenSettingsUri("ms-settings:sound")));
+            items.Add(new(string.Empty, IsSeparator: true));
+            items.Add(new("Redémarrer Discord", OnClick: () => BackgroundAppsScanner.RestartApp(app)));
+            items.Add(new("Ouvrir l’emplacement du fichier", OnClick: () => BackgroundAppsScanner.OpenFileLocation(app)));
+            items.Add(new(string.Empty, IsSeparator: true));
+            items.Add(new("Quitter Discord", IsDanger: true, Shortcut: "Clic molette",
+                OnClick: () => BackgroundAppsScanner.QuitApp(app)));
+        }
+        else if (isSlack)
+        {
+            items.Add(new("Ouvrir Slack", OnClick: () => BackgroundAppsScanner.LaunchOrFocus(app)));
+            items.Add(new("Notifications Windows", OnClick: () => ShellActions.OpenSettingsUri("ms-settings:notifications")));
+            items.Add(new(string.Empty, IsSeparator: true));
+            items.Add(new("Redémarrer Slack", OnClick: () => BackgroundAppsScanner.RestartApp(app)));
+            items.Add(new("Ouvrir l’emplacement du fichier", OnClick: () => BackgroundAppsScanner.OpenFileLocation(app)));
+            items.Add(new(string.Empty, IsSeparator: true));
+            items.Add(new("Quitter Slack", IsDanger: true, Shortcut: "Clic molette",
+                OnClick: () => BackgroundAppsScanner.QuitApp(app)));
+        }
+        else if (isRazer || isLogitech)
+        {
+            items.Add(new($"Ouvrir {appName}", OnClick: () => BackgroundAppsScanner.LaunchOrFocus(app)));
+            items.Add(new("Paramètres souris Windows", OnClick: () => ShellActions.OpenSettingsUri("ms-settings:mousetouchpad")));
+            items.Add(new("Bluetooth et appareils", OnClick: () => ShellActions.OpenSettingsUri("ms-settings:bluetooth")));
+            items.Add(new(string.Empty, IsSeparator: true));
+            items.Add(new("Ouvrir l’emplacement du fichier", OnClick: () => BackgroundAppsScanner.OpenFileLocation(app)));
+            items.Add(new("Propriétés", OnClick: () => BackgroundAppsScanner.ShowProperties(app)));
+            items.Add(new(string.Empty, IsSeparator: true));
+            items.Add(new($"Quitter {appName}", IsDanger: true, Shortcut: "Clic molette",
+                OnClick: () => BackgroundAppsScanner.QuitApp(app)));
+        }
+        else if (isMsi)
+        {
+            items.Add(new($"Ouvrir {appName}", OnClick: () => BackgroundAppsScanner.LaunchOrFocus(app)));
+            items.Add(new("Gestionnaire des tâches", OnClick: ShellActions.OpenTaskManager));
+            items.Add(new("Alimentation et performances", OnClick: () => ShellActions.OpenSettingsUri("ms-settings:powersleep")));
+            items.Add(new(string.Empty, IsSeparator: true));
+            items.Add(new("Ouvrir l’emplacement du fichier", OnClick: () => BackgroundAppsScanner.OpenFileLocation(app)));
+            items.Add(new("Propriétés", OnClick: () => BackgroundAppsScanner.ShowProperties(app)));
+            items.Add(new(string.Empty, IsSeparator: true));
+            items.Add(new($"Quitter {appName}", IsDanger: true, Shortcut: "Clic molette",
+                OnClick: () => BackgroundAppsScanner.QuitApp(app)));
+        }
+        else if (isLittleBigMouse)
+        {
+            items.Add(new("Ouvrir LittleBigMouse", OnClick: () => BackgroundAppsScanner.LaunchOrFocus(app)));
+            items.Add(new("Paramètres d’affichage Windows", OnClick: () => ShellActions.OpenSettingsUri("ms-settings:display")));
+            items.Add(new("Paramètres souris", OnClick: () => ShellActions.OpenSettingsUri("ms-settings:mousetouchpad")));
+            items.Add(new(string.Empty, IsSeparator: true));
+            items.Add(new("Ouvrir l’emplacement du fichier", OnClick: () => BackgroundAppsScanner.OpenFileLocation(app)));
+            items.Add(new(string.Empty, IsSeparator: true));
+            items.Add(new("Quitter LittleBigMouse", IsDanger: true, Shortcut: "Clic molette",
+                OnClick: () => BackgroundAppsScanner.QuitApp(app)));
+        }
+        else if (isFlux)
+        {
+            items.Add(new("Ouvrir f.lux", OnClick: () => BackgroundAppsScanner.LaunchOrFocus(app)));
+            items.Add(new("Éclairage nocturne Windows", OnClick: () => ShellActions.OpenSettingsUri("ms-settings:nightlight")));
+            items.Add(new("Paramètres d’affichage", OnClick: () => ShellActions.OpenSettingsUri("ms-settings:display")));
+            items.Add(new(string.Empty, IsSeparator: true));
+            items.Add(new("Ouvrir l’emplacement du fichier", OnClick: () => BackgroundAppsScanner.OpenFileLocation(app)));
+            items.Add(new(string.Empty, IsSeparator: true));
+            items.Add(new("Quitter f.lux", IsDanger: true, Shortcut: "Clic molette",
+                OnClick: () => BackgroundAppsScanner.QuitApp(app)));
+        }
+        else if (isAudioTool)
+        {
+            items.Add(new($"Ouvrir {appName}", OnClick: () => BackgroundAppsScanner.LaunchOrFocus(app)));
+            items.Add(new("Mixeur de volume", OnClick: () => ShellActions.OpenSettingsUri("ms-settings:apps-volume")));
+            items.Add(new("Son (classique Windows)", OnClick: () => BackgroundAppsScanner.OpenUri("mmsys.cpl")));
+            items.Add(new(string.Empty, IsSeparator: true));
+            items.Add(new("Ouvrir l’emplacement du fichier", OnClick: () => BackgroundAppsScanner.OpenFileLocation(app)));
+            items.Add(new(string.Empty, IsSeparator: true));
+            items.Add(new($"Quitter {appName}", IsDanger: true, Shortcut: "Clic molette",
+                OnClick: () => BackgroundAppsScanner.QuitApp(app)));
+        }
+        else if (isOneDrive)
+        {
+            string oneDriveDir = Environment.GetEnvironmentVariable("OneDrive") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "OneDrive");
+            items.Add(new("Ouvrir le dossier OneDrive", OnClick: () => BackgroundAppsScanner.OpenUri(Directory.Exists(oneDriveDir) ? oneDriveDir : "explorer.exe")));
+            items.Add(new("Ouvrir OneDrive", OnClick: () => BackgroundAppsScanner.LaunchOrFocus(app)));
+            items.Add(new("Stockage Windows", OnClick: () => ShellActions.OpenSettingsUri("ms-settings:storagesense")));
+            items.Add(new(string.Empty, IsSeparator: true));
+            items.Add(new("Quitter OneDrive", IsDanger: true, Shortcut: "Clic molette",
+                OnClick: () => BackgroundAppsScanner.QuitApp(app)));
+        }
+        else if (isRiot)
+        {
+            items.Add(new($"Ouvrir {appName}", OnClick: () => BackgroundAppsScanner.LaunchOrFocus(app)));
+            items.Add(new("Applications au démarrage", OnClick: () => ShellActions.OpenSettingsUri("ms-settings:startupapps")));
+            items.Add(new(string.Empty, IsSeparator: true));
+            items.Add(new("Ouvrir l’emplacement du fichier", OnClick: () => BackgroundAppsScanner.OpenFileLocation(app)));
+            items.Add(new("Propriétés", OnClick: () => BackgroundAppsScanner.ShowProperties(app)));
+            items.Add(new(string.Empty, IsSeparator: true));
+            items.Add(new($"Quitter {appName}", IsDanger: true, Shortcut: "Clic molette",
+                OnClick: () => BackgroundAppsScanner.QuitApp(app)));
+        }
+        else
+        {
+            items.Add(new($"Ouvrir {appName}", OnClick: () => BackgroundAppsScanner.LaunchOrFocus(app)));
+            items.Add(new("Exécuter en tant qu’administrateur", OnClick: () => BackgroundAppsScanner.LaunchAsAdmin(app)));
+            items.Add(new(string.Empty, IsSeparator: true));
+            items.Add(new("Ouvrir l’emplacement du fichier", OnClick: () => BackgroundAppsScanner.OpenFileLocation(app)));
+            items.Add(new("Propriétés", OnClick: () => BackgroundAppsScanner.ShowProperties(app)));
+            items.Add(new("Applications au démarrage…", OnClick: () => ShellActions.OpenSettingsUri("ms-settings:startupapps")));
+            items.Add(new(string.Empty, IsSeparator: true));
+            items.Add(new($"Redémarrer {appName}", OnClick: () => BackgroundAppsScanner.RestartApp(app)));
+            items.Add(new($"Quitter {appName}", IsDanger: true, Shortcut: "Clic molette",
+                OnClick: () => BackgroundAppsScanner.QuitApp(app)));
+        }
 
         _activePopup = GlassPopupWindow.ShowMenu(
             WindowClassName, sourceBar.Monitor, anchorX, anchorY,
