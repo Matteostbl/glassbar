@@ -1314,7 +1314,11 @@ internal sealed class GlassBarWindow : IDisposable
                     LayerOptions = LayerOptions1.None
                 };
                 dc.PushLayer(lp, null!);
-                float over = tileSize * 0.03f;
+                bool isDiscord = Path.GetFileNameWithoutExtension(app.ExecutablePath).Equals("Discord", StringComparison.OrdinalIgnoreCase) ||
+                                 app.Name.Contains("Discord", StringComparison.OrdinalIgnoreCase);
+                // Discord's Windows .ico is a Blurple circle; overzoom 1.25x so its circular contour lies
+                // completely outside the macOS squircle clip (zero visible ring seam, pure Blurple + crisp Clyde!)
+                float over = tileSize * (isDiscord && !analysis.IsAlreadySquareTile ? 0.135f : 0.03f);
                 dc.DrawBitmap(
                     bmp,
                     new Vortice.RawRectF(-over, -over, tileSize + over, tileSize + over),
@@ -1356,11 +1360,9 @@ internal sealed class GlassBarWindow : IDisposable
         if (exeName.Equals("Discord", StringComparison.OrdinalIgnoreCase) ||
             name.Contains("Discord", StringComparison.OrdinalIgnoreCase))
         {
-            // Discord: full-bleed Discord Blurple squircle (never shrunk inside a second box!)
-            return (analysis.IsAlreadySquareTile,
-                new Color4(0.36f, 0.41f, 0.96f, 1f),
-                new Color4(0.28f, 0.32f, 0.80f, 1f),
-                true);
+            // Discord: seamless full-bleed official Discord Blurple (#5865F2) squircle with zero visible circle edge
+            var blurple = new Color4(0.345f, 0.396f, 0.949f, 1f);
+            return (true, blurple, blurple, true);
         }
 
         if (exeName.Contains("steam", StringComparison.OrdinalIgnoreCase) ||
