@@ -52,32 +52,57 @@ public sealed class PinnedAppIconService : IDisposable
 
     public nint GetIconForPath(string exePath, string? customIconPath = null)
     {
-        if (!string.IsNullOrWhiteSpace(customIconPath) && File.Exists(customIconPath))
+        string cacheKey = !string.IsNullOrWhiteSpace(customIconPath) && File.Exists(customIconPath)
+            ? $"custom:{customIconPath}"
+            : exePath;
+
+        if (string.IsNullOrWhiteSpace(cacheKey)) return 0;
+        if (_iconCache.TryGetValue(cacheKey, out nint cached)) return cached;
+
+        // If a Squirrel versioned path (e.g. Discord\app-1.0.9269\Discord.exe) was replaced by an auto-update,
+        // fall back cleanly to the latest app-* folder or sibling app.ico!
+        string resolvedPath = exePath;
+        if (!string.IsNullOrWhiteSpace(resolvedPath) && !File.Exists(resolvedPath))
         {
-            if (_iconCache.TryGetValue(customIconPath, out nint customCached)) return customCached;
-            nint hCustom = LoadImageW(0, customIconPath, IMAGE_ICON, 48, 48, LR_LOADFROMFILE);
-            if (hCustom != 0)
-            {
-                _iconCache[customIconPath] = hCustom;
-                return hCustom;
-            }
+            string? fallback = TryResolveUpdatedSquirrelExe(resolvedPath);
+            if (!string.IsNullOrEmpty(fallback))
+                resolvedPath = fallback;
         }
 
-        if (string.IsNullOrWhiteSpace(exePath)) return 0;
-        if (_iconCache.TryGetValue(exePath, out nint cached)) return cached;
-
-        var shfi = new NativeWin32.SHFILEINFOW();
-        nint res = NativeWin32.SHGetFileInfoW(
-            exePath, 0, ref shfi, (uint)Marshal.SizeOf<NativeWin32.SHFILEINFOW>(),
-            NativeWin32.SHGFI_ICON | NativeWin32.SHGFI_LARGEICON);
-
-        if (res != 0 && shfi.hIcon != 0)
+        nint hIcon = HighResIconExtractor.ExtractBestIcon(resolvedPath, customIconPath, desiredSize: 256);
+        if (hIcon != 0)
         {
-            _iconCache[exePath] = shfi.hIcon;
-            return shfi.hIcon;
+            _iconCache[cacheKey] = hIcon;
+            return hIcon;
         }
 
         return 0;
+    }
+
+    private static string? TryResolveUpdatedSquirrelExe(string stalePath)
+    {
+        try
+        {
+            string fileName = Path.GetFileName(stalePath);
+            string? verDir = Path.GetDirectoryName(stalePath);
+            string? appRoot = verDir is not null ? Path.GetDirectoryName(verDir) : null;
+            if (string.IsNullOrWhiteSpace(appRoot) || !Directory.Exists(appRoot))
+                return null;
+
+            string? latest = Directory.EnumerateDirectories(appRoot, "app-*")
+                .OrderByDescending(d => d, StringComparer.OrdinalIgnoreCase)
+                .Select(d => Path.Combine(d, fileName))
+                .FirstOrDefault(File.Exists);
+            if (!string.IsNullOrEmpty(latest))
+                return latest;
+
+            string siblingIco = Path.Combine(appRoot, "app.ico");
+            return File.Exists(siblingIco) ? siblingIco : null;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     public static void Launch(string exePath, string? arguments = null)
@@ -98,6 +123,12 @@ public sealed class PinnedAppIconService : IDisposable
             }
 
             string launchExe = exePath;
+            if (!string.IsNullOrWhiteSpace(launchExe) && !File.Exists(launchExe))
+            {
+                string? updated = TryResolveUpdatedSquirrelExe(launchExe);
+                if (!string.IsNullOrEmpty(updated) && updated.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                    launchExe = updated;
+            }
             if (Path.GetFileName(launchExe).Equals("steamwebhelper.exe", StringComparison.OrdinalIgnoreCase))
             {
                 string? dir = Path.GetDirectoryName(launchExe);

@@ -431,7 +431,7 @@ public sealed class WindowTracker : IDisposable
         // 0. Profile-specific .ico file from PKEY_AppUserModel_RelaunchIconResource (e.g. Brave/Chrome profiles!)
         if (!string.IsNullOrEmpty(relaunchIconPath) && File.Exists(relaunchIconPath))
         {
-            nint hProfileIcon = LoadImageW(0, relaunchIconPath, IMAGE_ICON, 48, 48, LR_LOADFROMFILE);
+            nint hProfileIcon = HighResIconExtractor.ExtractBestIcon(exePath, relaunchIconPath, desiredSize: 256);
             if (hProfileIcon != 0)
             {
                 _ownedIconCache[hwnd] = (hProfileIcon, desiredKey);
@@ -439,17 +439,35 @@ public sealed class WindowTracker : IDisposable
             }
         }
 
+        // 1. Prefer crisp 256x256 PE executable icon for regular desktop apps (Discord, CurseForge, Slack, Steam, etc.)
+        //    since WM_GETICON returns blurry 32x32 bitmaps on Electron/WPF apps at 100% DPI!
+        //    Keep WM_GETICON first for ApplicationFrameHost (UWP) and explorer.exe (per-folder window icons).
+        string exeFileName = string.IsNullOrEmpty(exePath) ? string.Empty : Path.GetFileName(exePath);
+        bool preferWindowIcon = string.IsNullOrEmpty(exePath) ||
+                                exeFileName.Equals("ApplicationFrameHost.exe", StringComparison.OrdinalIgnoreCase) ||
+                                exeFileName.Equals("explorer.exe", StringComparison.OrdinalIgnoreCase);
+
+        if (!preferWindowIcon)
+        {
+            nint hHdIcon = HighResIconExtractor.ExtractBestIcon(exePath, null, desiredSize: 256);
+            if (hHdIcon != 0)
+            {
+                _ownedIconCache[hwnd] = (hHdIcon, desiredKey);
+                return hHdIcon;
+            }
+        }
+
         nint rawIcon = 0;
 
-        // 1. WM_GETICON (ICON_BIG)
+        // 2. WM_GETICON (ICON_BIG)
         NativeWin32.SendMessageTimeoutW(hwnd, NativeWin32.WM_GETICON, NativeWin32.ICON_BIG, 0,
             NativeWin32.SMTO_ABORTIFHUNG, 60, out rawIcon);
 
-        // 2. Class icon
+        // 3. Class icon
         if (rawIcon == 0)
             rawIcon = NativeWin32.GetClassLongPtr(hwnd, NativeWin32.GCLP_HICON);
 
-        // 3. WM_GETICON (ICON_SMALL2)
+        // 4. WM_GETICON (ICON_SMALL2)
         if (rawIcon == 0)
         {
             NativeWin32.SendMessageTimeoutW(hwnd, NativeWin32.WM_GETICON, NativeWin32.ICON_SMALL2, 0,
@@ -466,17 +484,14 @@ public sealed class WindowTracker : IDisposable
             }
         }
 
-        // 4. Fallback: Shell file icon from executable path
+        // 5. Fallback: High-res Shell icon from executable path
         if (!string.IsNullOrEmpty(exePath))
         {
-            var shfi = new NativeWin32.SHFILEINFOW();
-            nint res = NativeWin32.SHGetFileInfoW(
-                exePath, 0, ref shfi, (uint)Marshal.SizeOf<NativeWin32.SHFILEINFOW>(),
-                NativeWin32.SHGFI_ICON | NativeWin32.SHGFI_LARGEICON);
-            if (res != 0 && shfi.hIcon != 0)
+            nint hFallback = HighResIconExtractor.ExtractBestIcon(exePath, null, desiredSize: 256);
+            if (hFallback != 0)
             {
-                _ownedIconCache[hwnd] = (shfi.hIcon, desiredKey);
-                return shfi.hIcon;
+                _ownedIconCache[hwnd] = (hFallback, desiredKey);
+                return hFallback;
             }
         }
 

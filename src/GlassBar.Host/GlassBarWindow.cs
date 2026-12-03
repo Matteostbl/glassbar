@@ -1157,12 +1157,12 @@ internal sealed class GlassBarWindow : IDisposable
                     using (var shadowBrush = dc.CreateSolidColorBrush(new Color4(0f, 0f, 0f, (0.28f + 0.22f * progress) * easeP)))
                         dc.FillEllipse(new Ellipse(new Vector2(cx, dockY + rect.Bottom - 6.2f), tileSize * 0.37f, 3.0f), shadowBrush);
 
-                    // 2. Single-call GPU draw of pre-baked 128x128 opaque macOS squircle tile (~0.05ms -> rock-solid 144Hz!)
+                    // 2. Single-call GPU draw of pre-baked 256x256 Retina opaque macOS squircle tile (~0.05ms -> rock-solid 144Hz!)
                     string tileCacheKey = app.ExecutablePath.Equals("glassbar://settings", StringComparison.OrdinalIgnoreCase)
                         ? "glassbar://settings"
                         : $"{app.IconHandle}|{app.ExecutablePath}|{app.Name}";
 
-                    ID2D1Bitmap1? bakedTile = _d2d.GetOrBakeTileBitmap(tileCacheKey, 128, (bdc, size) => BakeMacOsAppTile(bdc, size, app));
+                    ID2D1Bitmap1? bakedTile = _d2d.GetOrBakeTileBitmap(tileCacheKey, 256, (bdc, size) => BakeMacOsAppTile(bdc, size, app));
                     if (bakedTile is not null)
                     {
                         float opacity = (app.IsMinimized && !isHovered ? 0.80f : 1.0f) * easeP;
