@@ -180,6 +180,9 @@ public static class NativeWin32
     public static extern bool ShowWindow(nint hWnd, int nCmdShow);
 
     [DllImport("user32.dll")]
+    public static extern bool ShowWindowAsync(nint hWnd, int nCmdShow);
+
+    [DllImport("user32.dll")]
     public static extern nint MonitorFromWindow(nint hWnd, uint dwFlags);
 
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]

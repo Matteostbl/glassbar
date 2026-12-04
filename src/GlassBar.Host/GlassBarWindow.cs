@@ -56,6 +56,7 @@ internal sealed class GlassBarWindow : IDisposable
     private readonly Action<int> _onVolumeScroll;
     private readonly Action _onVolumeMuteToggle;
     private readonly Action<nint, int> _onBrightnessScroll;
+    private readonly Action<GlassBarWindow> _onToggleRevealDesktop;
 
     private readonly DesktopWindowTarget _target;
     private readonly ContainerVisual _rootVisual;
@@ -216,7 +217,8 @@ internal sealed class GlassBarWindow : IDisposable
         Action<bool> onMediaSkip,
         Action<int> onVolumeScroll,
         Action onVolumeMuteToggle,
-        Action<nint, int> onBrightnessScroll)
+        Action<nint, int> onBrightnessScroll,
+        Action<GlassBarWindow> onToggleRevealDesktop)
     {
         _monitor = monitor;
         _compositor = compositor;
@@ -242,6 +244,7 @@ internal sealed class GlassBarWindow : IDisposable
         _onVolumeScroll = onVolumeScroll;
         _onVolumeMuteToggle = onVolumeMuteToggle;
         _onBrightnessScroll = onBrightnessScroll;
+        _onToggleRevealDesktop = onToggleRevealDesktop;
         _dpiScale = ComputeEffectiveVisualScale(monitor);
 
         (_bold11, _bold13, _bold15, _bold16, _regular10, _microBold9) = CreateTextFormats(theme);
@@ -2349,10 +2352,14 @@ internal sealed class GlassBarWindow : IDisposable
         float yDip = pt.Y / _dpiScale;
 
         bool overDock = _dockCapsule.ContainsDip(xDip, yDip);
+        bool overEmptyBottomStrip =
+            xDip >= 0f && xDip <= _barWidthDip &&
+            yDip >= _dockCapsule.Y && yDip <= _barHeightDip;
+        bool interactive = overDock || overEmptyBottomStrip;
 
-        if (overDock && _isClickThrough)
+        if (interactive && _isClickThrough)
             SetClickThrough(false);
-        else if (!overDock && !_isClickThrough)
+        else if (!interactive && !_isClickThrough)
         {
             SetClickThrough(true);
             ClearHover();
@@ -2684,8 +2691,16 @@ internal sealed class GlassBarWindow : IDisposable
 
     private void HandleLeftClick(int clientX, int clientY)
     {
-        HitZone? zone = FindZoneAtClientDip(clientX / _dpiScale, clientY / _dpiScale);
-        if (zone is null) return;
+        float xDip = clientX / _dpiScale;
+        float yDip = clientY / _dpiScale;
+        HitZone? zone = FindZoneAtClientDip(xDip, yDip);
+        if (zone is null)
+        {
+            // Click on the empty bottom wallpaper strip left or right of the floating dock -> macOS Reveal Desktop toggle!
+            if (!_dockCapsule.ContainsDip(xDip, yDip) && yDip >= _dockCapsule.Y && yDip <= _barHeightDip)
+                _onToggleRevealDesktop(this);
+            return;
+        }
 
         switch (zone.Value.Id)
         {

@@ -29,6 +29,7 @@ public sealed class WindowTracker : IDisposable
     private readonly NativeWin32.WinEventDelegate _hookProc;
     private readonly Dictionary<nint, (nint Icon, string IconKey)> _ownedIconCache = [];
     private readonly HashSet<nint> _flashingHwnds = [];
+    private readonly Dictionary<nint, (List<nint> Hwnds, nint ActiveHwnd)> _revealedDesktopByMonitor = [];
     private Dictionary<string, AppBadgeInfo> _backgroundBadgesByProcess = new(StringComparer.OrdinalIgnoreCase);
     private readonly uint _ownProcessId;
     private bool _disposed;
@@ -533,6 +534,59 @@ public sealed class WindowTracker : IDisposable
 
         // Graceful standard Windows close (prompts to save unsaved work just like clicking X)
         NativeWin32.PostMessageW(hwnd, NativeWin32.WM_CLOSE, 0, 0);
+    }
+
+    /// <summary>
+    /// macOS-style temporary "Reveal Desktop" toggle for a specific monitor:
+    /// - 1st click on the empty bottom area beside the dock smoothly minimizes all open windows
+    ///   on that monitor (saving their exact Z-order and active window) so you can view/click the Desktop.
+    /// - 2nd click restores all saved windows right back to their exact previous Z-order, maximized state, and focus.
+    /// </summary>
+    public bool ToggleRevealDesktop(nint monitorHandle)
+    {
+        Refresh();
+
+        var openOnMonitor = CurrentWindows
+            .Where(w => w.MonitorHandle == monitorHandle &&
+                        !w.IsMinimized &&
+                        !w.ProcessName.Equals("GlassBar.Host", StringComparison.OrdinalIgnoreCase) &&
+                        !w.ProcessName.Equals("GlassBar.Watchdog", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        if (_revealedDesktopByMonitor.TryGetValue(monitorHandle, out var saved))
+        {
+            var stillMinimized = saved.Hwnds
+                .Where(h => NativeWin32.IsWindow(h) && NativeWin32.IsIconic(h))
+                .ToList();
+
+            if (openOnMonitor.Count == 0 && stillMinimized.Count > 0)
+            {
+                // Restore bottom-to-top so original Z-order is preserved cleanly
+                for (int i = stillMinimized.Count - 1; i >= 0; i--)
+                    NativeWin32.ShowWindowAsync(stillMinimized[i], NativeWin32.SW_RESTORE);
+
+                if (saved.ActiveHwnd != 0 && NativeWin32.IsWindow(saved.ActiveHwnd))
+                    NativeWin32.SetForegroundWindow(saved.ActiveHwnd);
+
+                _revealedDesktopByMonitor.Remove(monitorHandle);
+                return false;
+            }
+        }
+
+        if (openOnMonitor.Count > 0)
+        {
+            nint fg = NativeWin32.GetForegroundWindow();
+            nint activeOnMon = openOnMonitor.Any(w => w.Hwnd == fg) ? fg : openOnMonitor[0].Hwnd;
+            var hwnds = openOnMonitor.Select(w => w.Hwnd).ToList();
+            _revealedDesktopByMonitor[monitorHandle] = (hwnds, activeOnMon);
+
+            foreach (nint h in hwnds)
+                NativeWin32.ShowWindowAsync(h, NativeWin32.SW_MINIMIZE);
+
+            return true;
+        }
+
+        return false;
     }
 
     public void Dispose()

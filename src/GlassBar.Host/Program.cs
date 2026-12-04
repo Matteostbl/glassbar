@@ -449,7 +449,12 @@ internal static class Program
                     _audioProvider?.ToggleMute();
                     PushWidgetSnapshots();
                 },
-                onBrightnessScroll: (hMon, delta) => _brightnessProvider?.AdjustBrightness(hMon, delta));
+                onBrightnessScroll: (hMon, delta) => _brightnessProvider?.AdjustBrightness(hMon, delta),
+                onToggleRevealDesktop: bar =>
+                {
+                    CloseActivePopup();
+                    _windowTracker?.ToggleRevealDesktop(bar.Monitor.Handle);
+                });
 
             bar.OnAnimationStarted = () => _framePacer?.Start();
             WindowsByHwnd[bar.Hwnd] = bar;
