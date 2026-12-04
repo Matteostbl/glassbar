@@ -93,6 +93,8 @@ internal sealed class GlassStartMenuWindow : IDisposable
     private float _scrollBarAlpha = 0.35f;
     private bool _caretVisible = true;
     private float _caretAlpha = 0.92f;
+    private float _caretOffsetDip;
+    private float _targetCaretOffsetDip;
     private readonly Dictionary<int, float> _tileHover = [];
     private readonly Dictionary<string, float> _btnHover = new(StringComparer.Ordinal);
     private int _pressedAppIndex = -1;
@@ -434,7 +436,7 @@ internal sealed class GlassStartMenuWindow : IDisposable
             _pressSquish = targetPress;
         }
 
-        // 7. Smooth search caret breathing fade
+        // 7. Smooth search caret breathing fade & horizontal tracking glide
         float targetCaret = _caretVisible ? 0.92f : 0.16f;
         if (MathF.Abs(targetCaret - _caretAlpha) > 0.01f)
         {
@@ -444,6 +446,16 @@ internal sealed class GlassStartMenuWindow : IDisposable
         else
         {
             _caretAlpha = targetCaret;
+        }
+
+        if (MathF.Abs(_targetCaretOffsetDip - _caretOffsetDip) > 0.12f)
+        {
+            _caretOffsetDip += (_targetCaretOffsetDip - _caretOffsetDip) * (1f - MathF.Exp(-28f * dt));
+            stillMoving = true;
+        }
+        else
+        {
+            _caretOffsetDip = _targetCaretOffsetDip;
         }
 
         if (!stillMoving)
@@ -678,29 +690,44 @@ internal sealed class GlassStartMenuWindow : IDisposable
                 2.0f);
         }
 
-        // Teal/sky-blue vertical caret bar with smooth breathing fade
-        float caretX = pillRect.X + 46f;
-        using (var caretBrush = dc.CreateSolidColorBrush(new Color4(0.18f, 0.56f, 0.66f, _caretAlpha)))
-            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(caretX, cy - 11.5f, 2.0f, 23f), 1.0f, 1.0f), caretBrush);
-
-        float textX = caretX + 7f;
+        float baseTextX = pillRect.X + 46f;
         float rightReserved = 136f;
+        float maxTextW = MathF.Max(40f, pillRect.Width - (baseTextX - pillRect.X) - rightReserved);
+        bool hasRawQuery = _searchQuery.Length > 0;
+
+        // Measure exact typed text width (including trailing spaces) so the caret follows smoothly at 144Hz
+        float desiredCaretOffset = 0f;
+        if (hasRawQuery)
+        {
+            using var layout = _d2d.DWriteFactory.CreateTextLayout(_searchQuery, _searchFont, maxTextW, pillRect.Height);
+            desiredCaretOffset = MathF.Min(maxTextW - 2f, layout.Metrics.WidthIncludingTrailingWhitespace + 2.5f);
+        }
+        if (MathF.Abs(desiredCaretOffset - _targetCaretOffsetDip) > 0.05f)
+        {
+            _targetCaretOffsetDip = desiredCaretOffset;
+            EnsureAnimRunning();
+        }
 
         _searchFont.TextAlignment = TextAlignment.Leading;
-        if (!searching)
+        if (!hasRawQuery)
         {
             using var phBrush = dc.CreateSolidColorBrush(new Color4(0.38f, 0.40f, 0.44f, 0.85f));
             dc.DrawText("Rechercher une app ou un paramètre…", _searchFont,
-                new Vortice.Mathematics.Rect(textX, pillRect.Y, pillRect.Width - (textX - pillRect.X) - rightReserved, pillRect.Height),
+                new Vortice.Mathematics.Rect(baseTextX + 7f, pillRect.Y, maxTextW - 7f, pillRect.Height),
                 phBrush);
         }
         else
         {
             using var txtBrush = dc.CreateSolidColorBrush(new Color4(0.08f, 0.10f, 0.14f, 0.96f));
             dc.DrawText(_searchQuery, _searchFont,
-                new Vortice.Mathematics.Rect(textX, pillRect.Y, pillRect.Width - (textX - pillRect.X) - rightReserved, pillRect.Height),
+                new Vortice.Mathematics.Rect(baseTextX, pillRect.Y, maxTextW, pillRect.Height),
                 txtBrush);
         }
+
+        // Teal/sky-blue vertical caret bar smoothly gliding right after the typed text
+        float caretX = baseTextX + Math.Clamp(_caretOffsetDip, 0f, maxTextW - 2f);
+        using (var caretBrush = dc.CreateSolidColorBrush(new Color4(0.18f, 0.56f, 0.66f, _caretAlpha)))
+            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(caretX, cy - 11.5f, 2.0f, 23f), 1.0f, 1.0f), caretBrush);
 
         // Subtle soft-blue info chip inside pill (like "5 tools" in Image 1!)
         string chipText = searching
