@@ -294,6 +294,7 @@ internal static class Program
             _winKeyInterceptor.IsEnabled = Settings.UseGlassStartMenu;
 
         _settingsWindow?.UpdateTheme(_activeTheme, _sharedGlassBrush);
+        _startMenu?.RefreshThemeLive();
         oldBrush?.Dispose();
     }
 
@@ -916,8 +917,8 @@ internal static class Program
                       ?? WindowsByHwnd.Values.FirstOrDefault();
         if (targetBar is null) return;
 
-        var (dockCenterX, dockTopY, _) = targetBar.DockAnchorGeometry();
-        ShowStartMenu(targetBar, dockCenterX, dockTopY);
+        var (startX, startY) = targetBar.StartButtonScreenAnchor();
+        ShowStartMenu(targetBar, startX, startY);
     }
 
     private static void ShowStartMenu(GlassBarWindow sourceBar, int anchorX, int anchorY)
@@ -940,13 +941,47 @@ internal static class Program
 
         CloseActivePopup();
 
-        var (dockCenterX, dockTopY, dockWidthDip) = sourceBar.DockAnchorGeometry();
+        var net = _networkProvider?.Sample();
+        string netStatus = net is null
+            ? "Réseau"
+            : (!net.Value.IsConnected
+                ? "Hors ligne"
+                : (string.IsNullOrWhiteSpace(net.Value.AdapterName)
+                    ? (net.Value.Kind == NetworkKind.Wifi ? "Wi-Fi connecté" : "Ethernet")
+                    : net.Value.AdapterName));
+
+        var aud = _audioProvider?.Sample();
+        string audStatus = aud is null
+            ? "Volume"
+            : (aud.Value.IsMuted ? "Son coupé" : $"Volume · {aud.Value.VolumePercent} %");
+
+        int bri = _brightnessProvider?.GetBrightness(sourceBar.Monitor.Handle) ?? -1;
+        string briStatus = bri >= 0 ? $"Écran · {bri} %" : "Réglage écran";
+
+        var (_, dockTopY, _) = sourceBar.DockAnchorGeometry();
         _startMenu = new GlassStartMenuWindow(
-            WindowClassName, sourceBar.Monitor, dockCenterX, dockTopY, dockWidthDip,
-            _compositor, _d2d, _sharedGlassBrush, _activeTheme,
+            WindowClassName, sourceBar.Monitor, anchorX, dockTopY,
+            _compositor, _d2d, _activeTheme, Settings,
             _pinnedStore, _startFavoritesStore, _pinnedIcons,
+            networkStatus: netStatus,
+            audioStatus: audStatus,
+            brightnessStatus: briStatus,
             onOpenSettings: () => OpenSettingsWindow(sourceBar),
-            onOpenNativeStart: ShellActions.OpenStartMenu,
+            onOpenNetwork: () =>
+            {
+                var (nx, ny) = sourceBar.NetworkButtonScreenAnchor();
+                ShowNetworkFlyout(sourceBar, nx, ny, false);
+            },
+            onOpenBrightness: () =>
+            {
+                var (bx, by) = sourceBar.BrightnessButtonScreenAnchor();
+                ShowBrightnessFlyout(sourceBar, bx, by, false);
+            },
+            onOpenAudio: () =>
+            {
+                var (vx, vy) = sourceBar.VolumeButtonScreenAnchor();
+                ShowAudioFlyout(sourceBar, vx, vy, false);
+            },
             onShowItemContextMenu: (app, setting, sx, sy) => ShowStartMenuItemContextMenu(sourceBar, app, setting, sx, sy),
             onClosed: () => _startMenu = null);
     }

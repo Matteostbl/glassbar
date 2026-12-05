@@ -386,14 +386,21 @@ internal sealed class GlassSettingsWindow : IDisposable
 
     private void DrawAppearanceTab(ID2D1DeviceContext dc, float x, float y, float w, bool dark, Color4 primary, Color4 secondary, Color4 accent)
     {
-        // Group 1: Theme segmented selector
-        DrawGroupedCardBackground(dc, x, y, w, 46f, dark);
-        DrawRowLabel(dc, x + 14f, y, 220f, 46f, "Style de verre", primary);
+        // Group 1: Dock & Start Menu theme selectors (2 rows)
+        DrawGroupedCardBackground(dc, x, y, w, 46f * 2, dark);
+        DrawRowLabel(dc, x + 14f, y, 220f, 46f, "Thème du Dock", primary);
         DrawSegmentedControl(dc, x + w - 186f, y + 9f, 172f, 28f, "Sombre", "Clair", _theme.IsDark, dark, primary, accent,
             onLeft: () => { if (!_theme.IsDark) { _settings.ActiveThemeId = "liquid-glass-dark"; _settings.Save(); _onAppearanceChanged(); } },
             onRight: () => { if (_theme.IsDark) { _settings.ActiveThemeId = "liquid-glass-light"; _settings.Save(); _onAppearanceChanged(); } });
+        DrawRowDivider(dc, x, y + 46f, w, dark);
 
-        y += 60f;
+        bool startDark = string.Equals(_settings.StartMenuTheme, "dark", StringComparison.OrdinalIgnoreCase);
+        DrawRowLabel(dc, x + 14f, y + 46f, 220f, 46f, "Menu Démarrer (mat)", primary);
+        DrawSegmentedControl(dc, x + w - 186f, y + 46f + 9f, 172f, 28f, "Sombre", "Clair", startDark, dark, primary, accent,
+            onLeft: () => { if (!startDark) { _settings.StartMenuTheme = "dark"; _settings.Save(); _onAppearanceChanged(); Redraw(); } },
+            onRight: () => { if (startDark) { _settings.StartMenuTheme = "light"; _settings.Save(); _onAppearanceChanged(); Redraw(); } });
+
+        y += 46f * 2 + 12f;
 
         // Group 2: Liquid Glass material sliders (3 rows)
         DrawGroupedCardBackground(dc, x, y, w, 46f * 3, dark);

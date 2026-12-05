@@ -5,6 +5,7 @@ namespace GlassBar.Core.Config;
 public sealed class GlassBarSettings
 {
     public string ActiveThemeId { get; set; } = "liquid-glass-dark";
+    public string StartMenuTheme { get; set; } = "light"; // "light" or "dark" matte Start Menu finish
     public bool IsCompactMode { get; set; } = false;
     public bool ShowOnAllMonitors { get; set; } = true;
     public bool FilterWindowsByMonitor { get; set; } = false;
