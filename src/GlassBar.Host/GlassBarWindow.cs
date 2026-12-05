@@ -2092,12 +2092,12 @@ internal sealed class GlassBarWindow : IDisposable
             leftMeta = "Cliquer pour lier";
         }
 
-        float stackTop = r.Y + (r.Height - 31f) * 0.5f;
+        float stackTop = r.Y + (r.Height - 33f) * 0.5f;
         float line1Y = stackTop;
-        float line2Y = stackTop + 16.5f;
+        float line2Y = stackTop + 17.5f;
 
-        _bold11.TextAlignment = TextAlignment.Leading;
-        dc.DrawText(title, _bold11, new Vortice.Mathematics.Rect(textX, line1Y, textW, 15.5f), pBrush);
+        _bold13.TextAlignment = TextAlignment.Leading;
+        dc.DrawText(title, _bold13, new Vortice.Mathematics.Rect(textX, line1Y, textW, 16.5f), pBrush);
 
         _regular10.TextAlignment = TextAlignment.Leading;
         if (!string.IsNullOrEmpty(accentMeta))
