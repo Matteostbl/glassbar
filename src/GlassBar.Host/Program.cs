@@ -16,6 +16,7 @@ internal static class Program
     private const nuint WidgetTimerId = 2001;
     private const nuint CalendarTimerId = 2002;
     private const nuint WeatherTimerId = 2003;
+    private const nuint StartGifTimerId = 2004;
     private const int ExitHotKeyId = 9001;
     private const int RestoreHotKeyId = 9002;
 
@@ -64,6 +65,8 @@ internal static class Program
     private static nint _messageHwnd;
     private static HighResFramePacer? _framePacer;
     private static GenieEffectCoordinator? _genieCoordinator;
+    private static bool _startGifTimerRunning;
+    private static int _lastStartGifFrame = -1;
 
     [STAThread]
     private static void Main()
@@ -481,6 +484,15 @@ internal static class Program
                 else
                     WindowTracker.ActivateOrToggleMinimize(hwnd);
             };
+            bar.OnShowStartContextMenu = ShowStartButtonContextMenu;
+            bar.OnStartButtonWidthChanged = (newWidthDip, committed) =>
+            {
+                Settings.StartButtonWidth = newWidthDip;
+                foreach (var b in WindowsByHwnd.Values)
+                    b.LayoutAndRender(animateDock: false, isLiveFrame: !committed);
+                if (committed)
+                    Settings.Save();
+            };
             WindowsByHwnd[bar.Hwnd] = bar;
             int hrHostBackdrop = CompositionInterop.EnableHostBackdropBrush(bar.Hwnd);
             Log(Path.Combine(AppContext.BaseDirectory, "glassbar.log"), $"Monitor {monitor.DeviceName} ({monitor.RefreshRateHz}Hz, pacer {targetHz}Hz): DWMWA_USE_HOSTBACKDROPBRUSH hr=0x{hrHostBackdrop:X8}");
@@ -497,6 +509,103 @@ internal static class Program
 
         RefreshDockAppsOnAllBars();
         PushWidgetSnapshots();
+        SyncStartGifTimer();
+    }
+
+    private static void SyncStartGifTimer()
+    {
+        if (_messageHwnd == 0 || _d2d is null) return;
+        var media = _d2d.GetOrLoadStartMedia(Settings.StartButtonImagePath);
+        bool needTimer = media is { IsAnimated: true };
+        if (needTimer && !_startGifTimerRunning)
+        {
+            _lastStartGifFrame = -1;
+            HostWin32.SetTimer(_messageHwnd, StartGifTimerId, 25, 0);
+            _startGifTimerRunning = true;
+        }
+        else if (!needTimer && _startGifTimerRunning)
+        {
+            HostWin32.KillTimer(_messageHwnd, StartGifTimerId);
+            _startGifTimerRunning = false;
+            _lastStartGifFrame = -1;
+        }
+    }
+
+    private static void ShowStartButtonContextMenu(GlassBarWindow sourceBar, int anchorX, int anchorY)
+    {
+        if (_compositor is null || _d2d is null || _sharedGlassBrush is null)
+            return;
+
+        CloseActivePopup();
+
+        bool hasCustomMedia = !string.IsNullOrWhiteSpace(Settings.StartButtonImagePath);
+        float curW = Settings.StartButtonWidth;
+
+        var widthSubItems = new List<GlassMenuEntry>
+        {
+            new("Carré (Auto)", IsChecked: curW < 40f, OnClick: () => ApplyStartWidth(0f)),
+            new("Moyen (76 px)", IsChecked: curW >= 66f && curW < 96f, OnClick: () => ApplyStartWidth(76f)),
+            new("Large (112 px)", IsChecked: curW >= 96f && curW < 138f, OnClick: () => ApplyStartWidth(112f)),
+            new("Bannière (156 px)", IsChecked: curW >= 138f, OnClick: () => ApplyStartWidth(156f))
+        };
+
+        var items = new List<GlassMenuEntry>
+        {
+            new("Changer l’image / GIF…", Icon: GlassMenuIcon.Image, OnClick: () =>
+            {
+                string? picked = HostWin32.BrowseForImageOrGif(sourceBar.Hwnd);
+                if (!string.IsNullOrWhiteSpace(picked))
+                {
+                    Settings.StartButtonImagePath = picked;
+                    Settings.Save();
+                    SyncStartGifTimer();
+                    foreach (var b in WindowsByHwnd.Values)
+                        b.RedrawForStartMediaChange();
+                }
+            }),
+            new("Remplir", IsChecked: Settings.StartButtonImageFill, OnClick: () =>
+            {
+                Settings.StartButtonImageFill = true;
+                Settings.Save();
+                foreach (var b in WindowsByHwnd.Values)
+                    b.RedrawForStartMediaChange();
+            }),
+            new("Image entière", IsChecked: !Settings.StartButtonImageFill, OnClick: () =>
+            {
+                Settings.StartButtonImageFill = false;
+                Settings.Save();
+                foreach (var b in WindowsByHwnd.Values)
+                    b.RedrawForStartMediaChange();
+            }),
+            new(string.Empty, IsSeparator: true),
+            new("Largeur du bouton", Icon: GlassMenuIcon.Size, HasSubmenu: true, SubItems: widthSubItems)
+        };
+
+        if (hasCustomMedia)
+        {
+            items.Add(new(string.Empty, IsSeparator: true));
+            items.Add(new("Réinitialiser le logo", IsDanger: true, OnClick: () =>
+            {
+                Settings.StartButtonImagePath = null;
+                Settings.Save();
+                SyncStartGifTimer();
+                foreach (var b in WindowsByHwnd.Values)
+                    b.RedrawForStartMediaChange();
+            }));
+        }
+
+        _activePopup = GlassPopupWindow.ShowMenu(
+            WindowClassName, sourceBar.Monitor, anchorX, anchorY,
+            _compositor, _d2d, _sharedGlassBrush, _activeTheme,
+            items, onClosed: () => _activePopup = null);
+    }
+
+    private static void ApplyStartWidth(float widthDip)
+    {
+        Settings.StartButtonWidth = widthDip;
+        Settings.Save();
+        foreach (var b in WindowsByHwnd.Values)
+            b.RedrawForStartMediaChange();
     }
 
     private static string GetWindowIdentityKey(TrackedWindow win)
@@ -2079,6 +2188,24 @@ internal static class Program
                         _ = _weatherProvider.RefreshAsync();
                     return 0;
 
+                case HostWin32.WM_TIMER when (nuint)wParam == StartGifTimerId:
+                    var gifMedia = _d2d?.GetOrLoadStartMedia(Settings.StartButtonImagePath);
+                    if (gifMedia is { IsAnimated: true })
+                    {
+                        int frameIdx = gifMedia.GetFrameIndexAt(Stopwatch.GetTimestamp());
+                        if (frameIdx != _lastStartGifFrame)
+                        {
+                            _lastStartGifFrame = frameIdx;
+                            foreach (var bar in WindowsByHwnd.Values)
+                                bar.RedrawStartGifTick();
+                        }
+                    }
+                    else
+                    {
+                        SyncStartGifTimer();
+                    }
+                    return 0;
+
                 case HostWin32.WM_APP_MEDIA_CHANGED:
                 case HostWin32.WM_APP_CALENDAR_CHANGED:
                     PushWidgetSnapshots();
@@ -2162,6 +2289,11 @@ internal static class Program
             HostWin32.KillTimer(_messageHwnd, WidgetTimerId);
             HostWin32.KillTimer(_messageHwnd, CalendarTimerId);
             HostWin32.KillTimer(_messageHwnd, WeatherTimerId);
+            if (_startGifTimerRunning)
+            {
+                HostWin32.KillTimer(_messageHwnd, StartGifTimerId);
+                _startGifTimerRunning = false;
+            }
             HostWin32.UnregisterHotKey(_messageHwnd, ExitHotKeyId);
             HostWin32.UnregisterHotKey(_messageHwnd, RestoreHotKeyId);
             HostWin32.DestroyWindow(_messageHwnd);

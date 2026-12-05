@@ -34,6 +34,64 @@ public sealed record CapturedWindowFrame(
     public void Dispose() => Bitmap.Dispose();
 }
 
+public readonly record struct AnimatedMediaFrame(ID2D1Bitmap1 Bitmap, int DelayMs);
+
+/// <summary>
+/// GPU-resident static image or multi-frame animated GIF decoded once via WIC and
+/// pre-composited into ID2D1Bitmap1 frames for zero-allocation multi-monitor playback.
+/// </summary>
+public sealed class LoadedMediaAsset : IDisposable
+{
+    public string CacheKey { get; }
+    public IReadOnlyList<AnimatedMediaFrame> Frames { get; }
+    public int Width { get; }
+    public int Height { get; }
+    public int TotalDurationMs { get; }
+    public bool IsAnimated => Frames.Count > 1;
+
+    private readonly long _createdTicks;
+    private bool _disposed;
+
+    public LoadedMediaAsset(string cacheKey, List<AnimatedMediaFrame> frames, int width, int height)
+    {
+        CacheKey = cacheKey;
+        Frames = frames;
+        Width = width;
+        Height = height;
+        int total = 0;
+        for (int i = 0; i < frames.Count; i++)
+            total += Math.Max(20, frames[i].DelayMs);
+        TotalDurationMs = Math.Max(20, total);
+        _createdTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+    }
+
+    public int GetFrameIndexAt(long nowTicks)
+    {
+        if (Frames.Count <= 1) return 0;
+        double elapsedMs = (nowTicks - _createdTicks) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+        if (elapsedMs < 0) elapsedMs = 0;
+        int pos = (int)(elapsedMs % TotalDurationMs);
+        int acc = 0;
+        for (int i = 0; i < Frames.Count; i++)
+        {
+            acc += Math.Max(20, Frames[i].DelayMs);
+            if (pos < acc)
+                return i;
+        }
+        return Frames.Count - 1;
+    }
+
+    public ID2D1Bitmap1 GetFrameBitmapAt(long nowTicks) => Frames[GetFrameIndexAt(nowTicks)].Bitmap;
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        for (int i = 0; i < Frames.Count; i++)
+            Frames[i].Bitmap.Dispose();
+    }
+}
+
 public sealed class Direct2DContext : IDisposable
 {
     public ID3D11Device D3DDevice { get; }
@@ -46,6 +104,7 @@ public sealed class Direct2DContext : IDisposable
     private readonly ID2D1DeviceContext _offscreenDc;
     private readonly Dictionary<nint, IconTileAnalysis> _iconAnalysisCache = [];
     private readonly Dictionary<string, ID2D1Bitmap1> _bakedTileCache = new(StringComparer.OrdinalIgnoreCase);
+    private LoadedMediaAsset? _cachedStartMedia;
     private bool _disposed;
 
     public Direct2DContext(Compositor compositor)
@@ -536,6 +595,217 @@ public sealed class Direct2DContext : IDisposable
         }
     }
 
+    /// <summary>
+    /// Loads a static image (PNG, JPG, WebP, BMP) or multi-frame animated GIF from disk into
+    /// GPU-resident ID2D1Bitmap1 frames with full GIF canvas composition and per-frame timing.
+    /// Cached by file path + last write timestamp so all monitors share a single GPU asset.
+    /// </summary>
+    public LoadedMediaAsset? GetOrLoadStartMedia(string? filePath)
+    {
+        if (_disposed || string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
+        {
+            _cachedStartMedia?.Dispose();
+            _cachedStartMedia = null;
+            return null;
+        }
+
+        string cacheKey;
+        try
+        {
+            var info = new FileInfo(filePath);
+            cacheKey = $"{filePath}|{info.LastWriteTimeUtc.Ticks}|{info.Length}";
+        }
+        catch
+        {
+            return null;
+        }
+
+        if (_cachedStartMedia is not null && string.Equals(_cachedStartMedia.CacheKey, cacheKey, StringComparison.OrdinalIgnoreCase))
+            return _cachedStartMedia;
+
+        _cachedStartMedia?.Dispose();
+        _cachedStartMedia = null;
+
+        try
+        {
+            byte[] bytes = File.ReadAllBytes(filePath);
+            if (bytes.Length == 0) return null;
+
+            using IWICStream wicStream = WicFactory.CreateStream(bytes);
+            using IWICBitmapDecoder decoder = WicFactory.CreateDecoderFromStream(wicStream, DecodeOptions.CacheOnLoad);
+            int totalFrames = Math.Clamp((int)decoder.FrameCount, 1, 120);
+
+            using IWICBitmapFrameDecode firstFrame = decoder.GetFrame(0);
+            int canvasW = (int)firstFrame.Size.Width;
+            int canvasH = (int)firstFrame.Size.Height;
+
+            if (totalFrames > 1)
+            {
+                try
+                {
+                    using var decMeta = decoder.MetadataQueryReader;
+                    if (TryReadMetadataInt(decMeta, "/logscrdesc/Width", out int lw) && lw > 0) canvasW = lw;
+                    if (TryReadMetadataInt(decMeta, "/logscrdesc/Height", out int lh) && lh > 0) canvasH = lh;
+                }
+                catch { }
+            }
+
+            if (canvasW <= 0 || canvasH <= 0) return null;
+
+            // Cap GPU texture resolution sensibly for dock button display (Retina-crisp up to 256px tall)
+            float scale = 1f;
+            if (canvasH > 256 || canvasW > 512)
+                scale = MathF.Min(256f / canvasH, 512f / canvasW);
+            int outW = Math.Max(1, (int)MathF.Round(canvasW * scale));
+            int outH = Math.Max(1, (int)MathF.Round(canvasH * scale));
+
+            var bmpProps = new BitmapProperties1(
+                new Vortice.DCommon.PixelFormat(Format.B8G8R8A8_UNorm, Vortice.DCommon.AlphaMode.Premultiplied),
+                96f, 96f, BitmapOptions.Target);
+
+            var frames = new List<AnimatedMediaFrame>(totalFrames);
+
+            if (totalFrames == 1)
+            {
+                using IWICFormatConverter conv = WicFactory.CreateFormatConverter();
+                conv.Initialize(firstFrame, PixelFormat.Format32bppPBGRA, BitmapDitherType.None, null, 0.0, BitmapPaletteType.Custom);
+                using ID2D1Bitmap srcBmp = _offscreenDc.CreateBitmapFromWicBitmap(conv);
+
+                ID2D1Bitmap1 target = _offscreenDc.CreateBitmap(new SizeI(outW, outH), IntPtr.Zero, 0, bmpProps);
+                _offscreenDc.Target = target;
+                _offscreenDc.BeginDraw();
+                try
+                {
+                    _offscreenDc.Transform = Matrix3x2.Identity;
+                    _offscreenDc.Clear(new Color4(0f, 0f, 0f, 0f));
+                    _offscreenDc.DrawBitmap(srcBmp, new Vortice.RawRectF(0f, 0f, outW, outH), 1f, Vortice.Direct2D1.InterpolationMode.HighQualityCubic, null, null);
+                }
+                finally
+                {
+                    _offscreenDc.EndDraw();
+                    _offscreenDc.Target = null;
+                }
+
+                frames.Add(new AnimatedMediaFrame(target, 1000));
+            }
+            else
+            {
+                // Multi-frame GIF composition respecting frame rects & disposal modes (Keep / Clear / RestorePrevious)
+                using ID2D1Bitmap1 runningCanvas = _offscreenDc.CreateBitmap(new SizeI(outW, outH), IntPtr.Zero, 0, bmpProps);
+                using ID2D1Bitmap1 savedCanvas = _offscreenDc.CreateBitmap(new SizeI(outW, outH), IntPtr.Zero, 0, bmpProps);
+
+                _offscreenDc.Target = runningCanvas;
+                _offscreenDc.BeginDraw();
+                _offscreenDc.Clear(new Color4(0f, 0f, 0f, 0f));
+                _offscreenDc.EndDraw();
+                _offscreenDc.Target = null;
+
+                for (int i = 0; i < totalFrames; i++)
+                {
+                    using IWICBitmapFrameDecode frame = decoder.GetFrame((uint)i);
+                    int fLeft = 0, fTop = 0;
+                    int fW = (int)frame.Size.Width;
+                    int fH = (int)frame.Size.Height;
+                    int delayMs = 80;
+                    int disposal = 0;
+
+                    try
+                    {
+                        using var fMeta = frame.MetadataQueryReader;
+                        if (TryReadMetadataInt(fMeta, "/imgdesc/Left", out int l)) fLeft = l;
+                        if (TryReadMetadataInt(fMeta, "/imgdesc/Top", out int t)) fTop = t;
+                        if (TryReadMetadataInt(fMeta, "/imgdesc/Width", out int fw) && fw > 0) fW = fw;
+                        if (TryReadMetadataInt(fMeta, "/imgdesc/Height", out int fh) && fh > 0) fH = fh;
+                        if (TryReadMetadataInt(fMeta, "/grctlext/Delay", out int d))
+                            delayMs = d <= 1 ? 80 : Math.Clamp(d * 10, 20, 2000);
+                        if (TryReadMetadataInt(fMeta, "/grctlext/Disposal", out int disp))
+                            disposal = disp;
+                    }
+                    catch { }
+
+                    if (disposal == 3)
+                    {
+                        // Save canvas before drawing so we can restore afterwards
+                        savedCanvas.CopyFromBitmap(runningCanvas);
+                    }
+
+                    using IWICFormatConverter conv = WicFactory.CreateFormatConverter();
+                    conv.Initialize(frame, PixelFormat.Format32bppPBGRA, BitmapDitherType.None, null, 0.0, BitmapPaletteType.Custom);
+                    using ID2D1Bitmap srcBmp = _offscreenDc.CreateBitmapFromWicBitmap(conv);
+
+                    float dl = fLeft * scale;
+                    float dt = fTop * scale;
+                    float dr = (fLeft + fW) * scale;
+                    float db = (fTop + fH) * scale;
+
+                    _offscreenDc.Target = runningCanvas;
+                    _offscreenDc.BeginDraw();
+                    try
+                    {
+                        _offscreenDc.Transform = Matrix3x2.Identity;
+                        _offscreenDc.DrawBitmap(srcBmp, new Vortice.RawRectF(dl, dt, dr, db), 1f, Vortice.Direct2D1.InterpolationMode.HighQualityCubic, null, null);
+                    }
+                    finally
+                    {
+                        _offscreenDc.EndDraw();
+                        _offscreenDc.Target = null;
+                    }
+
+                    // Snapshot composed frame into its own GPU bitmap
+                    ID2D1Bitmap1 composed = _offscreenDc.CreateBitmap(new SizeI(outW, outH), IntPtr.Zero, 0, bmpProps);
+                    composed.CopyFromBitmap(runningCanvas);
+                    frames.Add(new AnimatedMediaFrame(composed, delayMs));
+
+                    // Apply GIF disposal mode for the next frame
+                    if (disposal == 2)
+                    {
+                        _offscreenDc.Target = runningCanvas;
+                        _offscreenDc.BeginDraw();
+                        try
+                        {
+                            _offscreenDc.PushAxisAlignedClip(new Vortice.RawRectF(dl, dt, dr, db), AntialiasMode.Aliased);
+                            _offscreenDc.Clear(new Color4(0f, 0f, 0f, 0f));
+                            _offscreenDc.PopAxisAlignedClip();
+                        }
+                        finally
+                        {
+                            _offscreenDc.EndDraw();
+                            _offscreenDc.Target = null;
+                        }
+                    }
+                    else if (disposal == 3)
+                    {
+                        runningCanvas.CopyFromBitmap(savedCanvas);
+                    }
+                }
+            }
+
+            if (frames.Count == 0) return null;
+            _cachedStartMedia = new LoadedMediaAsset(cacheKey, frames, outW, outH);
+            return _cachedStartMedia;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static bool TryReadMetadataInt(IWICMetadataQueryReader reader, string query, out int value)
+    {
+        value = 0;
+        try
+        {
+            object? obj = reader.GetMetadataByName(query);
+            if (obj is null) return false;
+            value = Convert.ToInt32(obj);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     public static Windows.UI.Color ToWinColor(GlassBar.Core.DesignSystem.RgbaColor c) =>
         Windows.UI.Color.FromArgb(c.A, c.R, c.G, c.B);
 
@@ -544,6 +814,8 @@ public sealed class Direct2DContext : IDisposable
         if (_disposed) return;
         _disposed = true;
 
+        _cachedStartMedia?.Dispose();
+        _cachedStartMedia = null;
         ClearBakedTileCache();
         _offscreenDc.Dispose();
         GraphicsDevice.Dispose();

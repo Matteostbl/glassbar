@@ -39,7 +39,8 @@ internal enum GlassMenuIcon
     Style,
     Size,
     Position,
-    Animations
+    Animations,
+    Image
 }
 
 internal sealed record GlassMenuEntry(
@@ -610,6 +611,18 @@ internal sealed class GlassPopupWindow : IDisposable
                 dc.DrawEllipse(new Ellipse(new Vector2(cx, cy), 5.2f, 5.2f), b, 1.3f);
                 dc.DrawLine(new Vector2(cx - 2.6f, cy), new Vector2(cx + 2.6f, cy), b, 1.3f);
                 dc.DrawLine(new Vector2(cx, cy - 2.6f), new Vector2(cx, cy + 2.6f), b, 1.3f);
+                break;
+
+            case GlassMenuIcon.Image: // Picture frame + mountain + tiny '+' (matching screenshot!)
+                dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(cx - 5.6f, cy - 4.4f, 10.6f, 9.2f), 1.6f, 1.6f), b, 1.25f);
+                dc.DrawLine(new Vector2(cx - 4.4f, cy + 3.6f), new Vector2(cx - 1.4f, cy + 0.4f), b, 1.2f);
+                dc.DrawLine(new Vector2(cx - 1.4f, cy + 0.4f), new Vector2(cx + 0.8f, cy + 2.4f), b, 1.2f);
+                dc.DrawLine(new Vector2(cx + 0.8f, cy + 2.4f), new Vector2(cx + 2.6f, cy + 0.8f), b, 1.2f);
+                dc.DrawLine(new Vector2(cx + 2.6f, cy + 0.8f), new Vector2(cx + 4.4f, cy + 3.4f), b, 1.2f);
+                dc.FillEllipse(new Ellipse(new Vector2(cx - 2.4f, cy - 1.8f), 1.1f, 1.1f), b);
+                // Small '+' at top-right corner
+                dc.DrawLine(new Vector2(cx + 3.4f, cy - 5.2f), new Vector2(cx + 6.4f, cy - 5.2f), b, 1.25f);
+                dc.DrawLine(new Vector2(cx + 4.9f, cy - 6.7f), new Vector2(cx + 4.9f, cy - 3.7f), b, 1.25f);
                 break;
 
             default:

@@ -30,6 +30,11 @@ public sealed class GlassBarSettings
     public float IconSize { get; set; } = 32.0f;           // 22..42
     public float HoverScale { get; set; } = 1.42f;         // 1.10..1.65
 
+    // Start button customization (width + custom static image or animated GIF)
+    public float StartButtonWidth { get; set; } = 0f;      // 0 = auto square, or 40..180 DIP
+    public string? StartButtonImagePath { get; set; }
+    public bool StartButtonImageFill { get; set; } = true; // true = Remplir (cover), false = Image entière (contain)
+
     // Modular widgets
     public bool ShowClockWidget { get; set; } = true;
     public bool ShowMusicWidget { get; set; } = true;
@@ -83,6 +88,8 @@ public sealed class GlassBarSettings
         CornerRadius = Math.Clamp(CornerRadius, 10f, 34f);
         IconSize = Math.Clamp(IconSize, 22f, 42f);
         HoverScale = Math.Clamp(HoverScale, 1.05f, 1.65f);
+        if (StartButtonWidth > 0f)
+            StartButtonWidth = Math.Clamp(StartButtonWidth, 40f, 180f);
         NormalizeSectionOrder();
     }
 

@@ -6,6 +6,7 @@ internal static class HostWin32
 {
     public const uint WM_DESTROY = 0x0002;
     public const uint WM_ACTIVATE = 0x0006;
+    public const uint WM_SETCURSOR = 0x0020;
     public const uint WM_MOUSEACTIVATE = 0x0021;
     public const uint WM_DISPLAYCHANGE = 0x007E;
     public const uint WM_KEYDOWN = 0x0100;
@@ -52,6 +53,7 @@ internal static class HostWin32
     public const uint TPM_RIGHTBUTTON = 0x0002;
 
     public const int IDC_ARROW = 32512;
+    public const int IDC_SIZEWE = 32644;
 
     public delegate nint WndProcDelegate(nint hWnd, uint msg, nint wParam, nint lParam);
 
@@ -152,6 +154,76 @@ internal static class HostWin32
 
     [DllImport("user32.dll")]
     public static extern nint LoadCursorW(nint hInstance, nint lpCursorName);
+
+    [DllImport("user32.dll")]
+    public static extern nint SetCursor(nint hCursor);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct OPENFILENAMEW
+    {
+        public int lStructSize;
+        public nint hwndOwner;
+        public nint hInstance;
+        public string? lpstrFilter;
+        public nint lpstrCustomFilter;
+        public int nMaxCustFilter;
+        public int nFilterIndex;
+        public nint lpstrFile;
+        public int nMaxFile;
+        public nint lpstrFileTitle;
+        public int nMaxFileTitle;
+        public string? lpstrInitialDir;
+        public string? lpstrTitle;
+        public int Flags;
+        public short nFileOffset;
+        public short nFileExtension;
+        public string? lpstrDefExt;
+        public nint lCustData;
+        public nint lpfnHook;
+        public string? lpTemplateName;
+        public nint pvReserved;
+        public int dwReserved;
+        public int FlagsEx;
+    }
+
+    [DllImport("comdlg32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool GetOpenFileNameW(ref OPENFILENAMEW lpofn);
+
+    public static string? BrowseForImageOrGif(nint ownerHwnd)
+    {
+        const int maxChars = 1024;
+        nint fileBuf = Marshal.AllocHGlobal(maxChars * 2);
+        try
+        {
+            Marshal.WriteInt16(fileBuf, 0);
+            var ofn = new OPENFILENAMEW
+            {
+                lStructSize = Marshal.SizeOf<OPENFILENAMEW>(),
+                hwndOwner = ownerHwnd,
+                lpstrFilter = "Images & GIF (*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif)\0*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif\0Tous les fichiers (*.*)\0*.*\0\0",
+                nFilterIndex = 1,
+                lpstrFile = fileBuf,
+                nMaxFile = maxChars,
+                lpstrTitle = "Choisir une image ou un GIF pour le bouton Démarrer",
+                Flags = 0x00080000 | 0x00001000 | 0x00000800 | 0x00000008 // OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR
+            };
+
+            if (GetOpenFileNameW(ref ofn))
+            {
+                string? path = Marshal.PtrToStringUni(fileBuf);
+                return string.IsNullOrWhiteSpace(path) ? null : path;
+            }
+            return null;
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(fileBuf);
+        }
+    }
 
     [DllImport("user32.dll")]
     public static extern bool RegisterHotKey(nint hWnd, int id, uint fsModifiers, uint vk);

@@ -121,6 +121,8 @@ internal sealed class GlassBarWindow : IDisposable
     public bool IsAnimating => _magnifyTimerActive;
     public Action? OnAnimationStarted { get; set; }
     public Action<nint>? OnActivateOrToggleWindow { get; set; }
+    public Action<GlassBarWindow, int, int>? OnShowStartContextMenu { get; set; }
+    public Action<float, bool>? OnStartButtonWidthChanged { get; set; }
 
     /// <summary>
     /// Returns the exact physical screen coordinates (center X, dock top entry Y, tile width px)
@@ -168,14 +170,16 @@ internal sealed class GlassBarWindow : IDisposable
     private readonly List<(string SectionId, RectangleF Rect)> _sectionBounds = [];
     private string? _hoveredZoneId;
 
-    // Live drag-and-drop state for apps & navbar sections
-    private enum DragMode { None, App, Section }
+    // Live drag-and-drop state for apps, navbar sections, and Start button live edge resize
+    private enum DragMode { None, App, Section, StartResize }
     private DragMode _pressMode = DragMode.None;
     private bool _isDragging;
     private int _dragAppIndex = -1;
     private string? _dragSectionId;
     private float _pressStartClientXDip;
     private float _dragCursorClientXDip;
+    private float _resizeStartWidthDip;
+    private bool _hoverStartResizeEdge;
 
     // Layout rects (dock-local DIPs)
     private RectangleF _startRect;
@@ -678,7 +682,9 @@ internal sealed class GlassBarWindow : IDisposable
 
         bool isNarrow = _barWidthDip < 1200f || _monitor.IsPortrait;
 
-        float startW = tileH;
+        float startW = _settings.StartButtonWidth >= 40f
+            ? Math.Clamp(_settings.StartButtonWidth, 40f, 180f)
+            : tileH;
         float musicW = compact ? 204f : 236f;
         float calendarW = compact ? 168f : 192f;
         float circleBtnSize = tileH; // Unified height & concentric squircle radius with Start / Agenda / Clock
@@ -1563,26 +1569,122 @@ internal sealed class GlassBarWindow : IDisposable
         dc.DrawRoundedRectangle(new RoundedRectangle(insetRect, radius, radius), rimBrush, 0.78f);
     }
 
+    public void RedrawForStartMediaChange()
+    {
+        if (_disposed) return;
+        InvalidateWidgetClusterCache();
+        LayoutAndRender(animateDock: false);
+    }
+
+    public void RedrawStartGifTick()
+    {
+        if (_disposed || _hiddenForFullscreen) return;
+        InvalidateWidgetClusterCache();
+        RedrawDock(isLiveFrame: false);
+    }
+
     private void DrawStartTile(ID2D1DeviceContext dc, RectangleF r, float radius, bool dark, Color4 primary, Color4 accent)
     {
-        bool hovered = _hoveredZoneId == "start";
+        bool hovered = _hoveredZoneId == "start" && !_hoverStartResizeEdge;
+        LoadedMediaAsset? media = _d2d.GetOrLoadStartMedia(_settings.StartButtonImagePath);
+
         DrawGlassTile(dc, r, radius, dark, hovered, emphasize: true);
 
-        float glyphSize = r.Width * 0.42f;
-        float gap = 2.6f;
-        float pane = (glyphSize - gap) * 0.5f;
-        float gx = r.X + (r.Width - glyphSize) * 0.5f;
-        float gy = r.Y + (r.Height - glyphSize) * 0.5f;
+        if (media is not null)
+        {
+            ID2D1Bitmap1 bmp = media.GetFrameBitmapAt(Stopwatch.GetTimestamp());
+            float bw = MathF.Max(1f, media.Width);
+            float bh = MathF.Max(1f, media.Height);
 
-        Color4 topPane = hovered ? accent : primary;
-        Color4 botPane = hovered ? accent : new Color4(primary.R, primary.G, primary.B, primary.A * 0.80f);
+            using var clipGeo = _d2d.D2DFactory.CreateRoundedRectangleGeometry(new RoundedRectangle(r, radius, radius));
+            var clipParams = new LayerParameters1
+            {
+                ContentBounds = new Vortice.RawRectF(r.X, r.Y, r.Right, r.Bottom),
+                GeometricMask = clipGeo,
+                MaskAntialiasMode = AntialiasMode.PerPrimitive,
+                MaskTransform = Matrix3x2.Identity,
+                Opacity = 1f,
+                LayerOptions = LayerOptions1.None
+            };
+            dc.PushLayer(clipParams, null!);
+            try
+            {
+                if (_settings.StartButtonImageFill)
+                {
+                    // Cover-crop ("Remplir"): fills the entire Start pill cleanly with zero distortion
+                    float scale = MathF.Max(r.Width / bw, r.Height / bh);
+                    float drawW = bw * scale;
+                    float drawH = bh * scale;
+                    float dx = r.X + (r.Width - drawW) * 0.5f;
+                    float dy = r.Y + (r.Height - drawH) * 0.5f;
+                    dc.DrawBitmap(
+                        bmp,
+                        new Vortice.RawRectF(dx, dy, dx + drawW, dy + drawH),
+                        hovered ? 1.0f : 0.96f,
+                        InterpolationMode.HighQualityCubic,
+                        null,
+                        null);
+                }
+                else
+                {
+                    // Aspect-fit ("Image entière"): shows the full image/GIF without cropping
+                    float pad = 3.5f;
+                    float availW = MathF.Max(8f, r.Width - pad * 2f);
+                    float availH = MathF.Max(8f, r.Height - pad * 2f);
+                    float scale = MathF.Min(availW / bw, availH / bh);
+                    float drawW = bw * scale;
+                    float drawH = bh * scale;
+                    float dx = r.X + (r.Width - drawW) * 0.5f;
+                    float dy = r.Y + (r.Height - drawH) * 0.5f;
+                    dc.DrawBitmap(
+                        bmp,
+                        new Vortice.RawRectF(dx, dy, dx + drawW, dy + drawH),
+                        1.0f,
+                        InterpolationMode.HighQualityCubic,
+                        null,
+                        null);
+                }
+            }
+            finally
+            {
+                dc.PopLayer();
+            }
 
-        using var bTop = dc.CreateSolidColorBrush(topPane);
-        using var bBot = dc.CreateSolidColorBrush(botPane);
-        dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(gx, gy, pane, pane), 2.2f, 2.2f), bTop);
-        dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(gx + pane + gap, gy, pane, pane), 2.2f, 2.2f), bTop);
-        dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(gx, gy + pane + gap, pane, pane), 2.2f, 2.2f), bBot);
-        dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(gx + pane + gap, gy + pane + gap, pane, pane), 2.2f, 2.2f), bBot);
+            // Delicate specular glass rim on top of custom image/GIF
+            using var rim = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, hovered ? 0.30f : 0.16f) : new Color4(1f, 1f, 1f, hovered ? 0.65f : 0.42f));
+            var inset = new RectangleF(r.X + 0.45f, r.Y + 0.45f, r.Width - 0.9f, r.Height - 0.9f);
+            dc.DrawRoundedRectangle(new RoundedRectangle(inset, radius, radius), rim, 0.8f);
+        }
+        else
+        {
+            float glyphSize = MathF.Min(r.Width, r.Height) * 0.42f;
+            float gap = 2.6f;
+            float pane = (glyphSize - gap) * 0.5f;
+            float gx = r.X + (r.Width - glyphSize) * 0.5f;
+            float gy = r.Y + (r.Height - glyphSize) * 0.5f;
+
+            Color4 topPane = hovered ? accent : primary;
+            Color4 botPane = hovered ? accent : new Color4(primary.R, primary.G, primary.B, primary.A * 0.80f);
+
+            using var bTop = dc.CreateSolidColorBrush(topPane);
+            using var bBot = dc.CreateSolidColorBrush(botPane);
+            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(gx, gy, pane, pane), 2.2f, 2.2f), bTop);
+            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(gx + pane + gap, gy, pane, pane), 2.2f, 2.2f), bTop);
+            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(gx, gy + pane + gap, pane, pane), 2.2f, 2.2f), bBot);
+            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(gx + pane + gap, gy + pane + gap, pane, pane), 2.2f, 2.2f), bBot);
+        }
+
+        // Sleek vertical resize indicator right on the right border when hovering/dragging to resize width
+        if (_hoverStartResizeEdge || _pressMode == DragMode.StartResize)
+        {
+            float handleX = r.Right + 2.2f;
+            float handleH = MathF.Min(20f, r.Height * 0.44f);
+            float handleY = r.Y + (r.Height - handleH) * 0.5f;
+            using var handleBrush = dc.CreateSolidColorBrush(dark
+                ? new Color4(1f, 1f, 1f, _pressMode == DragMode.StartResize ? 0.88f : 0.58f)
+                : new Color4(0.10f, 0.12f, 0.16f, _pressMode == DragMode.StartResize ? 0.78f : 0.48f));
+            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(handleX - 1.2f, handleY, 2.4f, handleH), 1.2f, 1.2f), handleBrush);
+        }
     }
 
     private static void DrawMacOsRunningDot(ID2D1DeviceContext dc, RectangleF r, DockAppItem app, bool dark, Color4 primary, Color4 accent, float opacity = 1f)
@@ -2299,6 +2401,14 @@ internal sealed class GlassBarWindow : IDisposable
             case HostWin32.WM_MOUSEACTIVATE:
                 return HostWin32.MA_NOACTIVATE;
 
+            case HostWin32.WM_SETCURSOR:
+                if (_hoverStartResizeEdge || _pressMode == DragMode.StartResize)
+                {
+                    HostWin32.SetCursor(HostWin32.LoadCursorW(0, HostWin32.IDC_SIZEWE));
+                    return 1;
+                }
+                break;
+
             case HostWin32.WM_TIMER when (nuint)wParam == HitTestTimerId:
                 UpdateClickThroughFromCursor();
                 return 0;
@@ -2445,15 +2555,19 @@ internal sealed class GlassBarWindow : IDisposable
         if (_settings.EnableAnimations && _appSlots.Count > 0)
             EnsureMagnifyTimerRunning();
 
+        bool overResize = IsOverStartResizeEdge(xDip, yDip);
+        bool resizeChanged = overResize != _hoverStartResizeEdge;
+        _hoverStartResizeEdge = overResize;
+
         string? hitId = FindZoneAtClientDip(xDip, yDip)?.Id;
-        if (hitId != _hoveredZoneId)
+        if (hitId != _hoveredZoneId || resizeChanged)
         {
             bool wasApp = _hoveredZoneId is not null && _hoveredZoneId.StartsWith("app_", StringComparison.Ordinal);
             bool isApp = hitId is not null && hitId.StartsWith("app_", StringComparison.Ordinal);
             _hoveredZoneId = hitId;
 
             // Avoid redundant synchronous dock redraws while sweeping across app icons at 1000Hz mouse polling
-            if (!wasApp || !isApp)
+            if (!wasApp || !isApp || resizeChanged)
             {
                 InvalidateWidgetClusterCache();
                 RedrawDock();
@@ -2461,6 +2575,15 @@ internal sealed class GlassBarWindow : IDisposable
             if (!_magnifyTimerActive)
                 RedrawMagnifiedIconsOverlay();
         }
+    }
+
+    private bool IsOverStartResizeEdge(float clientXDip, float clientYDip)
+    {
+        if (_startRect.Width <= 0f) return false;
+        float localX = clientXDip - _dockCapsule.X;
+        float localY = clientYDip - _dockCapsule.Y;
+        return MathF.Abs(localX - _startRect.Right) <= 6.5f &&
+               localY >= _startRect.Y && localY <= _startRect.Bottom;
     }
 
     private void ClearHover()
@@ -2471,11 +2594,14 @@ internal sealed class GlassBarWindow : IDisposable
         if (_settings.EnableAnimations && _appSlots.Count > 0)
             EnsureMagnifyTimerRunning();
 
-        if (_hoveredZoneId is not null)
+        bool hadResizeHover = _hoverStartResizeEdge;
+        _hoverStartResizeEdge = false;
+
+        if (_hoveredZoneId is not null || hadResizeHover)
         {
-            bool wasApp = _hoveredZoneId.StartsWith("app_", StringComparison.Ordinal);
+            bool wasApp = _hoveredZoneId is not null && _hoveredZoneId.StartsWith("app_", StringComparison.Ordinal);
             _hoveredZoneId = null;
-            if (!wasApp)
+            if (!wasApp || hadResizeHover)
             {
                 InvalidateWidgetClusterCache();
                 RedrawDock();
@@ -2629,6 +2755,21 @@ internal sealed class GlassBarWindow : IDisposable
     {
         float xDip = clientX / _dpiScale;
         float yDip = clientY / _dpiScale;
+
+        // Priority 1: Live horizontal drag-resize on the right edge of the Start button
+        if (IsOverStartResizeEdge(xDip, yDip))
+        {
+            _pressMode = DragMode.StartResize;
+            _pressStartClientXDip = xDip;
+            _dragCursorClientXDip = xDip;
+            _resizeStartWidthDip = _startRect.Width;
+            _isDragging = true;
+            HostWin32.SetCapture(Hwnd);
+            HostWin32.SetCursor(HostWin32.LoadCursorW(0, HostWin32.IDC_SIZEWE));
+            RedrawDock();
+            return;
+        }
+
         HitZone? zone = FindZoneAtClientDip(xDip, yDip);
         if (zone is null)
         {
@@ -2665,6 +2806,15 @@ internal sealed class GlassBarWindow : IDisposable
     {
         float xDip = clientX / _dpiScale;
         _dragCursorClientXDip = xDip;
+
+        if (_pressMode == DragMode.StartResize)
+        {
+            float deltaDip = xDip - _pressStartClientXDip;
+            // Dock is centered so expanding Start shifts its left edge by -delta/2; scale by 1.35 for direct cursor feel
+            float nextW = Math.Clamp(_resizeStartWidthDip + deltaDip * 1.35f, 40f, 180f);
+            OnStartButtonWidthChanged?.Invoke(nextW, false);
+            return;
+        }
 
         float threshold = _pressMode == DragMode.App ? 8f : 12f;
         if (!_isDragging)
@@ -2721,6 +2871,7 @@ internal sealed class GlassBarWindow : IDisposable
     {
         bool hadDrag = _isDragging;
         bool wasSection = _pressMode == DragMode.Section;
+        bool wasStartResize = _pressMode == DragMode.StartResize;
 
         _pressMode = DragMode.None;
         _isDragging = false;
@@ -2730,8 +2881,11 @@ internal sealed class GlassBarWindow : IDisposable
         if (hadDrag)
         {
             HostWin32.ReleaseCapture();
-            if (saveSections && wasSection)
+            if (wasStartResize)
+                OnStartButtonWidthChanged?.Invoke(_settings.StartButtonWidth, true);
+            else if (saveSections && wasSection)
                 _onSectionOrderCommitted();
+            InvalidateWidgetClusterCache();
             RedrawDock();
             RedrawMagnifiedIconsOverlay();
         }
@@ -2822,6 +2976,12 @@ internal sealed class GlassBarWindow : IDisposable
         int anchorX = _winScreenX + clientX;
 
         HitZone? zone = FindZoneAtClientDip(clientX / _dpiScale, clientY / _dpiScale);
+        if (zone is not null && zone.Value.Id == "start")
+        {
+            var (sx, sy) = DockTopAnchorForZone(_startRect);
+            OnShowStartContextMenu?.Invoke(this, sx, sy);
+            return;
+        }
         if (zone is not null && zone.Value.Id == "volume")
         {
             var (vx, vy) = DockTopAnchorForZone(_volumeRect);
