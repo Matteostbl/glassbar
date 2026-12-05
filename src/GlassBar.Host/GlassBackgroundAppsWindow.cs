@@ -99,7 +99,7 @@ internal sealed class GlassBackgroundAppsWindow : IDisposable
         _onClosed = onClosed;
 
         string font = theme.Typography.FontFamily;
-        var dw = _d2d.DWriteFactory;
+        var dw = _d2d;
 
         _tooltipFont = dw.CreateTextFormat(font, FontWeight.Medium, FontStyle.Normal, FontStretch.Normal, 11.6f);
         _tooltipFont.ParagraphAlignment = ParagraphAlignment.Center;

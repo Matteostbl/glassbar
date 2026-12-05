@@ -346,7 +346,7 @@ internal sealed class GlassBarWindow : IDisposable
         CreateTextFormats(GlassTheme theme)
     {
         string font = theme.Typography.FontFamily;
-        var f = _d2d.DWriteFactory;
+        var f = _d2d;
 
         var b11 = f.CreateTextFormat(font, FontWeight.SemiBold, FontStyle.Normal, FontStretch.Normal, 11f);
         b11.WordWrapping = WordWrapping.NoWrap;

@@ -103,7 +103,7 @@ internal sealed class GlassCalendarWindow : IDisposable
                     ?? new CalendarSnapshot(false, 0, null, [], null);
 
         string font = theme.Typography.FontFamily;
-        var dw = _d2d.DWriteFactory;
+        var dw = _d2d;
         _dateHeaderFont = MakeFmt(dw, font, FontWeight.SemiBold, 14.0f);
         _clockSubFont = MakeFmt(dw, font, FontWeight.Normal, 11.4f);
         _monthFont = MakeFmt(dw, font, FontWeight.SemiBold, 13.0f);
@@ -151,7 +151,7 @@ internal sealed class GlassCalendarWindow : IDisposable
         HostWin32.SetForegroundWindow(Hwnd);
     }
 
-    private static IDWriteTextFormat MakeFmt(IDWriteFactory dw, string font, FontWeight w, float size)
+    private static IDWriteTextFormat MakeFmt(Direct2DContext dw, string font, FontWeight w, float size)
     {
         var f = dw.CreateTextFormat(font, w, FontStyle.Normal, FontStretch.Normal, size);
         f.ParagraphAlignment = ParagraphAlignment.Center;

@@ -117,7 +117,7 @@ internal sealed class GlassSettingsWindow : IDisposable
         _dpiScale = monitor.ScaleFactor;
 
         string font = theme.Typography.FontFamily;
-        var dw = _d2d.DWriteFactory;
+        var dw = _d2d;
         _titleFont = MakeFmt(dw, font, FontWeight.Bold, 17f);
         _sectionFont = MakeFmt(dw, font, FontWeight.SemiBold, 11.5f);
         _sidebarFont = MakeFmt(dw, font, FontWeight.Medium, 12.5f);
@@ -161,7 +161,7 @@ internal sealed class GlassSettingsWindow : IDisposable
         HostWin32.SetForegroundWindow(Hwnd);
     }
 
-    private static IDWriteTextFormat MakeFmt(IDWriteFactory dw, string font, FontWeight w, float size)
+    private static IDWriteTextFormat MakeFmt(Direct2DContext dw, string font, FontWeight w, float size)
     {
         var f = dw.CreateTextFormat(font, w, FontStyle.Normal, FontStretch.Normal, size);
         f.ParagraphAlignment = ParagraphAlignment.Center;

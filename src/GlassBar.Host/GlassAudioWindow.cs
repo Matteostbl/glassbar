@@ -110,7 +110,7 @@ internal sealed class GlassAudioWindow : IDisposable
             _sessions = _audioProvider.GetActiveAppSessions();
 
         string font = theme.Typography.FontFamily;
-        var dw = _d2d.DWriteFactory;
+        var dw = _d2d;
         _deviceFont = MakeFmt(dw, font, FontWeight.SemiBold, 12.2f);
         _numFont = MakeFmt(dw, font, FontWeight.SemiBold, 15.5f);
         _rowFont = MakeFmt(dw, font, FontWeight.Medium, 12.0f);
@@ -152,7 +152,7 @@ internal sealed class GlassAudioWindow : IDisposable
         HostWin32.SetForegroundWindow(Hwnd);
     }
 
-    private static IDWriteTextFormat MakeFmt(IDWriteFactory dw, string font, FontWeight w, float size)
+    private static IDWriteTextFormat MakeFmt(Direct2DContext dw, string font, FontWeight w, float size)
     {
         var f = dw.CreateTextFormat(font, w, FontStyle.Normal, FontStretch.Normal, size);
         f.ParagraphAlignment = ParagraphAlignment.Center;

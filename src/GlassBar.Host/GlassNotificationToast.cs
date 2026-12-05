@@ -77,7 +77,7 @@ internal sealed class GlassNotificationToast : IDisposable
         _hasJoin = !string.IsNullOrWhiteSpace(calendarEvent.MeetingUrl);
 
         string font = theme.Typography.FontFamily;
-        var dw = _d2d.DWriteFactory;
+        var dw = _d2d;
         _badgeMonthFont = MakeFmt(dw, font, FontWeight.Bold, 8.8f);
         _badgeDayFont = MakeFmt(dw, font, FontWeight.Bold, 16.5f);
         _eyebrowFont = MakeFmt(dw, font, FontWeight.SemiBold, 10.2f);
@@ -135,7 +135,7 @@ internal sealed class GlassNotificationToast : IDisposable
         HostWin32.SetTimer(Hwnd, AutoCloseTimerId, 1000, 0);
     }
 
-    private static IDWriteTextFormat MakeFmt(IDWriteFactory dw, string font, FontWeight w, float size)
+    private static IDWriteTextFormat MakeFmt(Direct2DContext dw, string font, FontWeight w, float size)
     {
         var f = dw.CreateTextFormat(font, w, FontStyle.Normal, FontStretch.Normal, size);
         f.ParagraphAlignment = ParagraphAlignment.Center;

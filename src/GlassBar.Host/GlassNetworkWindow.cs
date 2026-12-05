@@ -95,7 +95,7 @@ internal sealed class GlassNetworkWindow : IDisposable
         _status = _networkProvider.GetDetailedStatus();
 
         string font = theme.Typography.FontFamily;
-        var dw = _d2d.DWriteFactory;
+        var dw = _d2d;
         _titleFont = MakeFmt(dw, font, FontWeight.SemiBold, 12.2f);
         _mainStatFont = MakeFmt(dw, font, FontWeight.SemiBold, 14.2f);
         _rowFont = MakeFmt(dw, font, FontWeight.Medium, 12.0f);
@@ -140,7 +140,7 @@ internal sealed class GlassNetworkWindow : IDisposable
             StartWifiScanAsync();
     }
 
-    private static IDWriteTextFormat MakeFmt(IDWriteFactory dw, string font, FontWeight w, float size)
+    private static IDWriteTextFormat MakeFmt(Direct2DContext dw, string font, FontWeight w, float size)
     {
         var f = dw.CreateTextFormat(font, w, FontStyle.Normal, FontStretch.Normal, size);
         f.ParagraphAlignment = ParagraphAlignment.Center;

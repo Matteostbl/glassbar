@@ -258,7 +258,13 @@ internal static class Program
                 ShadowBlurRadius = baseTheme.Glass.ShadowBlurRadius,
                 ShadowOffsetY = baseTheme.Glass.ShadowOffsetY
             },
-            Typography = baseTheme.Typography,
+            Typography = new TypographyTokens
+            {
+                FontFamily = string.IsNullOrWhiteSpace(Settings.FontFamily) ? "Outfit" : Settings.FontFamily,
+                PrimaryTextColor = baseTheme.Typography.PrimaryTextColor,
+                SecondaryTextColor = baseTheme.Typography.SecondaryTextColor,
+                AccentColor = baseTheme.Typography.AccentColor
+            },
             Layout = new LayoutTokens
             {
                 CapsuleHeight = Settings.CapsuleHeight,
@@ -1902,6 +1908,19 @@ internal static class Program
             new("Flou intense", IsChecked: Settings.BlurRadius >= 34f, OnClick: () =>
             {
                 Settings.BlurRadius = 38f; Settings.Save(); ApplyLiveAppearanceChange();
+            }),
+            new(string.Empty, IsSeparator: true),
+            new("Typo : Outfit", IsChecked: string.Equals(Settings.FontFamily, "Outfit", StringComparison.OrdinalIgnoreCase), OnClick: () =>
+            {
+                Settings.FontFamily = "Outfit"; Settings.Save(); ApplyLiveAppearanceChange();
+            }),
+            new("Typo : Plus Jakarta Sans", IsChecked: string.Equals(Settings.FontFamily, "Plus Jakarta Sans", StringComparison.OrdinalIgnoreCase), OnClick: () =>
+            {
+                Settings.FontFamily = "Plus Jakarta Sans"; Settings.Save(); ApplyLiveAppearanceChange();
+            }),
+            new("Typo : Segoe UI Variable", IsChecked: Settings.FontFamily.StartsWith("Segoe", StringComparison.OrdinalIgnoreCase), OnClick: () =>
+            {
+                Settings.FontFamily = "Segoe UI Variable Display"; Settings.Save(); ApplyLiveAppearanceChange();
             })
         };
 

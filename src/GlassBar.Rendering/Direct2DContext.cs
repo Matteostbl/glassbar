@@ -102,6 +102,7 @@ public sealed class Direct2DContext : IDisposable
     public CompositionGraphicsDevice GraphicsDevice { get; }
 
     private readonly ID2D1DeviceContext _offscreenDc;
+    private readonly IDWriteFontCollection1? _customFontCollection;
     private readonly Dictionary<nint, IconTileAnalysis> _iconAnalysisCache = [];
     private readonly Dictionary<string, ID2D1Bitmap1> _bakedTileCache = new(StringComparer.OrdinalIgnoreCase);
     private LoadedMediaAsset? _cachedStartMedia;
@@ -125,10 +126,77 @@ public sealed class Direct2DContext : IDisposable
         using IDXGIDevice dxgiDevice = D3DDevice.QueryInterface<IDXGIDevice>();
         D2DFactory = D2D1.D2D1CreateFactory<ID2D1Factory1>(Vortice.Direct2D1.FactoryType.SingleThreaded);
         D2DDevice = D2DFactory.CreateDevice(dxgiDevice);
-        DWriteFactory = DWrite.DWriteCreateFactory<IDWriteFactory>();
+        DWriteFactory = DWrite.DWriteCreateFactory<IDWriteFactory5>();
         WicFactory = new IWICImagingFactory();
         GraphicsDevice = CompositionInterop.CreateGraphicsDevice(compositor, D2DDevice.NativePointer);
         _offscreenDc = D2DDevice.CreateDeviceContext(DeviceContextOptions.None);
+        _customFontCollection = LoadBundledFontCollection();
+    }
+
+    private IDWriteFontCollection1? LoadBundledFontCollection()
+    {
+        try
+        {
+            string fontsDir = Path.Combine(AppContext.BaseDirectory, "fonts");
+            if (!Directory.Exists(fontsDir))
+                return null;
+
+            string[] ttfFiles = Directory.GetFiles(fontsDir, "*.ttf");
+            if (ttfFiles.Length == 0)
+                return null;
+
+            if (DWriteFactory is not IDWriteFactory5 factory5)
+                return null;
+
+            using IDWriteFontSetBuilder1 builder = factory5.CreateFontSetBuilder();
+            int added = 0;
+            foreach (string path in ttfFiles)
+            {
+                try
+                {
+                    using IDWriteFontFile fontFile = factory5.CreateFontFileReference(path);
+                    builder.AddFontFile(fontFile);
+                    added++;
+                }
+                catch { }
+            }
+
+            if (added == 0)
+                return null;
+
+            using IDWriteFontSet fontSet = builder.CreateFontSet();
+            return factory5.CreateFontCollectionFromFontSet(fontSet);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Creates a DirectWrite TextFormat that automatically resolves bundled private geometric fonts
+    /// (Outfit, Plus Jakarta Sans) from the in-process DirectWrite font collection, falling back
+    /// seamlessly to Windows system fonts (Segoe UI Variable, Lato, etc.).
+    /// </summary>
+    public IDWriteTextFormat CreateTextFormat(
+        string fontFamily,
+        FontWeight weight,
+        FontStyle style,
+        FontStretch stretch,
+        float fontSize,
+        string localeName = "fr-FR")
+    {
+        if (_customFontCollection is not null && !string.IsNullOrWhiteSpace(fontFamily))
+        {
+            try
+            {
+                if (_customFontCollection.FindFamilyName(fontFamily, out _))
+                    return DWriteFactory.CreateTextFormat(fontFamily, _customFontCollection, weight, style, stretch, fontSize, localeName);
+            }
+            catch { }
+        }
+
+        return DWriteFactory.CreateTextFormat(fontFamily, null, weight, style, stretch, fontSize, localeName);
     }
 
     /// <summary>
@@ -816,6 +884,7 @@ public sealed class Direct2DContext : IDisposable
 
         _cachedStartMedia?.Dispose();
         _cachedStartMedia = null;
+        _customFontCollection?.Dispose();
         ClearBakedTileCache();
         _offscreenDc.Dispose();
         GraphicsDevice.Dispose();

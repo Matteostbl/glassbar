@@ -14,5 +14,6 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="..\..\themes\*.json" LinkBase="themes" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\assets\fonts\*.ttf" LinkBase="fonts" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

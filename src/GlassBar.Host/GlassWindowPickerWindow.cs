@@ -88,7 +88,7 @@ internal sealed class GlassWindowPickerWindow : IDisposable
         _onClosed = onClosed;
 
         string font = theme.Typography.FontFamily;
-        var dw = _d2d.DWriteFactory;
+        var dw = _d2d;
 
         _titleFont = dw.CreateTextFormat(font, FontWeight.Medium, FontStyle.Normal, FontStretch.Normal, 11.8f);
         _titleFont.ParagraphAlignment = ParagraphAlignment.Center;

@@ -186,7 +186,7 @@ internal sealed class GlassPopupWindow : IDisposable
         _onRootCloseRequested = onRootCloseRequested;
 
         string font = theme.Typography.FontFamily;
-        var dw = _d2d.DWriteFactory;
+        var dw = _d2d;
 
         // Crisp Lucent/macOS menu typography
         _itemFont = dw.CreateTextFormat(font, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 13.0f);

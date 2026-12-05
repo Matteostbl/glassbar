@@ -16,7 +16,7 @@
     "shadowOffsetY": 10.0
   },
   "typography": {
-    "fontFamily": "Segoe UI Variable Display",
+    "fontFamily": "Outfit",
     "primaryTextColor": "#F4FFFFFF",
     "secondaryTextColor": "#A8C0D0E4",
     "accentColor": "#FF38BDF8"

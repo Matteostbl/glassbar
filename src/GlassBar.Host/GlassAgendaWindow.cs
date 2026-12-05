@@ -82,7 +82,7 @@ internal sealed class GlassAgendaWindow : IDisposable
         _showAddForm = !_snapshot.HasConfiguredCalendars;
 
         string font = theme.Typography.FontFamily;
-        var dw = _d2d.DWriteFactory;
+        var dw = _d2d;
         _titleFont = MakeFmt(dw, font, FontWeight.SemiBold, 14.2f);
         _dayHeaderFont = MakeFmt(dw, font, FontWeight.SemiBold, 10.2f);
         _eventTitleFont = MakeFmt(dw, font, FontWeight.Medium, 12.2f);
@@ -131,7 +131,7 @@ internal sealed class GlassAgendaWindow : IDisposable
         HostWin32.SetForegroundWindow(Hwnd);
     }
 
-    private static IDWriteTextFormat MakeFmt(IDWriteFactory dw, string font, FontWeight w, float size)
+    private static IDWriteTextFormat MakeFmt(Direct2DContext dw, string font, FontWeight w, float size)
     {
         var f = dw.CreateTextFormat(font, w, FontStyle.Normal, FontStretch.Normal, size);
         f.ParagraphAlignment = ParagraphAlignment.Center;

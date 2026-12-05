@@ -180,7 +180,7 @@ internal sealed class GlassStartMenuWindow : IDisposable
         RebuildDisplayedApps();
 
         string font = theme.Typography.FontFamily;
-        var dw = _d2d.DWriteFactory;
+        var dw = _d2d;
         _searchFont = MakeFmt(dw, font, FontWeight.Normal, 13.0f);
         _sectionFont = MakeFmt(dw, font, FontWeight.SemiBold, 11.8f);
         _itemNameFont = MakeFmt(dw, font, FontWeight.Normal, 10.3f);
@@ -493,7 +493,7 @@ internal sealed class GlassStartMenuWindow : IDisposable
         _favoritesStore.SeedDefaultsIfEmpty(seeds);
     }
 
-    private static IDWriteTextFormat MakeFmt(IDWriteFactory dw, string font, FontWeight w, float size)
+    private static IDWriteTextFormat MakeFmt(Direct2DContext dw, string font, FontWeight w, float size)
     {
         var f = dw.CreateTextFormat(font, w, FontStyle.Normal, FontStretch.Normal, size);
         f.ParagraphAlignment = ParagraphAlignment.Center;
