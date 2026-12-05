@@ -189,6 +189,7 @@ internal sealed class GlassBarWindow : IDisposable
     private float _dividerX;
     private bool _hasDivider;
     private RectangleF _musicRect;
+    private RectangleF _musicPrevRect;
     private RectangleF _musicPlayRect;
     private RectangleF _musicNextRect;
     private bool _showMusic;
@@ -840,14 +841,17 @@ internal sealed class GlassBarWindow : IDisposable
                 case "music":
                 {
                     _musicRect = new RectangleF(cursor, tilePadY, MathF.Max(1f, curMusicW), tileH);
-                    float nextBtnSize = 22f;
+                    float skipBtnSize = 20f;
                     float playBtnSize = MathF.Min(28f, tileH - 12f);
-                    _musicNextRect = new RectangleF(_musicRect.Right - nextBtnSize - 6f, _musicRect.Y + (_musicRect.Height - nextBtnSize) * 0.5f, nextBtnSize, nextBtnSize);
-                    _musicPlayRect = new RectangleF(_musicNextRect.X - playBtnSize - 5f, _musicRect.Y + (_musicRect.Height - playBtnSize) * 0.5f, playBtnSize, playBtnSize);
+                    float controlsCy = _musicRect.Y + (_musicRect.Height - 4f) * 0.5f;
+                    _musicNextRect = new RectangleF(_musicRect.Right - skipBtnSize - 7f, controlsCy - skipBtnSize * 0.5f, skipBtnSize, skipBtnSize);
+                    _musicPlayRect = new RectangleF(_musicNextRect.X - playBtnSize - 4f, controlsCy - playBtnSize * 0.5f, playBtnSize, playBtnSize);
+                    _musicPrevRect = new RectangleF(_musicPlayRect.X - skipBtnSize - 4f, controlsCy - skipBtnSize * 0.5f, skipBtnSize, skipBtnSize);
 
                     if (_targetMusicPresence > 0.5f && _musicPresence > 0.4f)
                     {
-                        // Register interactive play & next buttons first so they take priority over body hit
+                        // Register interactive prev, play & next buttons first so they take priority over body hit
+                        _zones.Add(new HitZone("music_prev", _musicPrevRect.X, _musicPrevRect.Y, _musicPrevRect.Width, _musicPrevRect.Height));
                         _zones.Add(new HitZone("music_play", _musicPlayRect.X, _musicPlayRect.Y, _musicPlayRect.Width, _musicPlayRect.Height));
                         _zones.Add(new HitZone("music_next", _musicNextRect.X, _musicNextRect.Y, _musicNextRect.Width, _musicNextRect.Height));
                         _zones.Add(new HitZone("music", cursor, tilePadY, curMusicW, tileH));
@@ -1720,8 +1724,9 @@ internal sealed class GlassBarWindow : IDisposable
     }
 
     /// <summary>
-    /// Dedicated macOS / iOS Liquid Glass "Now Playing Bar" inspired by the reference:
-    /// [Rounded Artwork / Glossy Vinyl] [Bold Title / Muted Artist / Live White Progress Bar] [(▶/⏸) (⏭)]
+    /// Full-bleed album-artwork backdrop Now Playing capsule matching the user's inspiration:
+    /// Full-card album cover background with soft edge scrim, crisp left title &amp; artist,
+    /// right 3-button transport cluster (⏮ [🔵 ⏸/▶] ⏭), and full-width bottom progress bar.
     /// </summary>
     private void DrawNowPlayingCard(ID2D1DeviceContext dc, RectangleF r, float radius, bool dark, Color4 primary, Color4 secondary)
     {
@@ -1731,211 +1736,250 @@ internal sealed class GlassBarWindow : IDisposable
         MediaSnapshot shown = _media.HasSession ? _media : _lastVisibleMedia;
         bool isFading = _musicPresence < 0.995f;
         float cardOpacity = Math.Clamp(_musicPresence, 0f, 1f);
-        using ID2D1RoundedRectangleGeometry? cardClip = isFading
-            ? _d2d.D2DFactory.CreateRoundedRectangleGeometry(new RoundedRectangle(r, MathF.Min(radius, r.Width * 0.5f), MathF.Min(radius, r.Height * 0.5f)))
-            : null;
+        float effRadius = MathF.Min(radius, MathF.Min(r.Width, r.Height) * 0.5f);
 
-        if (isFading && cardClip is not null)
+        using var cardClip = _d2d.D2DFactory.CreateRoundedRectangleGeometry(new RoundedRectangle(r, effRadius, effRadius));
+        var cardLayer = new LayerParameters1
         {
-            var cardLayer = new LayerParameters1
-            {
-                ContentBounds = new Vortice.RawRectF(r.X, r.Y, r.Right, r.Bottom),
-                GeometricMask = cardClip,
-                MaskAntialiasMode = AntialiasMode.PerPrimitive,
-                MaskTransform = Matrix3x2.Identity,
-                Opacity = cardOpacity,
-                LayerOptions = LayerOptions1.None
-            };
-            dc.PushLayer(cardLayer, null!);
-        }
+            ContentBounds = new Vortice.RawRectF(r.X, r.Y, r.Right, r.Bottom),
+            GeometricMask = cardClip,
+            MaskAntialiasMode = AntialiasMode.PerPrimitive,
+            MaskTransform = Matrix3x2.Identity,
+            Opacity = cardOpacity,
+            LayerOptions = LayerOptions1.None
+        };
+        dc.PushLayer(cardLayer, null!);
 
         try
         {
-            bool hovered = !isFading && _hoveredZoneId is "music" or "music_play" or "music_next";
-            DrawGlassTile(dc, r, MathF.Min(radius, r.Width * 0.5f), dark, hovered, emphasize: true);
+            bool hovered = !isFading && _hoveredZoneId is "music" or "music_prev" or "music_play" or "music_next";
 
-            float artSize = r.Height - 10f;
-            var artRect = new RectangleF(r.X + 5f, r.Y + 5f, artSize, artSize);
-            float artRadius = 9f;
-
-            // 1. Left Album Artwork — live album cover or sleek monochrome glossy vinyl disc matching reference!
-            using var artClip = _d2d.D2DFactory.CreateRoundedRectangleGeometry(new RoundedRectangle(artRect, artRadius, artRadius));
-            var artLayer = new LayerParameters1
-            {
-                ContentBounds = new Vortice.RawRectF(artRect.X, artRect.Y, artRect.Right, artRect.Bottom),
-                GeometricMask = artClip,
-                MaskAntialiasMode = AntialiasMode.PerPrimitive,
-                MaskTransform = Matrix3x2.Identity,
-                Opacity = 1.0f,
-                LayerOptions = LayerOptions1.None
-            };
-            dc.PushLayer(artLayer, null!);
-
-            // GPU-cached center-cropped album artwork (decoded ONCE per track instead of 144x/sec during dock resize!)
+            // 1. Full-bleed GPU-cached album artwork filling the entire rounded music capsule
             ID2D1Bitmap1? cover = shown.HasSession && shown.ThumbnailBytes is { Length: > 0 }
-                ? _d2d.GetOrBakeTileBitmap($"media_art_{shown.ThumbnailVersion}", 128, (bdc, sz) =>
+                ? _d2d.GetOrBakeTileBitmap($"media_fullbg_{shown.ThumbnailVersion}", 256, (bdc, sz) =>
                 {
                     using ID2D1Bitmap? raw = _d2d.CreateBitmapFromBytes(bdc, shown.ThumbnailBytes);
                     if (raw is null) return;
                     var rsz = raw.Size;
-                    float bw = rsz.Width;
-                    float bh = rsz.Height;
-                    Vortice.RawRectF srcRect = bw > bh
-                        ? new Vortice.RawRectF((bw - bh) * 0.5f, 0f, bw - (bw - bh) * 0.5f, bh)
-                        : new Vortice.RawRectF(0f, (bh - bw) * 0.5f, bw, bh - (bh - bw) * 0.5f);
-                    bdc.DrawBitmap(raw, new Vortice.RawRectF(0f, 0f, sz, sz), 1f, InterpolationMode.HighQualityCubic, srcRect, null);
+                    float bw = MathF.Max(1f, rsz.Width);
+                    float bh = MathF.Max(1f, rsz.Height);
+                    // Preserve full image for aspect-correct cover crop when drawing into wide music pill
+                    bdc.DrawBitmap(raw, new Vortice.RawRectF(0f, 0f, sz, sz), 1f, InterpolationMode.HighQualityCubic,
+                        new Vortice.RawRectF(0f, 0f, bw, bh), null);
                 })
                 : null;
 
             if (cover is not null)
             {
+                // Cover-crop cleanly across the full card width so artwork shines brightly in the center
+                float drawW = r.Width;
+                float drawH = MathF.Max(r.Height, r.Width * 0.85f);
+                float dy = r.Y + (r.Height - drawH) * 0.5f;
                 dc.DrawBitmap(
                     cover,
-                    new Vortice.RawRectF(artRect.X, artRect.Y, artRect.Right, artRect.Bottom),
-                    1f,
+                    new Vortice.RawRectF(r.X, dy, r.X + drawW, dy + drawH),
+                    hovered ? 1.0f : 0.95f,
                     InterpolationMode.HighQualityCubic,
                     null,
                     null);
             }
             else
             {
-                // Faithful glossy pearl-to-obsidian radial disc with delicate white ring + center dot (reference match)
-                var lightOrigin = new Vector2(artRect.X + artSize * 0.28f, artRect.Y + artSize * 0.24f);
-                GradientStop[] discStops =
+                // Rich atmospheric deep blue/cyan gradient fallback matching the screenshot aesthetic
+                GradientStop[] fallbackStops =
                 [
-                    new GradientStop(0.00f, dark ? new Color4(0.86f, 0.88f, 0.92f, 0.96f) : new Color4(0.95f, 0.96f, 0.98f, 0.98f)),
-                    new GradientStop(0.45f, dark ? new Color4(0.32f, 0.34f, 0.38f, 0.94f) : new Color4(0.62f, 0.65f, 0.70f, 0.92f)),
-                    new GradientStop(1.00f, dark ? new Color4(0.06f, 0.07f, 0.09f, 0.98f) : new Color4(0.30f, 0.33f, 0.40f, 0.95f))
+                    new GradientStop(0.00f, new Color4(0.05f, 0.08f, 0.22f, 0.96f)),
+                    new GradientStop(0.48f, new Color4(0.09f, 0.34f, 0.54f, 0.94f)),
+                    new GradientStop(1.00f, new Color4(0.05f, 0.09f, 0.24f, 0.96f))
                 ];
-                using var stopCol = dc.CreateGradientStopCollection(discStops);
-                using var radBrush = dc.CreateRadialGradientBrush(
-                    new RadialGradientBrushProperties(lightOrigin, Vector2.Zero, artSize * 0.88f, artSize * 0.88f), stopCol);
-                dc.FillRectangle(new Vortice.RawRectF(artRect.X, artRect.Y, artRect.Right, artRect.Bottom), radBrush);
-
-                var center = new Vector2(artRect.X + artSize * 0.5f, artRect.Y + artSize * 0.5f);
-                using var ringBrush = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.58f));
-                dc.DrawEllipse(new Ellipse(center, artSize * 0.28f, artSize * 0.28f), ringBrush, 0.95f);
-
-                using var dotBrush = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.95f));
-                dc.FillEllipse(new Ellipse(center, 1.65f, 1.65f), dotBrush);
+                using var fbSc = dc.CreateGradientStopCollection(fallbackStops);
+                using var fbGrad = dc.CreateLinearGradientBrush(
+                    new LinearGradientBrushProperties(new Vector2(r.X, r.Y), new Vector2(r.Right, r.Bottom)), fbSc);
+                dc.FillRectangle(new Vortice.RawRectF(r.X, r.Y, r.Right, r.Bottom), fbGrad);
             }
 
-            dc.PopLayer();
+            // Smooth horizontal edge scrim: dark behind left text & right transport controls, open window in center so album art glows!
+            GradientStop[] scrimStops =
+            [
+                new GradientStop(0.00f, new Color4(0.03f, 0.05f, 0.12f, hovered ? 0.68f : 0.76f)),
+                new GradientStop(0.36f, new Color4(0.03f, 0.06f, 0.14f, hovered ? 0.40f : 0.48f)),
+                new GradientStop(0.58f, new Color4(0.03f, 0.05f, 0.12f, hovered ? 0.22f : 0.30f)),
+                new GradientStop(0.80f, new Color4(0.03f, 0.05f, 0.12f, hovered ? 0.52f : 0.60f)),
+                new GradientStop(1.00f, new Color4(0.03f, 0.05f, 0.12f, hovered ? 0.72f : 0.80f))
+            ];
+            using (var sc = dc.CreateGradientStopCollection(scrimStops))
+            using (var scrimBrush = dc.CreateLinearGradientBrush(
+                new LinearGradientBrushProperties(new Vector2(r.X, r.Y), new Vector2(r.Right, r.Y)), sc))
+            {
+                dc.FillRectangle(new Vortice.RawRectF(r.X, r.Y, r.Right, r.Bottom), scrimBrush);
+            }
 
-            using (var artRim = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.14f) : new Color4(0f, 0f, 0f, 0.10f)))
-                dc.DrawRoundedRectangle(new RoundedRectangle(artRect, artRadius, artRadius), artRim, 0.7f);
+            // Subtle bottom grounding shadow for the white progress bar
+            GradientStop[] botStops =
+            [
+                new GradientStop(0.00f, new Color4(0f, 0f, 0f, 0f)),
+                new GradientStop(1.00f, new Color4(0f, 0f, 0f, 0.42f))
+            ];
+            using (var bsc = dc.CreateGradientStopCollection(botStops))
+            using (var bGrad = dc.CreateLinearGradientBrush(
+                new LinearGradientBrushProperties(new Vector2(r.X, r.Bottom - 16f), new Vector2(r.X, r.Bottom)), bsc))
+            {
+                dc.FillRectangle(new Vortice.RawRectF(r.X, r.Bottom - 16f, r.Right, r.Bottom), bGrad);
+            }
 
-            // 2. Center Track Title, Artist, and Live Horizontal Progress Bar
+            // 2. Right 3-Button Transport Layout (⏮  [🔵 ⏸/▶]  ⏭)
             float fullMusicW = _settings.IsCompactMode ? 204f : 236f;
-            float nextBtnSize = 22f;
+            float skipBtnSize = 20f;
             float playBtnSize = MathF.Min(28f, r.Height - 12f);
-            float virtualNextX = r.X + fullMusicW - nextBtnSize - 6f;
-            float virtualPlayX = virtualNextX - playBtnSize - 5f;
+            float controlsCy = r.Y + (r.Height - 4f) * 0.5f;
+
+            float virtualNextX = r.X + fullMusicW - skipBtnSize - 7f;
+            float virtualPlayX = virtualNextX - playBtnSize - 4f;
+            float virtualPrevX = virtualPlayX - skipBtnSize - 4f;
+
+            var prevRect = isFading
+                ? new RectangleF(virtualPrevX, controlsCy - skipBtnSize * 0.5f, skipBtnSize, skipBtnSize)
+                : _musicPrevRect;
             var playRect = isFading
-                ? new RectangleF(virtualPlayX, r.Y + (r.Height - playBtnSize) * 0.5f, playBtnSize, playBtnSize)
+                ? new RectangleF(virtualPlayX, controlsCy - playBtnSize * 0.5f, playBtnSize, playBtnSize)
                 : _musicPlayRect;
             var nextRect = isFading
-                ? new RectangleF(virtualNextX, r.Y + (r.Height - nextBtnSize) * 0.5f, nextBtnSize, nextBtnSize)
+                ? new RectangleF(virtualNextX, controlsCy - skipBtnSize * 0.5f, skipBtnSize, skipBtnSize)
                 : _musicNextRect;
 
-            float textX = artRect.Right + 9f;
-            float textW = MathF.Max(40f, playRect.X - textX - 8f);
+            // 3. Left Crisp White Title & Muted White Artist
+            float textX = r.X + 12f;
+            float textW = MathF.Max(46f, prevRect.X - textX - 6f);
+            int maxTitleChars = Math.Max(12, (int)(textW / 6.3f));
+            int maxArtistChars = Math.Max(14, (int)(textW / 5.4f));
 
-            string title = shown.HasSession ? Truncate(shown.Title, 16) : "Musique";
+            string title = shown.HasSession ? Truncate(shown.Title, maxTitleChars) : "Musique";
             string artist = shown.HasSession
-                ? (string.IsNullOrWhiteSpace(shown.Artist) ? "Lecture en cours" : Truncate(shown.Artist, 18))
+                ? (string.IsNullOrWhiteSpace(shown.Artist) ? "Lecture en cours" : Truncate(shown.Artist, maxArtistChars))
                 : "Aucune lecture";
 
-            using var pBrush = dc.CreateSolidColorBrush(primary);
-            using var sBrush = dc.CreateSolidColorBrush(secondary);
+            using var whiteBrush = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.98f));
+            using var subWhiteBrush = dc.CreateSolidColorBrush(new Color4(0.92f, 0.94f, 0.98f, 0.78f));
+            using var shadowTxtBrush = dc.CreateSolidColorBrush(new Color4(0f, 0f, 0f, 0.45f));
 
-            float stackTop = r.Y + (r.Height - 37.5f) * 0.5f;
+            float stackTop = r.Y + (r.Height - 34f) * 0.5f - 1.5f;
             float titleY = stackTop;
-            float artistY = stackTop + 15.5f;
-            _bold11.TextAlignment = TextAlignment.Leading;
-            dc.DrawText(title, _bold11, new Vortice.Mathematics.Rect(textX, titleY, textW, 14.5f), pBrush);
+            float artistY = stackTop + 16.5f;
+
+            _bold13.TextAlignment = TextAlignment.Leading;
+            dc.DrawText(title, _bold13, new Vortice.Mathematics.Rect(textX, titleY + 0.8f, textW, 16f), shadowTxtBrush);
+            dc.DrawText(title, _bold13, new Vortice.Mathematics.Rect(textX, titleY, textW, 16f), whiteBrush);
 
             _regular10.TextAlignment = TextAlignment.Leading;
-            dc.DrawText(artist, _regular10, new Vortice.Mathematics.Rect(textX, artistY, textW, 13f), sBrush);
+            dc.DrawText(artist, _regular10, new Vortice.Mathematics.Rect(textX, artistY, textW, 14f), subWhiteBrush);
 
-            // Live white pill progress bar (tightly grouped beneath artist at any bar height!)
-            float barH = 3.2f;
-            float barY = stackTop + 33.5f;
-            using (var trackBrush = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.18f) : new Color4(0f, 0f, 0f, 0.15f)))
-                dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(textX, barY, textW, barH), barH * 0.5f, barH * 0.5f), trackBrush);
-
-            float progress = shown.HasSession ? shown.GetCurrentProgress() : 0f;
-            if (progress > 0.008f)
+            // 4. Previous Track Button (⏮ solid crisp white)
+            bool prevHov = !isFading && _hoveredZoneId == "music_prev";
+            float prx = prevRect.X + prevRect.Width * 0.5f;
+            float pry = prevRect.Y + prevRect.Height * 0.5f;
+            if (prevHov)
             {
-                float fillW = MathF.Max(barH, textW * progress);
-                using var fillBrush = dc.CreateSolidColorBrush(dark ? new Color4(0.96f, 0.97f, 0.99f, 0.96f) : new Color4(0.10f, 0.12f, 0.18f, 0.90f));
-                dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(textX, barY, fillW, barH), barH * 0.5f, barH * 0.5f), fillBrush);
+                using var phb = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.16f));
+                dc.FillEllipse(new Ellipse(new Vector2(prx, pry), 9.5f, 9.5f), phb);
+            }
+            using (var prevCol = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, prevHov ? 1.0f : 0.88f)))
+            {
+                dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(prx - 4.6f, pry - 4.2f, 1.7f, 8.4f), 0.7f, 0.7f), prevCol);
+                using var prevTri = _d2d.D2DFactory.CreatePathGeometry();
+                using (var sink = prevTri.Open())
+                {
+                    sink.BeginFigure(new Vector2(prx + 4.4f, pry - 4.2f), FigureBegin.Filled);
+                    sink.AddLine(new Vector2(prx - 2.4f, pry));
+                    sink.AddLine(new Vector2(prx + 4.4f, pry + 4.2f));
+                    sink.EndFigure(FigureEnd.Closed);
+                    sink.Close();
+                }
+                dc.FillGeometry(prevTri, prevCol);
             }
 
-            // 3. Right Circular Play/Pause Button (frosted circle + crisp solid ▶ / ⏸)
+            // 5. Vibrant macOS Blue Circular Play/Pause Button (matching screenshot!)
             bool playHov = !isFading && _hoveredZoneId == "music_play";
             float pcx = playRect.X + playRect.Width * 0.5f;
             float pcy = playRect.Y + playRect.Height * 0.5f;
             float pr = playRect.Width * 0.5f;
 
-            Color4 playBg = dark
-                ? (playHov ? new Color4(1f, 1f, 1f, 0.22f) : new Color4(1f, 1f, 1f, 0.11f))
-                : (playHov ? new Color4(0f, 0f, 0f, 0.15f) : new Color4(0f, 0f, 0f, 0.08f));
-            using (var pb = dc.CreateSolidColorBrush(playBg))
+            using (var playShadow = dc.CreateSolidColorBrush(new Color4(0f, 0f, 0f, 0.32f)))
+                dc.FillEllipse(new Ellipse(new Vector2(pcx, pcy + 1.0f), pr, pr), playShadow);
+
+            Color4 blueFill = playHov
+                ? new Color4(0.14f, 0.58f, 1.00f, 1.0f)
+                : new Color4(0.04f, 0.52f, 1.00f, 1.0f);
+            using (var pb = dc.CreateSolidColorBrush(blueFill))
                 dc.FillEllipse(new Ellipse(new Vector2(pcx, pcy), pr, pr), pb);
 
             if (shown.HasSession && shown.IsPlaying)
             {
-                // Crisp dual Pause bars
-                dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(pcx - 3.6f, pcy - 4.4f, 2.4f, 8.8f), 1.0f, 1.0f), pBrush);
-                dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(pcx + 1.2f, pcy - 4.4f, 2.4f, 8.8f), 1.0f, 1.0f), pBrush);
+                dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(pcx - 3.6f, pcy - 4.5f, 2.5f, 9.0f), 1.0f, 1.0f), whiteBrush);
+                dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(pcx + 1.1f, pcy - 4.5f, 2.5f, 9.0f), 1.0f, 1.0f), whiteBrush);
             }
             else
             {
-                // Crisp solid Play triangle (exact reference match)
                 using var tri = _d2d.D2DFactory.CreatePathGeometry();
                 using (var sink = tri.Open())
                 {
-                    sink.BeginFigure(new Vector2(pcx - 2.6f, pcy - 4.5f), FigureBegin.Filled);
-                    sink.AddLine(new Vector2(pcx + 4.4f, pcy));
-                    sink.AddLine(new Vector2(pcx - 2.6f, pcy + 4.5f));
+                    sink.BeginFigure(new Vector2(pcx - 2.5f, pcy - 4.6f), FigureBegin.Filled);
+                    sink.AddLine(new Vector2(pcx + 4.6f, pcy));
+                    sink.AddLine(new Vector2(pcx - 2.5f, pcy + 4.6f));
                     sink.EndFigure(FigureEnd.Closed);
                     sink.Close();
                 }
-                dc.FillGeometry(tri, pBrush);
+                dc.FillGeometry(tri, whiteBrush);
             }
 
-            // 4. Far-Right Next Track Button (crisp outlined ⏭ icon matching reference!)
+            // 6. Next Track Button (⏭ solid crisp white)
             bool nextHov = !isFading && _hoveredZoneId == "music_next";
             float ncx = nextRect.X + nextRect.Width * 0.5f;
             float ncy = nextRect.Y + nextRect.Height * 0.5f;
-
             if (nextHov)
             {
-                using var nhb = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.12f) : new Color4(0f, 0f, 0f, 0.08f));
-                dc.FillEllipse(new Ellipse(new Vector2(ncx, ncy), 10.5f, 10.5f), nhb);
+                using var nhb = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.16f));
+                dc.FillEllipse(new Ellipse(new Vector2(ncx, ncy), 9.5f, 9.5f), nhb);
             }
-
-            using var nextBrush = dc.CreateSolidColorBrush(nextHov ? primary : new Color4(primary.R, primary.G, primary.B, 0.85f));
-            using (var nextTri = _d2d.D2DFactory.CreatePathGeometry())
+            using (var nextCol = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, nextHov ? 1.0f : 0.88f)))
             {
+                using var nextTri = _d2d.D2DFactory.CreatePathGeometry();
                 using (var sink = nextTri.Open())
                 {
-                    sink.BeginFigure(new Vector2(ncx - 4.4f, ncy - 4.0f), FigureBegin.Hollow);
-                    sink.AddLine(new Vector2(ncx + 1.6f, ncy));
-                    sink.AddLine(new Vector2(ncx - 4.4f, ncy + 4.0f));
+                    sink.BeginFigure(new Vector2(ncx - 4.4f, ncy - 4.2f), FigureBegin.Filled);
+                    sink.AddLine(new Vector2(ncx + 2.4f, ncy));
+                    sink.AddLine(new Vector2(ncx - 4.4f, ncy + 4.2f));
                     sink.EndFigure(FigureEnd.Closed);
                     sink.Close();
                 }
-                dc.DrawGeometry(nextTri, nextBrush, 1.45f);
+                dc.FillGeometry(nextTri, nextCol);
+                dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(ncx + 2.9f, ncy - 4.2f, 1.7f, 8.4f), 0.7f, 0.7f), nextCol);
             }
-            dc.DrawLine(new Vector2(ncx + 3.4f, ncy - 4.1f), new Vector2(ncx + 3.4f, ncy + 4.1f), nextBrush, 1.55f);
+
+            // 7. Full-Width Bottom Progress Bar (matching screenshot!)
+            float barX = r.X + 10f;
+            float barW = MathF.Max(20f, r.Width - 20f);
+            float barH = 2.6f;
+            float barY = r.Bottom - 5.2f;
+            using (var trackBrush = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.24f)))
+                dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(barX, barY, barW, barH), barH * 0.5f, barH * 0.5f), trackBrush);
+
+            float progress = shown.HasSession ? shown.GetCurrentProgress() : 0f;
+            if (progress > 0.006f)
+            {
+                float fillW = MathF.Max(barH, barW * progress);
+                using var fillBrush = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.96f));
+                dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(barX, barY, fillW, barH), barH * 0.5f, barH * 0.5f), fillBrush);
+            }
         }
         finally
         {
-            if (isFading && cardClip is not null)
-                dc.PopLayer();
+            dc.PopLayer();
         }
+
+        // Delicate specular glass rim around the capsule
+        using var outerRim = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, dark ? 0.22f : 0.42f));
+        var rimInset = new RectangleF(r.X + 0.45f, r.Y + 0.45f, r.Width - 0.9f, r.Height - 0.9f);
+        dc.DrawRoundedRectangle(new RoundedRectangle(rimInset, effRadius, effRadius), outerRim, 0.8f);
     }
 
     private void DrawCalendarCard(ID2D1DeviceContext dc, RectangleF r, float radius, bool dark, Color4 primary, Color4 secondary)
@@ -2480,7 +2524,7 @@ internal sealed class GlassBarWindow : IDisposable
                     _onVolumeScroll(delta > 0 ? 4 : -4);
                 else if (_hoveredZoneId == "brightness")
                     _onBrightnessScroll(_monitor.Handle, delta > 0 ? 5 : -5);
-                else if (_hoveredZoneId is "music" or "music_play" or "music_next" && _media.HasSession)
+                else if (_hoveredZoneId is "music" or "music_prev" or "music_play" or "music_next" && _media.HasSession)
                     _onMediaSkip(delta > 0);
                 return 0;
 
@@ -2797,7 +2841,7 @@ internal sealed class GlassBarWindow : IDisposable
         else
         {
             _pressMode = DragMode.Section;
-            _dragSectionId = zone.Value.Id is "music_play" or "music_next" ? "music" : zone.Value.Id;
+            _dragSectionId = zone.Value.Id is "music_prev" or "music_play" or "music_next" ? "music" : zone.Value.Id;
             _dragAppIndex = -1;
         }
     }
@@ -2913,6 +2957,9 @@ internal sealed class GlassBarWindow : IDisposable
             case "clock":
                 var (cx, cy) = DockTopAnchorForZone(_clockRect);
                 _onShowClockCalendar(this, cx, cy);
+                break;
+            case "music_prev":
+                _onMediaSkip(false);
                 break;
             case "music":
             case "music_play":
