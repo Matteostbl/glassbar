@@ -104,6 +104,7 @@ internal sealed class GlassPopupWindow : IDisposable
     // Cascading hover submenu state
     private GlassPopupWindow? _childSubmenu;
     private int _openSubmenuIndex = -1;
+    private bool _isSpawningChild;
 
     // Shared thick-pill slider state (used by AudioControl & BrightnessControl)
     private AudioSnapshot _audio;
@@ -259,7 +260,9 @@ internal sealed class GlassPopupWindow : IDisposable
             NativeWin32.WS_EX_NOREDIRECTIONBITMAP |
             (isChildSubmenu ? NativeWin32.WS_EX_NOACTIVATE : 0u);
 
-        uint style = NativeWin32.WS_POPUP | NativeWin32.WS_VISIBLE;
+        uint style = isChildSubmenu
+            ? NativeWin32.WS_POPUP
+            : (NativeWin32.WS_POPUP | NativeWin32.WS_VISIBLE);
 
         Hwnd = HostWin32.CreateWindowExW(
             exStyle, windowClassName, isChildSubmenu ? "GlassBarSubmenu" : "GlassBarPopup", style,
@@ -283,6 +286,8 @@ internal sealed class GlassPopupWindow : IDisposable
         _rootVisual.Children.InsertAtTop(_card.RootVisual);
         _card.SetBounds(PadDip, PadDip, cardW, cardH, cardRadius, _dpiScale, animatePosition: false);
         Redraw();
+        if (isChildSubmenu)
+            NativeWin32.ShowWindow(Hwnd, 4 /* SW_SHOWNOACTIVATE */);
         _card.PlayEntranceAnimation();
 
         if (!isChildSubmenu)
@@ -865,6 +870,9 @@ internal sealed class GlassPopupWindow : IDisposable
         return false;
     }
 
+    private bool IsOwnedInChain(nint hwnd) =>
+        hwnd != 0 && (hwnd == Hwnd || (_childSubmenu is not null && _childSubmenu.IsOwnedInChain(hwnd)));
+
     public nint HandleMessage(uint msg, nint wParam, nint lParam)
     {
         switch (msg)
@@ -873,8 +881,11 @@ internal sealed class GlassPopupWindow : IDisposable
                 return HostWin32.MA_NOACTIVATE;
 
             case HostWin32.WM_ACTIVATE:
-                if (!_isChildSubmenu && (wParam & 0xFFFF) == HostWin32.WA_INACTIVE)
-                    Close();
+                if (!_isChildSubmenu && !_isSpawningChild && (wParam & 0xFFFF) == HostWin32.WA_INACTIVE)
+                {
+                    if (!IsOwnedInChain(lParam))
+                        Close();
+                }
                 return 0;
 
             case HostWin32.WM_KEYDOWN:
@@ -1059,23 +1070,31 @@ internal sealed class GlassPopupWindow : IDisposable
             int rowTopScreenY = _winScreenY + (int)MathF.Round((PadDip + rowRect.Y) * _dpiScale);
 
             _openSubmenuIndex = hoveredIndex;
-            _childSubmenu = new GlassPopupWindow(
-                _windowClassName, _monitor,
-                anchorScreenX: cardRightPx,
-                anchorScreenY: rowTopScreenY,
-                _compositor, _d2d, _glassBrush, _theme,
-                GlassPopupMode.Menu,
-                null, 0, null,
-                item.SubItems, [], null, default, 0, null, null,
-                onClosed: () =>
-                {
-                    _childSubmenu = null;
-                    _openSubmenuIndex = -1;
-                },
-                isChildSubmenu: true,
-                childParentCardLeftPx: cardLeftPx,
-                childParentCardRightPx: cardRightPx,
-                onRootCloseRequested: _onRootCloseRequested ?? Close);
+            _isSpawningChild = true;
+            try
+            {
+                _childSubmenu = new GlassPopupWindow(
+                    _windowClassName, _monitor,
+                    anchorScreenX: cardRightPx,
+                    anchorScreenY: rowTopScreenY,
+                    _compositor, _d2d, _glassBrush, _theme,
+                    GlassPopupMode.Menu,
+                    null, 0, null,
+                    item.SubItems, [], null, default, 0, null, null,
+                    onClosed: () =>
+                    {
+                        _childSubmenu = null;
+                        _openSubmenuIndex = -1;
+                    },
+                    isChildSubmenu: true,
+                    childParentCardLeftPx: cardLeftPx,
+                    childParentCardRightPx: cardRightPx,
+                    onRootCloseRequested: _onRootCloseRequested ?? Close);
+            }
+            finally
+            {
+                _isSpawningChild = false;
+            }
         }
         else if (_childSubmenu is not null)
         {

@@ -841,10 +841,10 @@ internal sealed class GlassStartMenuWindow : IDisposable
                 }
 
                 var entry = _displayedItems[i];
-                float baseIcon = 40f;
+                float baseIcon = 31f;
                 float iconSize = baseIcon * (1f + 0.06f * hov) * pressScale;
                 float iconCx = drawRect.X + drawRect.Width * 0.5f;
-                float iconCy = drawRect.Y + 27f - 1.2f * hov;
+                float iconCy = drawRect.Y + 25f - 1.0f * hov;
                 var iconRect = new RectangleF(iconCx - iconSize * 0.5f, iconCy - iconSize * 0.5f, iconSize, iconSize);
 
                 if (entry.App is not null)
@@ -884,7 +884,7 @@ internal sealed class GlassStartMenuWindow : IDisposable
                 using var lblBrush = dc.CreateSolidColorBrush(WithAlpha(hov > 0.25f ? primary : new Color4(primary.R, primary.G, primary.B, 0.88f), itemAlpha));
                 _itemNameFont.TextAlignment = TextAlignment.Center;
                 dc.DrawText(label, _itemNameFont,
-                    new Vortice.Mathematics.Rect(drawRect.X + 1f, drawRect.Y + 52f, drawRect.Width - 2f, 18f), lblBrush);
+                    new Vortice.Mathematics.Rect(drawRect.X + 1f, drawRect.Y + 48f, drawRect.Width - 2f, 18f), lblBrush);
             }
         }
 

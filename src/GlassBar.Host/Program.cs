@@ -545,21 +545,12 @@ internal static class Program
         CloseActivePopup();
 
         bool hasCustomMedia = !string.IsNullOrWhiteSpace(Settings.StartButtonImagePath);
-        float curW = Settings.StartButtonWidth;
-
-        var widthSubItems = new List<GlassMenuEntry>
-        {
-            new("Carré (Auto)", IsChecked: curW < 40f, OnClick: () => ApplyStartWidth(0f)),
-            new("Moyen (76 px)", IsChecked: curW >= 66f && curW < 96f, OnClick: () => ApplyStartWidth(76f)),
-            new("Large (112 px)", IsChecked: curW >= 96f && curW < 138f, OnClick: () => ApplyStartWidth(112f)),
-            new("Bannière (156 px)", IsChecked: curW >= 138f, OnClick: () => ApplyStartWidth(156f))
-        };
 
         var items = new List<GlassMenuEntry>
         {
             new("Changer l’image / GIF…", Icon: GlassMenuIcon.Image, OnClick: () =>
             {
-                string? picked = HostWin32.BrowseForImageOrGif(sourceBar.Hwnd);
+                string? picked = HostWin32.BrowseForImageOrGif(0);
                 if (!string.IsNullOrWhiteSpace(picked))
                 {
                     Settings.StartButtonImagePath = picked;
@@ -582,9 +573,7 @@ internal static class Program
                 Settings.Save();
                 foreach (var b in WindowsByHwnd.Values)
                     b.RedrawForStartMediaChange();
-            }),
-            new(string.Empty, IsSeparator: true),
-            new("Largeur du bouton", Icon: GlassMenuIcon.Size, HasSubmenu: true, SubItems: widthSubItems)
+            })
         };
 
         if (hasCustomMedia)
@@ -604,14 +593,6 @@ internal static class Program
             WindowClassName, sourceBar.Monitor, anchorX, anchorY,
             _compositor, _d2d, _sharedGlassBrush, _activeTheme,
             items, onClosed: () => _activePopup = null);
-    }
-
-    private static void ApplyStartWidth(float widthDip)
-    {
-        Settings.StartButtonWidth = widthDip;
-        Settings.Save();
-        foreach (var b in WindowsByHwnd.Values)
-            b.RedrawForStartMediaChange();
     }
 
     private static string GetWindowIdentityKey(TrackedWindow win)
