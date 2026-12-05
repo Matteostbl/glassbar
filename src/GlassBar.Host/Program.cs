@@ -1750,23 +1750,113 @@ internal static class Program
 
         CloseActivePopup();
 
-        // Faithful macOS Apple menu structure & authentic French wording adapted for Windows + GlassBar
+        bool dockDark = _activeTheme.IsDark;
+        bool startDark = string.Equals(Settings.StartMenuTheme, "dark", StringComparison.OrdinalIgnoreCase);
+        bool startupOn = StartupManager.IsEnabled();
+
+        var widgetSubItems = new List<GlassMenuEntry>
+        {
+            new("Horloge & Météo", IsChecked: Settings.ShowClockWidget, OnClick: () => { ToggleWidget("clock"); Settings.Save(); }),
+            new("Musique", IsChecked: Settings.ShowMusicWidget, OnClick: () => { ToggleWidget("music"); Settings.Save(); }),
+            new("Calendrier", IsChecked: Settings.ShowCalendarWidget, OnClick: () => { ToggleWidget("calendar"); Settings.Save(); }),
+            new("Contrôles système", IsChecked: Settings.ShowSystemClusterWidget, OnClick: () => { ToggleWidget("system"); Settings.Save(); })
+        };
+
+        var styleSubItems = new List<GlassMenuEntry>
+        {
+            new("Dock : Sombre", IsChecked: dockDark, OnClick: () =>
+            {
+                if (!dockDark) { Settings.ActiveThemeId = _darkTheme.Id; Settings.Save(); ApplyLiveAppearanceChange(); }
+            }),
+            new("Dock : Clair", IsChecked: !dockDark, OnClick: () =>
+            {
+                if (dockDark) { Settings.ActiveThemeId = _lightTheme.Id; Settings.Save(); ApplyLiveAppearanceChange(); }
+            }),
+            new(string.Empty, IsSeparator: true),
+            new("Menu Démarrer : Clair mat", IsChecked: !startDark, OnClick: () =>
+            {
+                Settings.StartMenuTheme = "light"; Settings.Save(); ApplyLiveAppearanceChange();
+            }),
+            new("Menu Démarrer : Sombre mat", IsChecked: startDark, OnClick: () =>
+            {
+                Settings.StartMenuTheme = "dark"; Settings.Save(); ApplyLiveAppearanceChange();
+            }),
+            new(string.Empty, IsSeparator: true),
+            new("Flou léger", IsChecked: Settings.BlurRadius <= 18f, OnClick: () =>
+            {
+                Settings.BlurRadius = 14f; Settings.Save(); ApplyLiveAppearanceChange();
+            }),
+            new("Flou équilibré", IsChecked: Settings.BlurRadius > 18f && Settings.BlurRadius < 34f, OnClick: () =>
+            {
+                Settings.BlurRadius = 26f; Settings.Save(); ApplyLiveAppearanceChange();
+            }),
+            new("Flou intense", IsChecked: Settings.BlurRadius >= 34f, OnClick: () =>
+            {
+                Settings.BlurRadius = 38f; Settings.Save(); ApplyLiveAppearanceChange();
+            })
+        };
+
+        var sizeSubItems = new List<GlassMenuEntry>
+        {
+            new("Compacte (52 px)", IsChecked: Settings.CapsuleHeight <= 56f, OnClick: () =>
+            {
+                Settings.CapsuleHeight = 52f; Settings.IconSize = 26f; Settings.Save(); ApplyLiveAppearanceChange(); RebuildMonitorBars();
+            }),
+            new("Normale (64 px)", IsChecked: Settings.CapsuleHeight > 56f && Settings.CapsuleHeight <= 68f, OnClick: () =>
+            {
+                Settings.CapsuleHeight = 64f; Settings.IconSize = 32f; Settings.Save(); ApplyLiveAppearanceChange(); RebuildMonitorBars();
+            }),
+            new("Grande (72 px)", IsChecked: Settings.CapsuleHeight > 68f, OnClick: () =>
+            {
+                Settings.CapsuleHeight = 72f; Settings.IconSize = 36f; Settings.Save(); ApplyLiveAppearanceChange(); RebuildMonitorBars();
+            }),
+            new(string.Empty, IsSeparator: true),
+            new("Mode compact", IsChecked: Settings.IsCompactMode, OnClick: ToggleCompact)
+        };
+
+        var displaySubItems = new List<GlassMenuEntry>
+        {
+            new("Tous les écrans", IsChecked: Settings.ShowOnAllMonitors, OnClick: () =>
+            {
+                if (!Settings.ShowOnAllMonitors) { Settings.ShowOnAllMonitors = true; Settings.Save(); RebuildMonitorBars(); }
+            }),
+            new("Écran principal uniquement", IsChecked: !Settings.ShowOnAllMonitors, OnClick: () =>
+            {
+                if (Settings.ShowOnAllMonitors) { Settings.ShowOnAllMonitors = false; Settings.Save(); RebuildMonitorBars(); }
+            }),
+            new(string.Empty, IsSeparator: true),
+            new("Masquer la barre Windows", IsChecked: Settings.HideNativeTaskbar, OnClick: ToggleNativeTaskbar),
+            new("Menu Démarrer GlassBar (Win)", IsChecked: Settings.UseGlassStartMenu, OnClick: () =>
+            {
+                Settings.UseGlassStartMenu = !Settings.UseGlassStartMenu; Settings.Save(); ApplyLiveAppearanceChange();
+            })
+        };
+
+        var animSubItems = new List<GlassMenuEntry>
+        {
+            new("Effet Genie & 144 Hz", IsChecked: Settings.EnableAnimations, OnClick: () =>
+            {
+                Settings.EnableAnimations = !Settings.EnableAnimations; Settings.Save(); ApplyLiveAppearanceChange();
+            }),
+            new("Lancer avec Windows", IsChecked: startupOn, OnClick: () =>
+            {
+                bool next = !StartupManager.IsEnabled();
+                StartupManager.SetEnabled(next);
+                Settings.StartWithWindows = next;
+                Settings.Save();
+            })
+        };
+
         var items = new List<GlassMenuEntry>
         {
-            new("À propos de ce PC", OnClick: () => ShellActions.OpenSettingsUri("ms-settings:about")),
+            new("Widgets…", Icon: GlassMenuIcon.Widgets, HasSubmenu: true, SubItems: widgetSubItems),
+            new("Style", Icon: GlassMenuIcon.Style, HasSubmenu: true, SubItems: styleSubItems),
+            new("Taille", Icon: GlassMenuIcon.Size, HasSubmenu: true, SubItems: sizeSubItems),
+            new("Écrans & Barre", Icon: GlassMenuIcon.Position, HasSubmenu: true, SubItems: displaySubItems),
+            new("Animations", Icon: GlassMenuIcon.Animations, HasSubmenu: true, SubItems: animSubItems),
+            new("Paramètres", Icon: GlassMenuIcon.Settings, OnClick: () => OpenSettingsWindow(sourceBar)),
             new(string.Empty, IsSeparator: true),
-            new("Réglages système…", OnClick: () => OpenSettingsWindow(sourceBar)),
-            new("Microsoft Store", OnClick: () => ShellActions.OpenSettingsUri("ms-windows-store:")),
-            new(string.Empty, IsSeparator: true),
-            new("Éléments récents", OnClick: () => ShowRecentItemsMenu(sourceBar, anchorX, anchorY), HasSubmenu: true),
-            new(string.Empty, IsSeparator: true),
-            new("Forcer à quitter…", Shortcut: "Ctrl+Maj+Échap", OnClick: ShellActions.OpenTaskManager),
-            new(string.Empty, IsSeparator: true),
-            new("Suspendre l’activité", OnClick: ShellActions.SleepComputer),
-            new("Redémarrer…", OnClick: ShellActions.RestartComputer),
-            new("Éteindre…", OnClick: ShellActions.ShutdownComputer),
-            new(string.Empty, IsSeparator: true),
-            new("Quitter GlassBar…", IsDanger: true, Shortcut: "Ctrl+Alt+Maj+Q", OnClick: () => HostWin32.PostQuitMessage(0))
+            new("Restaurer la barre Windows & Quitter", Icon: GlassMenuIcon.Power, IsDanger: true, OnClick: () => HostWin32.PostQuitMessage(0))
         };
 
         _activePopup = GlassPopupWindow.ShowMenu(
@@ -1928,8 +2018,8 @@ internal static class Program
             return 0;
         }
 
-        if (_activePopup is not null && hwnd == _activePopup.Hwnd)
-            return _activePopup.HandleMessage(msg, wParam, lParam);
+        if (_activePopup is not null && _activePopup.TryHandleMessage(hwnd, msg, wParam, lParam, out nint popupResult))
+            return popupResult;
 
         if (_startMenu is not null && hwnd == _startMenu.Hwnd)
             return _startMenu.HandleMessage(msg, wParam, lParam);

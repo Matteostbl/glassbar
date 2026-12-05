@@ -34,7 +34,12 @@ internal enum GlassMenuIcon
     Globe,
     Refresh,
     Power,
-    Folder
+    Folder,
+    Widgets,
+    Style,
+    Size,
+    Position,
+    Animations
 }
 
 internal sealed record GlassMenuEntry(
@@ -45,7 +50,8 @@ internal sealed record GlassMenuEntry(
     string? Shortcut = null,
     Action? OnClick = null,
     GlassMenuIcon Icon = GlassMenuIcon.None,
-    bool HasSubmenu = false);
+    bool HasSubmenu = false,
+    IReadOnlyList<GlassMenuEntry>? SubItems = null);
 
 internal enum GlassPopupMode
 {
@@ -66,11 +72,21 @@ internal sealed class GlassPopupWindow : IDisposable
 {
     private const float PadDip = 22f;
 
+    private readonly string _windowClassName;
+    private readonly MonitorDescriptor _monitor;
     private readonly Compositor _compositor;
     private readonly Direct2DContext _d2d;
+    private readonly CompositionBrush _glassBrush;
     private readonly GlassTheme _theme;
     private readonly float _dpiScale;
     private readonly Action _onClosed;
+    private readonly bool _isChildSubmenu;
+    private readonly Action? _onRootCloseRequested;
+
+    private readonly int _winScreenX;
+    private readonly int _winScreenY;
+    private readonly float _cardWDip;
+    private readonly float _cardHDip;
 
     private readonly DesktopWindowTarget _target;
     private readonly ContainerVisual _rootVisual;
@@ -84,6 +100,10 @@ internal sealed class GlassPopupWindow : IDisposable
     private readonly IReadOnlyList<BackgroundAppItem> _bgApps;
     private readonly Action? _onOpenSettingsMenu;
 
+    // Cascading hover submenu state
+    private GlassPopupWindow? _childSubmenu;
+    private int _openSubmenuIndex = -1;
+
     // Shared thick-pill slider state (used by AudioControl & BrightnessControl)
     private AudioSnapshot _audio;
     private int _brightnessPercent;
@@ -95,10 +115,11 @@ internal sealed class GlassPopupWindow : IDisposable
     private bool _muteHovered;
     private bool _sliderHovered;
 
-    // Flat macOS menu layout
+    // Flat macOS / Lucent cascading menu layout
     private readonly List<float> _separatorYs = [];
     private readonly List<(RectangleF Rect, int Index)> _hitRects = [];
     private bool _menuHasAnyCheckmark;
+    private bool _menuHasAnyIcon;
     private RectangleF _footerBtnRect;
     private int _hoveredIndex = -1;
     private bool _footerHovered;
@@ -135,10 +156,17 @@ internal sealed class GlassPopupWindow : IDisposable
         int brightnessPercent,
         Action<int>? onSliderValueChanged,
         Action? onToggleMute,
-        Action onClosed)
+        Action onClosed,
+        bool isChildSubmenu = false,
+        int childParentCardLeftPx = 0,
+        int childParentCardRightPx = 0,
+        Action? onRootCloseRequested = null)
     {
+        _windowClassName = windowClassName;
+        _monitor = monitor;
         _compositor = compositor;
         _d2d = d2d;
+        _glassBrush = glassBrush;
         _theme = theme;
         _dpiScale = monitor.ScaleFactor;
         _mode = mode;
@@ -153,16 +181,18 @@ internal sealed class GlassPopupWindow : IDisposable
         _onSliderValueChanged = onSliderValueChanged;
         _onToggleMute = onToggleMute;
         _onClosed = onClosed;
+        _isChildSubmenu = isChildSubmenu;
+        _onRootCloseRequested = onRootCloseRequested;
 
         string font = theme.Typography.FontFamily;
         var dw = _d2d.DWriteFactory;
 
-        // Authentic macOS menu typography matching reference: crisp 13.5pt Regular, clean muted shortcuts
-        _itemFont = dw.CreateTextFormat(font, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 13.5f);
+        // Crisp Lucent/macOS menu typography
+        _itemFont = dw.CreateTextFormat(font, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 13.0f);
         _itemFont.ParagraphAlignment = ParagraphAlignment.Center;
         _itemFont.WordWrapping = WordWrapping.NoWrap;
 
-        _shortcutFont = dw.CreateTextFormat(font, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 12.2f);
+        _shortcutFont = dw.CreateTextFormat(font, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 11.8f);
         _shortcutFont.ParagraphAlignment = ParagraphAlignment.Center;
         _shortcutFont.WordWrapping = WordWrapping.NoWrap;
 
@@ -183,9 +213,11 @@ internal sealed class GlassPopupWindow : IDisposable
         _subFont.WordWrapping = WordWrapping.NoWrap;
 
         var (cardW, cardH) = ComputeLayout();
+        _cardWDip = cardW;
+        _cardHDip = cardH;
         float cardRadius = mode switch
         {
-            GlassPopupMode.Menu => 10f,
+            GlassPopupMode.Menu => 14f,
             GlassPopupMode.AudioControl or GlassPopupMode.BrightnessControl => 18f,
             _ => 14f
         };
@@ -194,23 +226,42 @@ internal sealed class GlassPopupWindow : IDisposable
         float winHDip = cardH + PadDip * 2f;
         int winWPx = (int)MathF.Ceiling(winWDip * _dpiScale);
         int winHPx = (int)MathF.Ceiling(winHDip * _dpiScale);
-
-        int idealX = anchorScreenX - winWPx / 2;
-        int idealY = anchorScreenY - winHPx + (int)MathF.Round((PadDip - 8f) * _dpiScale);
-
+        int padFullPx = (int)MathF.Round(PadDip * _dpiScale);
         int padPx = (int)MathF.Round((PadDip - 8f) * _dpiScale);
+
+        int idealX;
+        int idealY;
+        if (isChildSubmenu)
+        {
+            int gapPx = (int)MathF.Round(5f * _dpiScale);
+            int cardWPx = (int)MathF.Ceiling(cardW * _dpiScale);
+            int rightCardX = childParentCardRightPx + gapPx;
+            int leftCardX = childParentCardLeftPx - gapPx - cardWPx;
+            int chosenCardX = (rightCardX + cardWPx <= monitor.Bounds.Right - 6) ? rightCardX : leftCardX;
+            idealX = chosenCardX - padFullPx;
+            idealY = anchorScreenY - padFullPx - (int)MathF.Round(6f * _dpiScale);
+        }
+        else
+        {
+            idealX = anchorScreenX - winWPx / 2;
+            idealY = anchorScreenY - winHPx + padPx;
+        }
+
         int winX = Math.Clamp(idealX, monitor.Bounds.Left - padPx, monitor.Bounds.Right - winWPx + padPx);
         int winY = Math.Clamp(idealY, monitor.Bounds.Top - padPx, monitor.Bounds.Bottom - winHPx + padPx);
+        _winScreenX = winX;
+        _winScreenY = winY;
 
         uint exStyle =
             NativeWin32.WS_EX_TOPMOST |
             NativeWin32.WS_EX_TOOLWINDOW |
-            NativeWin32.WS_EX_NOREDIRECTIONBITMAP;
+            NativeWin32.WS_EX_NOREDIRECTIONBITMAP |
+            (isChildSubmenu ? NativeWin32.WS_EX_NOACTIVATE : 0u);
 
         uint style = NativeWin32.WS_POPUP | NativeWin32.WS_VISIBLE;
 
         Hwnd = HostWin32.CreateWindowExW(
-            exStyle, windowClassName, "GlassBarPopup", style,
+            exStyle, windowClassName, isChildSubmenu ? "GlassBarSubmenu" : "GlassBarPopup", style,
             winX, winY, winWPx, winHPx,
             0, 0, HostWin32.GetModuleHandleW(null), 0);
 
@@ -224,7 +275,7 @@ internal sealed class GlassPopupWindow : IDisposable
 
         _card = new LiquidGlassCapsule(_compositor, _d2d, glassBrush, theme)
         {
-            TintOpacityMultiplier = 0.12f,
+            TintOpacityMultiplier = 0.14f,
             UseFrostedStyle = true
         };
         _card.ApplyTheme(theme);
@@ -233,7 +284,8 @@ internal sealed class GlassPopupWindow : IDisposable
         Redraw();
         _card.PlayEntranceAnimation();
 
-        HostWin32.SetForegroundWindow(Hwnd);
+        if (!isChildSubmenu)
+            HostWin32.SetForegroundWindow(Hwnd);
     }
 
     public static GlassPopupWindow ShowMenu(
@@ -278,16 +330,19 @@ internal sealed class GlassPopupWindow : IDisposable
 
         if (_mode == GlassPopupMode.Menu)
         {
-            // Authentic macOS menu proportions matching reference screenshot:
-            // generous 27 DIP row height, airy 13 DIP separator rhythm, 14 DIP text/divider edge alignment
             _menuHasAnyCheckmark = _menuItems.Any(m => m.IsChecked);
+            _menuHasAnyIcon = _menuItems.Any(m => m.Icon != GlassMenuIcon.None);
             bool hasLongShortcut = _menuItems.Any(m => (m.Shortcut?.Length ?? 0) > 10);
-            float cardW = hasLongShortcut ? 286f : 258f;
+            bool hasLongLabel = _menuItems.Any(m => m.Label.Length > 26);
+
+            float cardW = _isChildSubmenu
+                ? (hasLongLabel ? 236f : 196f)
+                : (hasLongShortcut ? 286f : (hasLongLabel || _menuHasAnyIcon ? 264f : 244f));
 
             const float padY = 6f;
-            const float padX = 5f;
-            const float rowH = 27f;
-            const float sepH = 13f;
+            const float padX = 6f;
+            float rowH = _menuHasAnyIcon ? 31f : 28f;
+            const float sepH = 11f;
 
             float y = padY;
 
@@ -401,13 +456,13 @@ internal sealed class GlassPopupWindow : IDisposable
     {
         using var primaryBrush = dc.CreateSolidColorBrush(primary);
         using var secondaryBrush = dc.CreateSolidColorBrush(secondary);
-        using var shortcutBrush = dc.CreateSolidColorBrush(dark ? new Color4(0.84f, 0.87f, 0.92f, 0.46f) : new Color4(0.18f, 0.21f, 0.26f, 0.42f));
-        using var chevronBrush = dc.CreateSolidColorBrush(dark ? new Color4(0.92f, 0.94f, 0.98f, 0.72f) : new Color4(0.10f, 0.12f, 0.16f, 0.74f));
-        using var whiteBrush = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.98f));
-        using var whiteMutedBrush = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.78f));
-        using var blueSelBrush = dc.CreateSolidColorBrush(new Color4(macBlue.R, macBlue.G, macBlue.B, dark ? 0.86f : 0.92f));
-        using var dangerSelBrush = dc.CreateSolidColorBrush(new Color4(macRed.R, macRed.G, macRed.B, dark ? 0.84f : 0.90f));
-        using var sepBrush = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.14f) : new Color4(0f, 0f, 0f, 0.11f));
+        using var iconMutedBrush = dc.CreateSolidColorBrush(dark ? new Color4(0.84f, 0.87f, 0.93f, 0.78f) : new Color4(0.22f, 0.25f, 0.30f, 0.78f));
+        using var dangerBrush = dc.CreateSolidColorBrush(macRed);
+        using var shortcutBrush = dc.CreateSolidColorBrush(dark ? new Color4(0.84f, 0.87f, 0.92f, 0.48f) : new Color4(0.18f, 0.21f, 0.26f, 0.46f));
+        using var chevronBrush = dc.CreateSolidColorBrush(dark ? new Color4(0.88f, 0.91f, 0.96f, 0.58f) : new Color4(0.16f, 0.19f, 0.24f, 0.56f));
+        using var hoverFillBrush = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.11f) : new Color4(0f, 0f, 0f, 0.075f));
+        using var dangerHoverBrush = dc.CreateSolidColorBrush(new Color4(macRed.R, macRed.G, macRed.B, dark ? 0.18f : 0.12f));
+        using var sepBrush = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.11f) : new Color4(0f, 0f, 0f, 0.09f));
 
         // Clean compact optional header
         if (!string.IsNullOrWhiteSpace(_menuHeader))
@@ -428,60 +483,138 @@ internal sealed class GlassPopupWindow : IDisposable
             dc.DrawText(_menuHeader, _headerFont, new Vortice.Mathematics.Rect(hx, hy, w - hx - 14f, 25f), secondaryBrush);
         }
 
-        // Authentic thin hairline macOS section separators (14px inset left & right, aligned with text & chevrons)
+        // Thin hairline section separators
         foreach (float sy in _separatorYs)
-            dc.DrawLine(new Vector2(14f, sy), new Vector2(w - 14f, sy), sepBrush, 0.9f);
+            dc.DrawLine(new Vector2(14f, sy), new Vector2(w - 14f, sy), sepBrush, 0.85f);
 
-        // Text starts at 14px from card outer edge (rect.X = 5 + 9 = 14) matching reference alignment!
-        float textPadLeft = _menuHasAnyCheckmark ? 22f : 9f;
+        float textPadLeft = _menuHasAnyIcon ? 32f : (_menuHasAnyCheckmark ? 26f : 10f);
 
-        // Clean macOS menu rows
         for (int h = 0; h < _hitRects.Count; h++)
         {
             var (rect, itemIdx) = _hitRects[h];
             GlassMenuEntry item = _menuItems[itemIdx];
-            bool hovered = _hoveredIndex == itemIdx;
+            bool hasSub = item.HasSubmenu || (item.SubItems is { Count: > 0 });
+            bool highlighted = _hoveredIndex == itemIdx || _openSubmenuIndex == itemIdx;
 
-            if (hovered)
-                dc.FillRoundedRectangle(new RoundedRectangle(rect, 5.5f, 5.5f), item.IsDanger ? dangerSelBrush : blueSelBrush);
+            if (highlighted)
+                dc.FillRoundedRectangle(new RoundedRectangle(rect, 7.5f, 7.5f), item.IsDanger ? dangerHoverBrush : hoverFillBrush);
 
-            // Checkmark on left only when checked (exact macOS menu convention)
-            if (item.IsChecked)
+            float cy = rect.Y + rect.Height * 0.5f;
+
+            if (_menuHasAnyIcon && item.Icon != GlassMenuIcon.None)
             {
-                float cx = rect.X + 10f;
-                float cy = rect.Y + rect.Height * 0.5f;
-                var chkBrush = hovered ? whiteBrush : primaryBrush;
-                dc.DrawLine(new Vector2(cx - 3.6f, cy + 0.1f), new Vector2(cx - 0.9f, cy + 2.8f), chkBrush, 1.55f);
-                dc.DrawLine(new Vector2(cx - 0.9f, cy + 2.8f), new Vector2(cx + 3.8f, cy - 2.9f), chkBrush, 1.55f);
+                float icx = rect.X + 15f;
+                DrawMenuIcon(dc, item.Icon, icx, cy, item.IsDanger ? dangerBrush : (highlighted ? primaryBrush : iconMutedBrush));
+            }
+            else if (item.IsChecked)
+            {
+                float cx = rect.X + 12f;
+                var chkBrush = primaryBrush;
+                dc.DrawLine(new Vector2(cx - 3.6f, cy + 0.1f), new Vector2(cx - 0.9f, cy + 2.8f), chkBrush, 1.5f);
+                dc.DrawLine(new Vector2(cx - 0.9f, cy + 2.8f), new Vector2(cx + 3.8f, cy - 2.9f), chkBrush, 1.5f);
             }
 
-            float rightReserve = item.HasSubmenu ? 24f : (string.IsNullOrEmpty(item.Shortcut) ? 10f : 114f);
+            float rightReserve = hasSub ? 24f : (string.IsNullOrEmpty(item.Shortcut) ? 10f : 110f);
             _itemFont.TextAlignment = TextAlignment.Leading;
             dc.DrawText(
                 item.Label,
                 _itemFont,
                 new Vortice.Mathematics.Rect(rect.X + textPadLeft, rect.Y, rect.Width - textPadLeft - rightReserve, rect.Height),
-                hovered ? whiteBrush : primaryBrush);
+                item.IsDanger ? dangerBrush : primaryBrush);
 
-            // Authentic macOS right-aligned muted shortcut text aligned with 14px right margin (rect.Right - 9 = w - 14)
             if (!string.IsNullOrEmpty(item.Shortcut))
             {
                 _shortcutFont.TextAlignment = TextAlignment.Trailing;
                 dc.DrawText(
                     item.Shortcut,
                     _shortcutFont,
-                    new Vortice.Mathematics.Rect(rect.Right - 118f, rect.Y, 109f, rect.Height),
-                    hovered ? whiteMutedBrush : shortcutBrush);
+                    new Vortice.Mathematics.Rect(rect.Right - 114f, rect.Y, 105f, rect.Height),
+                    shortcutBrush);
             }
-            else if (item.HasSubmenu)
+            else if (hasSub)
             {
-                // Crisp macOS '>' submenu chevron aligned cleanly on the right (reference match)
                 float cx = rect.Right - 11.5f;
-                float cy = rect.Y + rect.Height * 0.5f;
-                var chev = hovered ? whiteBrush : chevronBrush;
-                dc.DrawLine(new Vector2(cx - 2.6f, cy - 4.0f), new Vector2(cx + 1.8f, cy), chev, 1.6f);
-                dc.DrawLine(new Vector2(cx + 1.8f, cy), new Vector2(cx - 2.6f, cy + 4.0f), chev, 1.6f);
+                var chev = highlighted ? primaryBrush : chevronBrush;
+                dc.DrawLine(new Vector2(cx - 2.3f, cy - 3.7f), new Vector2(cx + 1.6f, cy), chev, 1.45f);
+                dc.DrawLine(new Vector2(cx + 1.6f, cy), new Vector2(cx - 2.3f, cy + 3.7f), chev, 1.45f);
             }
+        }
+    }
+
+    private static void DrawMenuIcon(ID2D1DeviceContext dc, GlassMenuIcon icon, float cx, float cy, ID2D1Brush b)
+    {
+        switch (icon)
+        {
+            case GlassMenuIcon.Widgets: // 2x2 outlined rounded squares
+                dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(cx - 5.2f, cy - 5.2f, 4.3f, 4.3f), 1.1f, 1.1f), b, 1.25f);
+                dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(cx + 0.9f, cy - 5.2f, 4.3f, 4.3f), 1.1f, 1.1f), b, 1.25f);
+                dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(cx - 5.2f, cy + 0.9f, 4.3f, 4.3f), 1.1f, 1.1f), b, 1.25f);
+                dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(cx + 0.9f, cy + 0.9f, 4.3f, 4.3f), 1.1f, 1.1f), b, 1.25f);
+                break;
+
+            case GlassMenuIcon.Style:
+            case GlassMenuIcon.Theme: // Palette
+                dc.DrawEllipse(new Ellipse(new Vector2(cx, cy), 5.6f, 5.6f), b, 1.3f);
+                dc.FillEllipse(new Ellipse(new Vector2(cx - 2.2f, cy - 1.5f), 1.0f, 1.0f), b);
+                dc.FillEllipse(new Ellipse(new Vector2(cx + 1.4f, cy - 2.3f), 1.0f, 1.0f), b);
+                dc.FillEllipse(new Ellipse(new Vector2(cx - 1.6f, cy + 2.2f), 1.0f, 1.0f), b);
+                break;
+
+            case GlassMenuIcon.Size:
+            case GlassMenuIcon.Compact: // Diagonal ruler
+                dc.DrawLine(new Vector2(cx - 4.8f, cy + 2.0f), new Vector2(cx + 2.0f, cy - 4.8f), b, 1.3f);
+                dc.DrawLine(new Vector2(cx - 2.0f, cy + 4.8f), new Vector2(cx + 4.8f, cy - 2.0f), b, 1.3f);
+                dc.DrawLine(new Vector2(cx - 4.8f, cy + 2.0f), new Vector2(cx - 2.0f, cy + 4.8f), b, 1.3f);
+                dc.DrawLine(new Vector2(cx + 2.0f, cy - 4.8f), new Vector2(cx + 4.8f, cy - 2.0f), b, 1.3f);
+                dc.DrawLine(new Vector2(cx - 1.8f, cy - 0.8f), new Vector2(cx - 0.4f, cy + 0.6f), b, 1.15f);
+                dc.DrawLine(new Vector2(cx + 0.4f, cy - 3.0f), new Vector2(cx + 1.8f, cy - 1.6f), b, 1.15f);
+                break;
+
+            case GlassMenuIcon.Position:
+            case GlassMenuIcon.Monitor: // Stacked layers
+                dc.DrawLine(new Vector2(cx, cy - 5.2f), new Vector2(cx + 5.6f, cy - 2.2f), b, 1.25f);
+                dc.DrawLine(new Vector2(cx + 5.6f, cy - 2.2f), new Vector2(cx, cy + 0.8f), b, 1.25f);
+                dc.DrawLine(new Vector2(cx, cy + 0.8f), new Vector2(cx - 5.6f, cy - 2.2f), b, 1.25f);
+                dc.DrawLine(new Vector2(cx - 5.6f, cy - 2.2f), new Vector2(cx, cy - 5.2f), b, 1.25f);
+                dc.DrawLine(new Vector2(cx - 5.2f, cy + 1.2f), new Vector2(cx, cy + 4.0f), b, 1.25f);
+                dc.DrawLine(new Vector2(cx, cy + 4.0f), new Vector2(cx + 5.2f, cy + 1.2f), b, 1.25f);
+                break;
+
+            case GlassMenuIcon.Animations: // Lightning bolt
+                dc.DrawLine(new Vector2(cx + 1.2f, cy - 5.6f), new Vector2(cx - 3.8f, cy + 0.6f), b, 1.35f);
+                dc.DrawLine(new Vector2(cx - 3.8f, cy + 0.6f), new Vector2(cx + 0.4f, cy + 0.6f), b, 1.35f);
+                dc.DrawLine(new Vector2(cx + 0.4f, cy + 0.6f), new Vector2(cx - 1.2f, cy + 5.6f), b, 1.35f);
+                dc.DrawLine(new Vector2(cx - 1.2f, cy + 5.6f), new Vector2(cx + 3.8f, cy - 0.6f), b, 1.35f);
+                dc.DrawLine(new Vector2(cx + 3.8f, cy - 0.6f), new Vector2(cx - 0.4f, cy - 0.6f), b, 1.35f);
+                dc.DrawLine(new Vector2(cx - 0.4f, cy - 0.6f), new Vector2(cx + 1.2f, cy - 5.6f), b, 1.35f);
+                break;
+
+            case GlassMenuIcon.Settings: // Gear
+                dc.DrawEllipse(new Ellipse(new Vector2(cx, cy), 2.8f, 2.8f), b, 1.35f);
+                for (int i = 0; i < 6; i++)
+                {
+                    float ang = i * MathF.PI / 3f;
+                    dc.DrawLine(
+                        new Vector2(cx + MathF.Cos(ang) * 4.0f, cy + MathF.Sin(ang) * 4.0f),
+                        new Vector2(cx + MathF.Cos(ang) * 5.8f, cy + MathF.Sin(ang) * 5.8f),
+                        b, 1.45f);
+                }
+                break;
+
+            case GlassMenuIcon.Power: // Power icon
+                dc.DrawEllipse(new Ellipse(new Vector2(cx, cy + 0.8f), 4.8f, 4.8f), b, 1.35f);
+                dc.DrawLine(new Vector2(cx, cy - 5.4f), new Vector2(cx, cy + 0.2f), b, 1.45f);
+                break;
+
+            case GlassMenuIcon.Pin: // Pin / Plus circle
+                dc.DrawEllipse(new Ellipse(new Vector2(cx, cy), 5.2f, 5.2f), b, 1.3f);
+                dc.DrawLine(new Vector2(cx - 2.6f, cy), new Vector2(cx + 2.6f, cy), b, 1.3f);
+                dc.DrawLine(new Vector2(cx, cy - 2.6f), new Vector2(cx, cy + 2.6f), b, 1.3f);
+                break;
+
+            default:
+                dc.DrawEllipse(new Ellipse(new Vector2(cx, cy), 4.5f, 4.5f), b, 1.3f);
+                break;
         }
     }
 
@@ -705,12 +838,29 @@ internal sealed class GlassPopupWindow : IDisposable
         dc.DrawLine(new Vector2(cx + 1.6f, cy), new Vector2(cx - 2.4f, cy + 3.6f), chevBrush, 1.45f);
     }
 
+    public bool TryHandleMessage(nint hwnd, uint msg, nint wParam, nint lParam, out nint result)
+    {
+        if (hwnd == Hwnd)
+        {
+            result = HandleMessage(msg, wParam, lParam);
+            return true;
+        }
+        if (_childSubmenu is not null && _childSubmenu.TryHandleMessage(hwnd, msg, wParam, lParam, out result))
+            return true;
+
+        result = 0;
+        return false;
+    }
+
     public nint HandleMessage(uint msg, nint wParam, nint lParam)
     {
         switch (msg)
         {
+            case HostWin32.WM_MOUSEACTIVATE when _isChildSubmenu:
+                return HostWin32.MA_NOACTIVATE;
+
             case HostWin32.WM_ACTIVATE:
-                if ((wParam & 0xFFFF) == HostWin32.WA_INACTIVE)
+                if (!_isChildSubmenu && (wParam & 0xFFFF) == HostWin32.WA_INACTIVE)
                     Close();
                 return 0;
 
@@ -864,7 +1014,70 @@ internal sealed class GlassPopupWindow : IDisposable
         {
             _hoveredIndex = nextHover;
             _footerHovered = nextFooter;
+
+            if (_mode == GlassPopupMode.Menu)
+                SyncHoverSubmenu(nextHover);
+
             Redraw();
+        }
+    }
+
+    private void SyncHoverSubmenu(int hoveredIndex)
+    {
+        if (hoveredIndex < 0 || hoveredIndex >= _menuItems.Count)
+            return;
+
+        var item = _menuItems[hoveredIndex];
+        if (item.SubItems is { Count: > 0 })
+        {
+            if (_openSubmenuIndex == hoveredIndex && _childSubmenu is not null)
+                return;
+
+            CloseChildSubmenu();
+
+            RectangleF rowRect = default;
+            foreach (var (r, idx) in _hitRects)
+            {
+                if (idx == hoveredIndex) { rowRect = r; break; }
+            }
+
+            int cardLeftPx = _winScreenX + (int)MathF.Round(PadDip * _dpiScale);
+            int cardRightPx = cardLeftPx + (int)MathF.Ceiling(_cardWDip * _dpiScale);
+            int rowTopScreenY = _winScreenY + (int)MathF.Round((PadDip + rowRect.Y) * _dpiScale);
+
+            _openSubmenuIndex = hoveredIndex;
+            _childSubmenu = new GlassPopupWindow(
+                _windowClassName, _monitor,
+                anchorScreenX: cardRightPx,
+                anchorScreenY: rowTopScreenY,
+                _compositor, _d2d, _glassBrush, _theme,
+                GlassPopupMode.Menu,
+                null, 0, null,
+                item.SubItems, [], null, default, 0, null, null,
+                onClosed: () =>
+                {
+                    _childSubmenu = null;
+                    _openSubmenuIndex = -1;
+                },
+                isChildSubmenu: true,
+                childParentCardLeftPx: cardLeftPx,
+                childParentCardRightPx: cardRightPx,
+                onRootCloseRequested: _onRootCloseRequested ?? Close);
+        }
+        else if (_childSubmenu is not null)
+        {
+            CloseChildSubmenu();
+        }
+    }
+
+    private void CloseChildSubmenu()
+    {
+        if (_childSubmenu is not null)
+        {
+            var child = _childSubmenu;
+            _childSubmenu = null;
+            _openSubmenuIndex = -1;
+            child.Dispose();
         }
     }
 
@@ -884,12 +1097,25 @@ internal sealed class GlassPopupWindow : IDisposable
 
         if (_mode == GlassPopupMode.Menu)
         {
-            Action? action = _hoveredIndex >= 0 && _hoveredIndex < _menuItems.Count
-                ? _menuItems[_hoveredIndex].OnClick
-                : null;
-            ClosedByMenuAction = action is not null;
+            if (_hoveredIndex >= 0 && _hoveredIndex < _menuItems.Count)
+            {
+                var clickedItem = _menuItems[_hoveredIndex];
+                if (clickedItem.SubItems is { Count: > 0 } && clickedItem.OnClick is null)
+                {
+                    SyncHoverSubmenu(_hoveredIndex);
+                    return;
+                }
+
+                Action? action = clickedItem.OnClick;
+                ClosedByMenuAction = action is not null;
+                if (_isChildSubmenu && _onRootCloseRequested is not null)
+                    _onRootCloseRequested();
+                else
+                    Close();
+                action?.Invoke();
+                return;
+            }
             Close();
-            action?.Invoke();
         }
         else
         {
@@ -921,6 +1147,8 @@ internal sealed class GlassPopupWindow : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+
+        CloseChildSubmenu();
 
         if (_isDraggingSlider)
             HostWin32.ReleaseCapture();
