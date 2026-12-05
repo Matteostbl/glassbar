@@ -27,30 +27,30 @@ namespace GlassBar.Host;
 /// </summary>
 internal sealed class GlassStartMenuWindow : IDisposable
 {
-    private const float PadDip = 24f;
-    private const float CardW = 468f;
-    private const float CardH = 448f;
-    private const float OuterRadius = 18f;
+    private const float PadDip = 26f;
+    private const float CardW = 556f;
+    private const float CardH = 520f;
+    private const float OuterRadius = 20f;
 
-    private const float SearchX = 14f;
-    private const float SearchY = 14f;
-    private const float SearchW = CardW - 28f;
-    private const float SearchH = 34f;
-    private const float SearchRadius = 11f;
+    private const float SearchX = 16f;
+    private const float SearchY = 16f;
+    private const float SearchW = CardW - 32f;
+    private const float SearchH = 40f;
+    private const float SearchRadius = 13f;
 
-    private const float SectionHeaderY = 58f;
-    private const float AppsGridTop = 82f;
-    private const float HomeAppsGridBottom = 220f;
-    private const float DividerY = 228f;
-    private const float QuickGridTop = 238f;
-    private const float FooterH = 48f;
-    private const float FooterY = CardH - FooterH; // 400
-    private const float FullAppsBottom = FooterY - 8f; // 392
+    private const float SectionHeaderY = 68f;
+    private const float AppsGridTop = 94f;
+    private const float HomeAppsGridBottom = 256f;
+    private const float DividerY = 266f;
+    private const float QuickGridTop = 278f;
+    private const float FooterH = 54f;
+    private const float FooterY = CardH - FooterH; // 466
+    private const float FullAppsBottom = FooterY - 10f; // 456
 
     private const int Cols = 6;
-    private const float GridPadX = 14f;
-    private const float CellW = (CardW - GridPadX * 2f) / Cols; // 73.33
-    private const float CellH = 68f;
+    private const float GridPadX = 16f;
+    private const float CellW = (CardW - GridPadX * 2f) / Cols; // 87.33
+    private const float CellH = 80f;
 
     private readonly Compositor _compositor;
     private readonly Direct2DContext _d2d;
@@ -181,14 +181,14 @@ internal sealed class GlassStartMenuWindow : IDisposable
 
         string font = theme.Typography.FontFamily;
         var dw = _d2d;
-        _searchFont = MakeFmt(dw, font, FontWeight.Normal, 13.0f);
-        _sectionFont = MakeFmt(dw, font, FontWeight.SemiBold, 11.8f);
-        _itemNameFont = MakeFmt(dw, font, FontWeight.Normal, 10.3f);
-        _itemSubFont = MakeFmt(dw, font, FontWeight.Normal, 9.6f);
-        _optionTitleFont = MakeFmt(dw, font, FontWeight.Medium, 11.6f);
-        _optionSubFont = MakeFmt(dw, font, FontWeight.Normal, 10.0f);
-        _footerUserFont = MakeFmt(dw, font, FontWeight.Medium, 12.0f);
-        _badgeFont = MakeFmt(dw, font, FontWeight.SemiBold, 10.4f);
+        _searchFont = MakeFmt(dw, font, FontWeight.Normal, 14.2f);
+        _sectionFont = MakeFmt(dw, font, FontWeight.SemiBold, 13.0f);
+        _itemNameFont = MakeFmt(dw, font, FontWeight.Normal, 11.3f);
+        _itemSubFont = MakeFmt(dw, font, FontWeight.Normal, 10.2f);
+        _optionTitleFont = MakeFmt(dw, font, FontWeight.Medium, 12.6f);
+        _optionSubFont = MakeFmt(dw, font, FontWeight.Normal, 10.8f);
+        _footerUserFont = MakeFmt(dw, font, FontWeight.Medium, 13.0f);
+        _badgeFont = MakeFmt(dw, font, FontWeight.SemiBold, 11.2f);
 
         int winW = (int)MathF.Ceiling((CardW + PadDip * 2f) * _dpiScale);
         int winH = (int)MathF.Ceiling((CardH + PadDip * 2f) * _dpiScale);
@@ -841,10 +841,10 @@ internal sealed class GlassStartMenuWindow : IDisposable
                 }
 
                 var entry = _displayedItems[i];
-                float baseIcon = 34f;
+                float baseIcon = 40f;
                 float iconSize = baseIcon * (1f + 0.06f * hov) * pressScale;
                 float iconCx = drawRect.X + drawRect.Width * 0.5f;
-                float iconCy = drawRect.Y + 23f - 1.0f * hov;
+                float iconCy = drawRect.Y + 27f - 1.2f * hov;
                 var iconRect = new RectangleF(iconCx - iconSize * 0.5f, iconCy - iconSize * 0.5f, iconSize, iconSize);
 
                 if (entry.App is not null)
@@ -880,11 +880,11 @@ internal sealed class GlassStartMenuWindow : IDisposable
                 }
 
                 // Crisp centered label directly under icon (matching screenshot typography!)
-                string label = Truncate(entry.DisplayName, 11);
+                string label = Truncate(entry.DisplayName, 13);
                 using var lblBrush = dc.CreateSolidColorBrush(WithAlpha(hov > 0.25f ? primary : new Color4(primary.R, primary.G, primary.B, 0.88f), itemAlpha));
                 _itemNameFont.TextAlignment = TextAlignment.Center;
                 dc.DrawText(label, _itemNameFont,
-                    new Vortice.Mathematics.Rect(drawRect.X + 1f, drawRect.Y + 44f, drawRect.Width - 2f, 16f), lblBrush);
+                    new Vortice.Mathematics.Rect(drawRect.X + 1f, drawRect.Y + 52f, drawRect.Width - 2f, 18f), lblBrush);
             }
         }
 
@@ -917,11 +917,11 @@ internal sealed class GlassStartMenuWindow : IDisposable
             ("opt_glassset", "Réglages GlassBar", startDark ? "Thème sombre · Changer" : "Thème clair · Changer", 5, () => { Close(); _onOpenSettings(); })
         ];
 
-        const float padX = 14f;
-        const float gapX = 10f;
-        const float gapY = 4f;
-        float colW = (CardW - padX * 2f - gapX) * 0.5f; // 215
-        const float rowH = 44f;
+        const float padX = 16f;
+        const float gapX = 12f;
+        const float gapY = 6f;
+        float colW = (CardW - padX * 2f - gapX) * 0.5f; // 256
+        const float rowH = 52f;
 
         for (int i = 0; i < options.Length; i++)
         {
@@ -950,8 +950,8 @@ internal sealed class GlassStartMenuWindow : IDisposable
             }
 
             // Soft circular/squircle icon chip on left
-            float chipSize = 28f;
-            float chipX = drawRect.X + 8f;
+            float chipSize = 32f;
+            float chipX = drawRect.X + 10f;
             float chipY = drawRect.Y + (drawRect.Height - chipSize) * 0.5f;
             var chipRect = new RectangleF(chipX, chipY, chipSize, chipSize);
             Color4 chipBg = dark
@@ -973,17 +973,17 @@ internal sealed class GlassStartMenuWindow : IDisposable
                 DrawQuickOptionIcon(dc, opt.IconKind, chipX + chipSize * 0.5f, chipY + chipSize * 0.5f, ib);
 
             // Title + live status subtitle
-            float textX = chipRect.Right + 9f;
-            float textW = drawRect.Right - textX - 18f;
+            float textX = chipRect.Right + 11f;
+            float textW = drawRect.Right - textX - 20f;
             using (var pb = dc.CreateSolidColorBrush(primary))
             {
                 _optionTitleFont.TextAlignment = TextAlignment.Leading;
-                dc.DrawText(opt.Title, _optionTitleFont, new Vortice.Mathematics.Rect(textX, drawRect.Y + 6.5f, textW, 15.5f), pb);
+                dc.DrawText(opt.Title, _optionTitleFont, new Vortice.Mathematics.Rect(textX, drawRect.Y + 9.0f, textW, 17f), pb);
             }
             using (var sb = dc.CreateSolidColorBrush(secondary))
             {
                 _optionSubFont.TextAlignment = TextAlignment.Leading;
-                dc.DrawText(Truncate(opt.Sub, 24), _optionSubFont, new Vortice.Mathematics.Rect(textX, drawRect.Y + 22.5f, textW, 14f), sb);
+                dc.DrawText(Truncate(opt.Sub, 28), _optionSubFont, new Vortice.Mathematics.Rect(textX, drawRect.Y + 27.0f, textW, 15f), sb);
             }
 
             // Minimal right chevron '>'
