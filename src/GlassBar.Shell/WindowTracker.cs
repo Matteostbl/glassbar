@@ -81,6 +81,12 @@ public sealed class WindowTracker : IDisposable
     private const uint LR_LOADFROMFILE = 0x00000010;
 
     public event Action? WindowsChanged;
+    public event Action<nint>? WindowMinimizeStarting;
+    public event Action<nint>? WindowMinimizeEnded;
+    public event Action<nint>? WindowDestroyed;
+
+    public enum RevealDesktopActionKind { None, Minimize, Restore }
+    public readonly record struct RevealDesktopPlan(RevealDesktopActionKind Action, IReadOnlyList<nint> Hwnds, nint ActiveHwnd);
 
     public IReadOnlyList<TrackedWindow> CurrentWindows { get; private set; } = [];
 
@@ -117,10 +123,19 @@ public sealed class WindowTracker : IDisposable
         if (hwnd == 0 || idObject != 0) // OBJID_WINDOW == 0
             return;
 
-        if (eventType == NativeWin32.EVENT_OBJECT_DESTROY && _ownedIconCache.Remove(hwnd, out var oldEntry))
+        if (eventType == NativeWin32.EVENT_OBJECT_DESTROY)
         {
-            if (oldEntry.Icon != 0)
+            if (_ownedIconCache.Remove(hwnd, out var oldEntry) && oldEntry.Icon != 0)
                 NativeWin32.DestroyIcon(oldEntry.Icon);
+            WindowDestroyed?.Invoke(hwnd);
+        }
+        else if (eventType == NativeWin32.EVENT_SYSTEM_MINIMIZESTART)
+        {
+            WindowMinimizeStarting?.Invoke(hwnd);
+        }
+        else if (eventType == NativeWin32.EVENT_SYSTEM_MINIMIZEEND)
+        {
+            WindowMinimizeEnded?.Invoke(hwnd);
         }
 
         Refresh();
@@ -542,7 +557,7 @@ public sealed class WindowTracker : IDisposable
     ///   on that monitor (saving their exact Z-order and active window) so you can view/click the Desktop.
     /// - 2nd click restores all saved windows right back to their exact previous Z-order, maximized state, and focus.
     /// </summary>
-    public bool ToggleRevealDesktop(nint monitorHandle)
+    public RevealDesktopPlan PrepareRevealDesktopAction(nint monitorHandle)
     {
         Refresh();
 
@@ -561,15 +576,8 @@ public sealed class WindowTracker : IDisposable
 
             if (openOnMonitor.Count == 0 && stillMinimized.Count > 0)
             {
-                // Restore bottom-to-top so original Z-order is preserved cleanly
-                for (int i = stillMinimized.Count - 1; i >= 0; i--)
-                    NativeWin32.ShowWindowAsync(stillMinimized[i], NativeWin32.SW_RESTORE);
-
-                if (saved.ActiveHwnd != 0 && NativeWin32.IsWindow(saved.ActiveHwnd))
-                    NativeWin32.SetForegroundWindow(saved.ActiveHwnd);
-
                 _revealedDesktopByMonitor.Remove(monitorHandle);
-                return false;
+                return new RevealDesktopPlan(RevealDesktopActionKind.Restore, stillMinimized, saved.ActiveHwnd);
             }
         }
 
@@ -579,10 +587,31 @@ public sealed class WindowTracker : IDisposable
             nint activeOnMon = openOnMonitor.Any(w => w.Hwnd == fg) ? fg : openOnMonitor[0].Hwnd;
             var hwnds = openOnMonitor.Select(w => w.Hwnd).ToList();
             _revealedDesktopByMonitor[monitorHandle] = (hwnds, activeOnMon);
+            return new RevealDesktopPlan(RevealDesktopActionKind.Minimize, hwnds, activeOnMon);
+        }
 
-            foreach (nint h in hwnds)
+        return new RevealDesktopPlan(RevealDesktopActionKind.None, [], 0);
+    }
+
+    public bool ToggleRevealDesktop(nint monitorHandle)
+    {
+        var plan = PrepareRevealDesktopAction(monitorHandle);
+        if (plan.Action == RevealDesktopActionKind.Restore)
+        {
+            // Restore bottom-to-top so original Z-order is preserved cleanly
+            for (int i = plan.Hwnds.Count - 1; i >= 0; i--)
+                NativeWin32.ShowWindowAsync(plan.Hwnds[i], NativeWin32.SW_RESTORE);
+
+            if (plan.ActiveHwnd != 0 && NativeWin32.IsWindow(plan.ActiveHwnd))
+                NativeWin32.SetForegroundWindow(plan.ActiveHwnd);
+
+            return false;
+        }
+
+        if (plan.Action == RevealDesktopActionKind.Minimize)
+        {
+            foreach (nint h in plan.Hwnds)
                 NativeWin32.ShowWindowAsync(h, NativeWin32.SW_MINIMIZE);
-
             return true;
         }
 

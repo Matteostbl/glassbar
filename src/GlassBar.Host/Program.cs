@@ -63,6 +63,7 @@ internal static class Program
     private static GlassTheme _activeTheme = _darkTheme;
     private static nint _messageHwnd;
     private static HighResFramePacer? _framePacer;
+    private static GenieEffectCoordinator? _genieCoordinator;
 
     [STAThread]
     private static void Main()
@@ -142,6 +143,15 @@ internal static class Program
 
             _windowTracker = new WindowTracker();
             _windowTracker.WindowsChanged += OnWindowsChanged;
+            _genieCoordinator = new GenieEffectCoordinator(
+                WindowClassName,
+                _compositor,
+                _d2d,
+                () => Settings,
+                onAnimationStarted: () => _framePacer?.Start());
+            _windowTracker.WindowMinimizeStarting += hwnd => _genieCoordinator?.OnExternalMinimizeStart(hwnd);
+            _windowTracker.WindowMinimizeEnded += hwnd => _genieCoordinator?.OnExternalMinimizeEnd(hwnd);
+            _windowTracker.WindowDestroyed += hwnd => _genieCoordinator?.OnWindowDestroyed(hwnd);
             _windowTracker.Start();
 
             _winKeyInterceptor = new WindowsKeyInterceptor(
@@ -453,10 +463,23 @@ internal static class Program
                 onToggleRevealDesktop: bar =>
                 {
                     CloseActivePopup();
-                    _windowTracker?.ToggleRevealDesktop(bar.Monitor.Handle);
+                    if (_windowTracker is not null)
+                    {
+                        if (_genieCoordinator is not null)
+                            _genieCoordinator.ToggleRevealDesktop(bar.Monitor.Handle, _windowTracker);
+                        else
+                            _windowTracker.ToggleRevealDesktop(bar.Monitor.Handle);
+                    }
                 });
 
             bar.OnAnimationStarted = () => _framePacer?.Start();
+            bar.OnActivateOrToggleWindow = hwnd =>
+            {
+                if (_genieCoordinator is not null)
+                    _genieCoordinator.ActivateOrToggleMinimize(hwnd);
+                else
+                    WindowTracker.ActivateOrToggleMinimize(hwnd);
+            };
             WindowsByHwnd[bar.Hwnd] = bar;
             int hrHostBackdrop = CompositionInterop.EnableHostBackdropBrush(bar.Hwnd);
             Log(Path.Combine(AppContext.BaseDirectory, "glassbar.log"), $"Monitor {monitor.DeviceName} ({monitor.RefreshRateHz}Hz, pacer {targetHz}Hz): DWMWA_USE_HOSTBACKDROPBRUSH hr=0x{hrHostBackdrop:X8}");
@@ -467,6 +490,7 @@ internal static class Program
             }
         }
 
+        _genieCoordinator?.RebuildMonitors(WindowsByHwnd.Values);
         _brightnessProvider?.PrimeMonitorsAsync(monitors.Select(m => m.Handle));
         _ = Task.Run(() => StartMenuAppsScanner.GetInstalledApps());
 
@@ -1105,7 +1129,13 @@ internal static class Program
             WindowClassName, sourceBar.Monitor, anchorX, anchorY,
             _compositor, _d2d, _sharedGlassBrush, _activeTheme,
             key, app.OpenWindows,
-            onSelectWindow: WindowTracker.FocusWindow,
+            onSelectWindow: hwnd =>
+            {
+                if (_genieCoordinator is not null)
+                    _genieCoordinator.FocusWindow(hwnd);
+                else
+                    WindowTracker.FocusWindow(hwnd);
+            },
             onCloseWindow: WindowTracker.CloseWindow,
             onClosed: () => _windowPicker = null);
     }
@@ -1125,7 +1155,11 @@ internal static class Program
             if (app.IsRunning && app.RunningHwnd != 0)
             {
                 items.Add(new(app.IsMinimized ? "Afficher Paramètres" : (app.IsActive ? "Masquer Paramètres" : "Afficher Paramètres"),
-                    OnClick: () => WindowTracker.ActivateOrToggleMinimize(app.RunningHwnd)));
+                    OnClick: () =>
+                    {
+                        if (_genieCoordinator is not null) _genieCoordinator.ActivateOrToggleMinimize(app.RunningHwnd);
+                        else WindowTracker.ActivateOrToggleMinimize(app.RunningHwnd);
+                    }));
             }
             else
             {
@@ -1136,7 +1170,11 @@ internal static class Program
         else if (app.IsRunning && app.RunningHwnd != 0)
         {
             items.Add(new(app.IsMinimized ? $"Afficher {appName}" : (app.IsActive ? $"Masquer {appName}" : $"Afficher {appName}"),
-                OnClick: () => WindowTracker.ActivateOrToggleMinimize(app.RunningHwnd)));
+                OnClick: () =>
+                {
+                    if (_genieCoordinator is not null) _genieCoordinator.ActivateOrToggleMinimize(app.RunningHwnd);
+                    else WindowTracker.ActivateOrToggleMinimize(app.RunningHwnd);
+                }));
             if (!string.IsNullOrWhiteSpace(app.ExecutablePath))
             {
                 items.Add(new("Nouvelle fenêtre",
@@ -1934,6 +1972,12 @@ internal static class Program
                                 anyBarAnimating = true;
                         }
                     }
+                    if (_genieCoordinator is not null && _genieCoordinator.IsAnimating)
+                    {
+                        _genieCoordinator.TickAll();
+                        if (_genieCoordinator.IsAnimating)
+                            anyBarAnimating = true;
+                    }
                     if (!anyBarAnimating)
                         _framePacer?.Stop();
                     return 0;
@@ -1981,6 +2025,8 @@ internal static class Program
 
         _framePacer?.Dispose();
         _framePacer = null;
+        _genieCoordinator?.Dispose();
+        _genieCoordinator = null;
         foreach (var bar in WindowsByHwnd.Values.ToList())
             bar.Dispose();
         WindowsByHwnd.Clear();

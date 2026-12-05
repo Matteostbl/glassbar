@@ -24,6 +24,16 @@ public sealed record IconTileAnalysis(
     float CropRight,
     float CropBottom);
 
+public sealed record CapturedWindowFrame(
+    ID2D1Bitmap1 Bitmap,
+    int ScreenLeft,
+    int ScreenTop,
+    int WidthPx,
+    int HeightPx) : IDisposable
+{
+    public void Dispose() => Bitmap.Dispose();
+}
+
 public sealed class Direct2DContext : IDisposable
 {
     public ID3D11Device D3DDevice { get; }
@@ -345,6 +355,7 @@ public sealed class Direct2DContext : IDisposable
     [DllImport("user32.dll")] private static extern bool PrintWindow(nint hwnd, nint hdcBlt, uint nFlags);
     [DllImport("user32.dll")] private static extern nint GetDC(nint hwnd);
     [DllImport("user32.dll")] private static extern int ReleaseDC(nint hwnd, nint hdc);
+    [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(nint hwnd, uint dwAttribute, out RECT pvAttribute, int cbAttribute);
     [DllImport("gdi32.dll")] private static extern nint CreateCompatibleDC(nint hdc);
     [DllImport("gdi32.dll")] private static extern bool DeleteDC(nint hdc);
     [DllImport("gdi32.dll")] private static extern nint CreateCompatibleBitmap(nint hdc, int w, int h);
@@ -352,6 +363,117 @@ public sealed class Direct2DContext : IDisposable
     [DllImport("gdi32.dll")] private static extern bool DeleteObject(nint hObj);
 
     private const uint PW_RENDERFULLCONTENT = 0x00000002;
+    private const uint DWMWA_EXTENDED_FRAME_BOUNDS = 9;
+
+    /// <summary>
+    /// Captures a window's exact visible bounds (cropped to DWMWA_EXTENDED_FRAME_BOUNDS to strip
+    /// invisible Windows 11 resize shadow borders) into a GPU-resident ID2D1Bitmap1 on D2DDevice,
+    /// ready for zero-allocation 144Hz Genie warp rendering across any monitor.
+    /// </summary>
+    public CapturedWindowFrame? CaptureWindowFrame(nint targetHwnd, bool allowIconic = false)
+    {
+        if (_disposed || targetHwnd == 0 || (!allowIconic && IsIconic(targetHwnd)))
+            return null;
+
+        if (!GetWindowRect(targetHwnd, out RECT winRect))
+            return null;
+
+        int winW = winRect.Right - winRect.Left;
+        int winH = winRect.Bottom - winRect.Top;
+        if (winW < 64 || winH < 64 || winW > 6000 || winH > 6000)
+            return null;
+
+        // Guard against already-minimized off-screen coordinates (-32000, -32000)
+        if (winRect.Left < -10000 || winRect.Top < -10000)
+            return null;
+
+        RECT extRect = winRect;
+        if (DwmGetWindowAttribute(targetHwnd, DWMWA_EXTENDED_FRAME_BOUNDS, out RECT dwmRect, Marshal.SizeOf<RECT>()) == 0 &&
+            dwmRect.Right > dwmRect.Left + 32 && dwmRect.Bottom > dwmRect.Top + 32 &&
+            dwmRect.Left > -10000 && dwmRect.Top > -10000)
+        {
+            extRect = dwmRect;
+        }
+
+        int cropX = Math.Clamp(extRect.Left - winRect.Left, 0, Math.Max(0, winW - 1));
+        int cropY = Math.Clamp(extRect.Top - winRect.Top, 0, Math.Max(0, winH - 1));
+        int cropW = Math.Clamp(extRect.Right - extRect.Left, 1, winW - cropX);
+        int cropH = Math.Clamp(extRect.Bottom - extRect.Top, 1, winH - cropY);
+        if (cropW < 48 || cropH < 48)
+            return null;
+
+        nint screenDc = GetDC(0);
+        if (screenDc == 0) return null;
+
+        nint memDc = 0;
+        nint hBmp = 0;
+        nint oldObj = 0;
+        try
+        {
+            memDc = CreateCompatibleDC(screenDc);
+            hBmp = CreateCompatibleBitmap(screenDc, winW, winH);
+            if (memDc == 0 || hBmp == 0) return null;
+
+            oldObj = SelectObject(memDc, hBmp);
+            bool ok = PrintWindow(targetHwnd, memDc, PW_RENDERFULLCONTENT);
+            SelectObject(memDc, oldObj);
+            oldObj = 0;
+
+            if (!ok) return null;
+
+            using IWICBitmap wicBmp = WicFactory.CreateBitmapFromHBITMAP(hBmp, 0, BitmapAlphaChannelOption.IgnoreAlpha);
+            using IWICFormatConverter conv = WicFactory.CreateFormatConverter();
+            conv.Initialize(
+                wicBmp,
+                PixelFormat.Format32bppPBGRA,
+                BitmapDitherType.None,
+                null,
+                0.0,
+                BitmapPaletteType.Custom);
+
+            using ID2D1Bitmap fullBmp = _offscreenDc.CreateBitmapFromWicBitmap(conv);
+
+            var props = new BitmapProperties1(
+                new Vortice.DCommon.PixelFormat(Format.B8G8R8A8_UNorm, Vortice.DCommon.AlphaMode.Premultiplied),
+                96f,
+                96f,
+                BitmapOptions.Target);
+
+            ID2D1Bitmap1 croppedTarget = _offscreenDc.CreateBitmap(new SizeI(cropW, cropH), IntPtr.Zero, 0, props);
+            _offscreenDc.Target = croppedTarget;
+            _offscreenDc.BeginDraw();
+            try
+            {
+                _offscreenDc.Transform = Matrix3x2.Identity;
+                _offscreenDc.Clear(new Color4(0f, 0f, 0f, 0f));
+                _offscreenDc.DrawBitmap(
+                    fullBmp,
+                    new Vortice.RawRectF(0f, 0f, cropW, cropH),
+                    1f,
+                    Vortice.Direct2D1.InterpolationMode.Linear,
+                    new Vortice.RawRectF(cropX, cropY, cropX + cropW, cropY + cropH),
+                    null);
+            }
+            finally
+            {
+                _offscreenDc.EndDraw();
+                _offscreenDc.Target = null;
+            }
+
+            return new CapturedWindowFrame(croppedTarget, winRect.Left + cropX, winRect.Top + cropY, cropW, cropH);
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            if (oldObj != 0 && memDc != 0) SelectObject(memDc, oldObj);
+            if (hBmp != 0) DeleteObject(hBmp);
+            if (memDc != 0) DeleteDC(memDc);
+            ReleaseDC(0, screenDc);
+        }
+    }
 
     /// <summary>
     /// Captures a crisp live preview bitmap of a non-minimized window via Win32 PrintWindow(PW_RENDERFULLCONTENT)

@@ -120,6 +120,48 @@ internal sealed class GlassBarWindow : IDisposable
 
     public bool IsAnimating => _magnifyTimerActive;
     public Action? OnAnimationStarted { get; set; }
+    public Action<nint>? OnActivateOrToggleWindow { get; set; }
+
+    /// <summary>
+    /// Returns the exact physical screen coordinates (center X, dock top entry Y, tile width px)
+    /// of the dock icon associated with <paramref name="hwnd"/> on this monitor, falling back to
+    /// the dock center if no matching icon slot is present.
+    /// </summary>
+    public (int ScreenX, int ScreenY, float IconWidthPx) GetAppIconScreenAnchor(nint hwnd)
+    {
+        float dockTopDip = _dockCapsule.Y + 4f;
+        int screenY = _winScreenY + (int)MathF.Round(dockTopDip * _dpiScale);
+        float iconWidthPx = MathF.Max(28f, _theme.Layout.IconSize * _dpiScale);
+
+        for (int i = 0; i < _appSlots.Count; i++)
+        {
+            var slot = _appSlots[i];
+            if (slot.IsClosing) continue;
+            bool match = slot.App.RunningHwnd == hwnd;
+            if (!match && slot.App.OpenWindows.Count > 0)
+            {
+                for (int w = 0; w < slot.App.OpenWindows.Count; w++)
+                {
+                    if (slot.App.OpenWindows[w].Hwnd == hwnd)
+                    {
+                        match = true;
+                        break;
+                    }
+                }
+            }
+
+            if (match)
+            {
+                float centerClientDip = _dockCapsule.X + slot.Rect.X + slot.Rect.Width * 0.5f;
+                int screenX = _winScreenX + (int)MathF.Round(centerClientDip * _dpiScale);
+                return (screenX, screenY, iconWidthPx);
+            }
+        }
+
+        // Fallback: center of dock capsule on this monitor
+        float fallbackCenterDip = _dockCapsule.X + _dockCapsule.WidthDip * 0.5f;
+        return (_winScreenX + (int)MathF.Round(fallbackCenterDip * _dpiScale), screenY, iconWidthPx);
+    }
 
     private readonly record struct HitZone(string Id, float X, float Y, float W, float H, int AppIndex = -1);
     private readonly List<HitZone> _zones = [];
@@ -2753,7 +2795,12 @@ internal sealed class GlassBarWindow : IDisposable
                         _onShowWindowPicker(this, app, px, py);
                     }
                     else if (app.IsRunning && app.RunningHwnd != 0)
-                        WindowTracker.ActivateOrToggleMinimize(app.RunningHwnd);
+                    {
+                        if (OnActivateOrToggleWindow is not null)
+                            OnActivateOrToggleWindow(app.RunningHwnd);
+                        else
+                            WindowTracker.ActivateOrToggleMinimize(app.RunningHwnd);
+                    }
                     else if (app.ExecutablePath.Equals("glassbar://settings", StringComparison.OrdinalIgnoreCase))
                         ShellActions.OpenSettingsUri("ms-settings:");
                     else
