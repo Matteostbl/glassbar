@@ -708,7 +708,7 @@ internal sealed class GlassBarWindow : IDisposable
         float fixedWidth = padX * 2f + startW + gap + circleBtnSize + circleGap;
         if (_showMusic) fixedWidth += curMusicW + gap * musicEase;
         if (_showCalendar) fixedWidth += calendarW + gap;
-        if (_showSystem) fixedWidth += (circleBtnSize + circleGap) * 3f;
+        if (_showSystem) fixedWidth += (circleBtnSize + circleGap) * 2f;
         if (_showClock) fixedWidth += clockW;
         if (anyRightItem) fixedWidth += dividerSpace;
 
@@ -734,6 +734,7 @@ internal sealed class GlassBarWindow : IDisposable
         _zones.Clear();
         _appSlots.Clear();
         _sectionBounds.Clear();
+        _networkRect = RectangleF.Empty;
         _hasDivider = false;
         _hasPinnedOpenDivider = false;
         _pinnedOpenDividerPresence = 0f;
@@ -751,7 +752,7 @@ internal sealed class GlassBarWindow : IDisposable
                 "music" => _showMusic,
                 "calendar" => _showCalendar,
                 "bgapps" => true,
-                "network" => _showSystem,
+                "network" => false, // Moved into Start Menu quick options
                 "brightness" => _showSystem,
                 "volume" => _showSystem,
                 "clock" => _showClock,
@@ -1001,11 +1002,11 @@ internal sealed class GlassBarWindow : IDisposable
 
         if (_showSystem)
         {
-            if (_networkRect.X >= minX && _networkRect.X <= maxX)
+            if (_networkRect.Width > 0 && _networkRect.X >= minX && _networkRect.X <= maxX)
                 DrawNetworkCircleButton(dc, _networkRect, tileRadius, dark, primary, accent);
-            if (_brightnessRect.X >= minX && _brightnessRect.X <= maxX)
+            if (_brightnessRect.Width > 0 && _brightnessRect.X >= minX && _brightnessRect.X <= maxX)
                 DrawBrightnessCircleButton(dc, _brightnessRect, tileRadius, dark, primary, accent);
-            if (_volumeRect.X >= minX && _volumeRect.X <= maxX)
+            if (_volumeRect.Width > 0 && _volumeRect.X >= minX && _volumeRect.X <= maxX)
                 DrawVolumeCircleButton(dc, _volumeRect, tileRadius, dark, primary, accent);
         }
 
@@ -1102,7 +1103,8 @@ internal sealed class GlassBarWindow : IDisposable
 
             if (_showSystem)
             {
-                DrawNetworkCircleButton(dc, _networkRect, tileRadius, dark, primary, accent);
+                if (_networkRect.Width > 0)
+                    DrawNetworkCircleButton(dc, _networkRect, tileRadius, dark, primary, accent);
                 DrawBrightnessCircleButton(dc, _brightnessRect, tileRadius, dark, primary, accent);
                 DrawVolumeCircleButton(dc, _volumeRect, tileRadius, dark, primary, accent);
             }
