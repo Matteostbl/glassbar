@@ -59,12 +59,13 @@ public sealed class PinnedAppIconService : IDisposable
         if (string.IsNullOrWhiteSpace(cacheKey)) return 0;
         if (_iconCache.TryGetValue(cacheKey, out nint cached)) return cached;
 
-        // If a Squirrel versioned path (e.g. Discord\app-1.0.9269\Discord.exe) was replaced by an auto-update,
-        // fall back cleanly to the latest app-* folder or sibling app.ico!
+        // If a versioned Squirrel (Discord\app-1.0.xxxx) or MSIX WindowsApps (OpenAI.Codex_26.xxxx) path
+        // was replaced by an auto-update, resolve automatically to the current installed version!
         string resolvedPath = exePath;
         if (!string.IsNullOrWhiteSpace(resolvedPath) && !File.Exists(resolvedPath))
         {
-            string? fallback = TryResolveUpdatedSquirrelExe(resolvedPath);
+            string? fallback = TryResolveUpdatedWindowsAppsExe(resolvedPath)
+                               ?? TryResolveUpdatedSquirrelExe(resolvedPath);
             if (!string.IsNullOrEmpty(fallback))
                 resolvedPath = fallback;
         }
@@ -78,6 +79,86 @@ public sealed class PinnedAppIconService : IDisposable
 
         return 0;
     }
+
+    private static string? TryResolveUpdatedWindowsAppsExe(string stalePath)
+    {
+        try
+        {
+            const string marker = @"\WindowsApps\";
+            int idx = stalePath.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
+            if (idx < 0) return null;
+
+            string after = stalePath[(idx + marker.Length)..];
+            int slash = after.IndexOf('\\');
+            if (slash <= 0 || slash + 1 >= after.Length) return null;
+
+            string oldPkgFolder = after[..slash];        // e.g. OpenAI.Codex_26.1120.6357.0_x64__2p2nqsd0c76g0
+            string relPath = after[(slash + 1)..];       // e.g. app\ChatGPT.exe
+
+            int firstUnderscore = oldPkgFolder.IndexOf('_');
+            int lastUnderscore = oldPkgFolder.LastIndexOf('_');
+            if (firstUnderscore <= 0 || lastUnderscore <= firstUnderscore + 1) return null;
+
+            string pkgName = oldPkgFolder[..firstUnderscore];
+            string publisherId = oldPkgFolder[(lastUnderscore + 1)..];
+            if (string.IsNullOrWhiteSpace(pkgName) || string.IsNullOrWhiteSpace(publisherId)) return null;
+
+            string familyName = $"{pkgName}_{publisherId}";
+
+            uint count = 0;
+            uint bufLen = 0;
+            int rc = FindPackagesByPackageFamily(familyName, PACKAGE_FILTER_HEAD, ref count, null, ref bufLen, null, null);
+            if (rc != ERROR_INSUFFICIENT_BUFFER || count == 0 || bufLen == 0)
+                return null;
+
+            var fullNamePtrs = new nint[count];
+            var buffer = new char[bufLen];
+            rc = FindPackagesByPackageFamily(familyName, PACKAGE_FILTER_HEAD, ref count, fullNamePtrs, ref bufLen, buffer, null);
+            if (rc != 0 || count == 0)
+                return null;
+
+            for (int i = 0; i < count; i++)
+            {
+                string? fullName = Marshal.PtrToStringUni(fullNamePtrs[i]);
+                if (string.IsNullOrWhiteSpace(fullName)) continue;
+
+                uint pathLen = 0;
+                if (GetPackagePathByFullName(fullName, ref pathLen, null) == ERROR_INSUFFICIENT_BUFFER && pathLen > 0)
+                {
+                    var pathBuf = new char[pathLen];
+                    if (GetPackagePathByFullName(fullName, ref pathLen, pathBuf) == 0)
+                    {
+                        string installDir = new string(pathBuf).TrimEnd('\0');
+                        string candidate = Path.Combine(installDir, relPath);
+                        if (File.Exists(candidate))
+                            return candidate;
+                    }
+                }
+            }
+        }
+        catch { }
+
+        return null;
+    }
+
+    private const uint PACKAGE_FILTER_HEAD = 0x00000010;
+    private const int ERROR_INSUFFICIENT_BUFFER = 122;
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern int FindPackagesByPackageFamily(
+        string packageFamilyName,
+        uint packageFilters,
+        ref uint count,
+        [Out] nint[]? packageFullNames,
+        ref uint bufferLength,
+        [Out] char[]? buffer,
+        [Out] uint[]? packageProperties);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetPackagePathByFullName(
+        string packageFullName,
+        ref uint pathLength,
+        [Out] char[]? path);
 
     private static string? TryResolveUpdatedSquirrelExe(string stalePath)
     {
@@ -125,7 +206,8 @@ public sealed class PinnedAppIconService : IDisposable
             string launchExe = exePath;
             if (!string.IsNullOrWhiteSpace(launchExe) && !File.Exists(launchExe))
             {
-                string? updated = TryResolveUpdatedSquirrelExe(launchExe);
+                string? updated = TryResolveUpdatedWindowsAppsExe(launchExe)
+                                  ?? TryResolveUpdatedSquirrelExe(launchExe);
                 if (!string.IsNullOrEmpty(updated) && updated.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
                     launchExe = updated;
             }
