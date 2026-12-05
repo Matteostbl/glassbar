@@ -708,7 +708,7 @@ internal sealed class GlassBarWindow : IDisposable
         float fixedWidth = padX * 2f + startW + gap + circleBtnSize + circleGap;
         if (_showMusic) fixedWidth += curMusicW + gap * musicEase;
         if (_showCalendar) fixedWidth += calendarW + gap;
-        if (_showSystem) fixedWidth += (circleBtnSize + circleGap) * 2f;
+        if (_showSystem) fixedWidth += (circleBtnSize + circleGap);
         if (_showClock) fixedWidth += clockW;
         if (anyRightItem) fixedWidth += dividerSpace;
 
@@ -735,6 +735,7 @@ internal sealed class GlassBarWindow : IDisposable
         _appSlots.Clear();
         _sectionBounds.Clear();
         _networkRect = RectangleF.Empty;
+        _brightnessRect = RectangleF.Empty;
         _hasDivider = false;
         _hasPinnedOpenDivider = false;
         _pinnedOpenDividerPresence = 0f;
@@ -752,8 +753,8 @@ internal sealed class GlassBarWindow : IDisposable
                 "music" => _showMusic,
                 "calendar" => _showCalendar,
                 "bgapps" => true,
-                "network" => false, // Moved into Start Menu quick options
-                "brightness" => _showSystem,
+                "network" => false,    // Moved into Start Menu quick options
+                "brightness" => false, // Moved into Start Menu quick options
                 "volume" => _showSystem,
                 "clock" => _showClock,
                 _ => false
@@ -1105,7 +1106,8 @@ internal sealed class GlassBarWindow : IDisposable
             {
                 if (_networkRect.Width > 0)
                     DrawNetworkCircleButton(dc, _networkRect, tileRadius, dark, primary, accent);
-                DrawBrightnessCircleButton(dc, _brightnessRect, tileRadius, dark, primary, accent);
+                if (_brightnessRect.Width > 0)
+                    DrawBrightnessCircleButton(dc, _brightnessRect, tileRadius, dark, primary, accent);
                 DrawVolumeCircleButton(dc, _volumeRect, tileRadius, dark, primary, accent);
             }
 
