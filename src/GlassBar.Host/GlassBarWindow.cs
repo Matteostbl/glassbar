@@ -118,6 +118,16 @@ internal sealed class GlassBarWindow : IDisposable
     private volatile bool _magnifyTimerActive;
     private long _lastAnimTicks;
 
+    // 144Hz Dock circular widget micro-animations
+    private float _bgAppsFlipAnim;
+    private float _bgAppsHoverAnim;
+    private float _notifHoverAnim;
+    private float _controlsHoverAnim;
+    private float _brightHoverAnim;
+    private float _volHoverAnim;
+    private float _displayBrightAnim = 80f;
+    private float _displayVolAnim = 75f;
+
     public bool IsAnimating => _magnifyTimerActive;
     public Action? OnAnimationStarted { get; set; }
     public Action<nint>? OnActivateOrToggleWindow { get; set; }
@@ -241,6 +251,10 @@ internal sealed class GlassBarWindow : IDisposable
         if (_bgAppsOpen == isOpen || _disposed) return;
         _bgAppsOpen = isOpen;
         _widgetsCacheDirty = true;
+        if (_settings.EnableAnimations)
+            EnsureMagnifyTimerRunning();
+        else
+            _bgAppsFlipAnim = isOpen ? 1f : 0f;
         RedrawDock();
     }
 
@@ -644,6 +658,9 @@ internal sealed class GlassBarWindow : IDisposable
         }
         else
         {
+            float targetVol = _audio.IsMuted ? 0f : _audio.VolumePercent;
+            if (MathF.Abs(_displayBrightAnim - _brightnessPercent) > 0.25f || MathF.Abs(_displayVolAnim - targetVol) > 0.25f)
+                EnsureMagnifyTimerRunning();
             RedrawDock();
         }
     }
@@ -696,8 +713,10 @@ internal sealed class GlassBarWindow : IDisposable
             : tileH;
         float musicW = compact ? 220f : 254f;
         float calendarW = compact ? 184f : 212f;
-        float circleBtnSize = tileH; // Unified height & concentric squircle radius with Start / Agenda / Clock
-        float circlePadY = tilePadY;
+        float roundBtnSize = MathF.Min(tileH - 2f, 42f); // Crisp perfect circular buttons for '^' & Notification bell
+        float roundBtnY = tilePadY + (tileH - roundBtnSize) * 0.5f;
+        float circleBtnSize = roundBtnSize;
+        float circlePadY = roundBtnY;
         float circleGap = compact ? 5f : 6f;
         float clockW = isNarrow ? 104f : (compact ? 148f : 168f);
         float dividerSpace = 14f;
@@ -713,10 +732,11 @@ internal sealed class GlassBarWindow : IDisposable
         float curMusicW = _showMusic ? musicW * musicEase : 0f;
 
         bool anyRightItem = _showMusic || _showCalendar || _showSystem || _showClock;
-        float fixedWidth = padX * 2f + startW + gap + circleBtnSize + circleGap;
+        float fixedWidth = padX * 2f + startW + gap + roundBtnSize + circleGap;
         if (_showMusic) fixedWidth += curMusicW + gap * musicEase;
-        float controlsPillW = (MathF.Min(tileH - 5f, 38f) + 6f) * 3f + 8f;
-        float notifBtnW = MathF.Min(tileH - 2f, 40f);
+        float ringSizeLayout = MathF.Min(tileH - 5f, 38f);
+        float controlsPillW = 10f + ringSizeLayout * 3f + 10f;
+        float notifBtnW = roundBtnSize;
         if (_showCalendar) fixedWidth += calendarW + gap;
         if (_showSystem) fixedWidth += controlsPillW + circleGap + notifBtnW + circleGap;
         if (_showClock) fixedWidth += clockW;
@@ -2190,23 +2210,58 @@ internal sealed class GlassBarWindow : IDisposable
 
     private void DrawBgAppsCircleButton(ID2D1DeviceContext dc, RectangleF r, float radius, bool dark, Color4 primary, Color4 accent)
     {
-        bool hovered = _hoveredZoneId == "bgapps";
-        DrawCircularQuickToggle(dc, r, radius, dark, hovered || _bgAppsOpen);
+        float hov = Math.Clamp(MathF.Max(_bgAppsHoverAnim, _bgAppsOpen ? 0.65f : 0f), 0f, 1f);
+        float circleRad = MathF.Min(r.Width, r.Height) * 0.5f;
+        DrawTrueCircleGlassButton(dc, r, dark, hov, activeAccent: _bgAppsOpen);
 
         float cx = r.X + r.Width * 0.5f;
         float cy = r.Y + r.Height * 0.5f;
-        using var brush = dc.CreateSolidColorBrush(hovered || _bgAppsOpen ? accent : primary);
-        if (_bgAppsOpen)
-        {
-            // Flips smoothly to down chevron while overflow tray is open (Windows 11 style)
-            dc.DrawLine(new Vector2(cx - 4.2f, cy - 1.8f), new Vector2(cx, cy + 2.4f), brush, 1.55f);
-            dc.DrawLine(new Vector2(cx, cy + 2.4f), new Vector2(cx + 4.2f, cy - 1.8f), brush, 1.55f);
-        }
-        else
-        {
-            dc.DrawLine(new Vector2(cx - 4.2f, cy + 1.8f), new Vector2(cx, cy - 2.4f), brush, 1.55f);
-            dc.DrawLine(new Vector2(cx, cy - 2.4f), new Vector2(cx + 4.2f, cy + 1.8f), brush, 1.55f);
-        }
+        Color4 col = _bgAppsOpen || hov > 0.35f
+            ? LerpColor(primary, accent, _bgAppsOpen ? 1f : hov)
+            : primary;
+
+        using var brush = dc.CreateSolidColorBrush(col);
+        // Smooth 144Hz 180-degree rotation from '^' (closed) to 'v' (open) + subtle lift on hover
+        float angleRad = _bgAppsFlipAnim * MathF.PI;
+        float scale = 1f + 0.08f * hov;
+        var prev = dc.Transform;
+        dc.Transform = Matrix3x2.CreateScale(scale, scale) *
+                       Matrix3x2.CreateRotation(angleRad) *
+                       Matrix3x2.CreateTranslation(cx, cy - 0.5f * hov) *
+                       prev;
+        dc.DrawLine(new Vector2(-4.4f, 1.9f), new Vector2(0f, -2.5f), brush, 1.65f);
+        dc.DrawLine(new Vector2(0f, -2.5f), new Vector2(4.4f, 1.9f), brush, 1.65f);
+        dc.Transform = prev;
+        _ = (radius, circleRad);
+    }
+
+    private static void DrawTrueCircleGlassButton(ID2D1DeviceContext dc, RectangleF r, bool dark, float hoverT, bool activeAccent = false)
+    {
+        float cx = r.X + r.Width * 0.5f;
+        float cy = r.Y + r.Height * 0.5f;
+        float rad = MathF.Min(r.Width, r.Height) * 0.5f - 0.5f;
+
+        Color4 fill = activeAccent
+            ? new Color4(0.14f, 0.52f, 1.00f, 0.22f + 0.08f * hoverT)
+            : (dark
+                ? new Color4(1f, 1f, 1f, 0.065f + 0.095f * hoverT)
+                : new Color4(1f, 1f, 1f, 0.32f + 0.24f * hoverT));
+        Color4 rim = activeAccent
+            ? new Color4(0.32f, 0.68f, 1.00f, 0.55f + 0.25f * hoverT)
+            : (dark
+                ? new Color4(1f, 1f, 1f, 0.16f + 0.18f * hoverT)
+                : new Color4(1f, 1f, 1f, 0.48f + 0.26f * hoverT));
+
+        using var fb = dc.CreateSolidColorBrush(fill);
+        using var rb = dc.CreateSolidColorBrush(rim);
+        dc.FillEllipse(new Ellipse(new Vector2(cx, cy), rad, rad), fb);
+        dc.DrawEllipse(new Ellipse(new Vector2(cx, cy), rad, rad), rb, 0.95f);
+    }
+
+    private static Color4 LerpColor(Color4 a, Color4 b, float t)
+    {
+        float k = Math.Clamp(t, 0f, 1f);
+        return new Color4(a.R + (b.R - a.R) * k, a.G + (b.G - a.G) * k, a.B + (b.B - a.B) * k, a.A + (b.A - a.A) * k);
     }
 
     private void DrawNetworkCircleButton(ID2D1DeviceContext dc, RectangleF r, float radius, bool dark, Color4 primary, Color4 accent)
@@ -2247,45 +2302,46 @@ internal sealed class GlassBarWindow : IDisposable
     /// </summary>
     private void DrawOrchardControlsPill(ID2D1DeviceContext dc, float tileRadius, bool dark, Color4 primary, Color4 accent)
     {
-        float pillRadius = MathF.Min(_controlsPillRect.Height * 0.5f, tileRadius + 4f);
+        float pillRadius = _controlsPillRect.Height * 0.5f;
         bool pillHovered = _hoveredZoneId is "controls" or "brightness" or "volume";
         DrawGlassTile(dc, _controlsPillRect, pillRadius, dark, hovered: pillHovered, emphasize: true);
 
         // 1. Control Center toggles icon (🎛️)
         {
             var r = _controlsBtnRect;
-            bool hov = _hoveredZoneId == "controls";
+            float hov = _controlsHoverAnim;
             float cx = r.X + r.Width * 0.5f;
             float cy = r.Y + r.Height * 0.5f;
             float rad = r.Width * 0.5f;
-            if (hov)
+            if (hov > 0.01f)
             {
-                using var hb = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.14f) : new Color4(0f, 0f, 0f, 0.09f));
+                using var hb = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.14f * hov) : new Color4(0f, 0f, 0f, 0.09f * hov));
                 dc.FillEllipse(new Ellipse(new Vector2(cx, cy), rad, rad), hb);
             }
-            using var b = dc.CreateSolidColorBrush(hov ? accent : primary);
+            using var b = dc.CreateSolidColorBrush(LerpColor(primary, accent, hov));
             // Two minimalist macOS Control Center pill toggles stacked
             dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(cx - 6.2f, cy - 5.2f, 12.4f, 4.4f), 2.2f, 2.2f), b, 1.25f);
-            dc.FillEllipse(new Ellipse(new Vector2(cx + 3.4f, cy - 3.0f), 1.7f, 1.7f), b);
+            dc.FillEllipse(new Ellipse(new Vector2(cx + 3.4f - 1.4f * hov, cy - 3.0f), 1.7f, 1.7f), b);
             dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(cx - 6.2f, cy + 0.8f, 12.4f, 4.4f), 2.2f, 2.2f), b, 1.25f);
-            dc.FillEllipse(new Ellipse(new Vector2(cx - 3.4f, cy + 3.0f), 1.7f, 1.7f), b);
+            dc.FillEllipse(new Ellipse(new Vector2(cx - 3.4f + 1.4f * hov, cy + 3.0f), 1.7f, 1.7f), b);
         }
 
         // 2. Circular Brightness Progress Ring (☀️)
         {
             var r = _brightnessRect;
-            bool hov = _hoveredZoneId == "brightness";
+            float hov = _brightHoverAnim;
             float cx = r.X + r.Width * 0.5f;
             float cy = r.Y + r.Height * 0.5f;
             float rad = r.Width * 0.5f - 1.5f;
-            DrawCircularProgressRing(dc, cx, cy, rad, _brightnessPercent / 100f, dark, hov,
+            DrawCircularProgressRing(dc, cx, cy, rad, _displayBrightAnim / 100f, dark, hov > 0.35f,
                 arcColor: dark ? new Color4(0.97f, 0.98f, 1.0f, 0.94f) : new Color4(0.12f, 0.14f, 0.20f, 0.88f));
 
-            using var sunBrush = dc.CreateSolidColorBrush(hov ? accent : primary);
+            using var sunBrush = dc.CreateSolidColorBrush(LerpColor(primary, accent, hov));
+            float rot = hov * 0.35f;
             dc.DrawEllipse(new Ellipse(new Vector2(cx, cy), 2.8f, 2.8f), sunBrush, 1.35f);
             for (int a = 0; a < 8; a++)
             {
-                float ang = a * MathF.PI / 4f;
+                float ang = a * MathF.PI / 4f + rot;
                 dc.DrawLine(
                     new Vector2(cx + MathF.Cos(ang) * 4.5f, cy + MathF.Sin(ang) * 4.5f),
                     new Vector2(cx + MathF.Cos(ang) * 6.0f, cy + MathF.Sin(ang) * 6.0f),
@@ -2296,7 +2352,7 @@ internal sealed class GlassBarWindow : IDisposable
         // 3. Circular Volume Progress Ring (🔊)
         {
             var r = _volumeRect;
-            bool hov = _hoveredZoneId == "volume";
+            float hov = _volHoverAnim;
             bool muted = _audio.IsMuted || _audio.VolumePercent == 0;
             float cx = r.X + r.Width * 0.5f;
             float cy = r.Y + r.Height * 0.5f;
@@ -2304,9 +2360,9 @@ internal sealed class GlassBarWindow : IDisposable
             Color4 arcCol = muted
                 ? new Color4(1.00f, 0.38f, 0.36f, 0.90f)
                 : (dark ? new Color4(0.97f, 0.98f, 1.0f, 0.96f) : new Color4(0.12f, 0.14f, 0.20f, 0.88f));
-            DrawCircularProgressRing(dc, cx, cy, rad, muted ? 0f : (_audio.VolumePercent / 100f), dark, hov, arcColor: arcCol, alertRed: muted);
+            DrawCircularProgressRing(dc, cx, cy, rad, muted ? 0f : (_displayVolAnim / 100f), dark, hov > 0.35f, arcColor: arcCol, alertRed: muted);
 
-            Color4 volCol = muted ? new Color4(1.00f, 0.42f, 0.40f, 1f) : (hov ? accent : primary);
+            Color4 volCol = muted ? new Color4(1.00f, 0.42f, 0.40f, 1f) : LerpColor(primary, accent, hov);
             using var vb = dc.CreateSolidColorBrush(volCol);
             float sx = cx - 1.2f;
             dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(sx - 4.4f, cy - 2.0f, 2.6f, 4.0f), 0.7f, 0.7f), vb);
@@ -2324,6 +2380,7 @@ internal sealed class GlassBarWindow : IDisposable
                 dc.DrawLine(new Vector2(sx + 4.8f, cy), new Vector2(sx + 3.4f, cy + 2.0f), vb, 1.3f);
             }
         }
+        _ = tileRadius;
     }
 
     private void DrawCircularProgressRing(
@@ -2377,17 +2434,28 @@ internal sealed class GlassBarWindow : IDisposable
 
     private void DrawNotificationBellButton(ID2D1DeviceContext dc, RectangleF r, float radius, bool dark, Color4 primary, Color4 accent)
     {
-        bool hovered = _hoveredZoneId == "notif";
-        DrawCircularQuickToggle(dc, r, radius, dark, hovered);
+        float hov = _notifHoverAnim;
+        DrawTrueCircleGlassButton(dc, r, dark, hov);
 
         float cx = r.X + r.Width * 0.5f;
         float cy = r.Y + r.Height * 0.5f;
-        using var b = dc.CreateSolidColorBrush(hovered ? accent : primary);
+        using var b = dc.CreateSolidColorBrush(LerpColor(primary, accent, hov));
 
-        // Minimalist crisp notification bell outline (matching Images 2, 3, 4!)
-        dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(cx - 4.4f, cy - 5.2f, 8.8f, 7.6f), 4.2f, 4.2f), b, 1.4f);
-        dc.DrawLine(new Vector2(cx - 6.0f, cy + 2.8f), new Vector2(cx + 6.0f, cy + 2.8f), b, 1.45f);
-        dc.FillEllipse(new Ellipse(new Vector2(cx, cy + 5.1f), 1.5f, 1.5f), b);
+        // Subtle joyful micro-tilt & scale on hover
+        float swing = MathF.Sin(hov * MathF.PI) * 0.16f;
+        float scale = 1f + 0.07f * hov;
+        var prev = dc.Transform;
+        dc.Transform = Matrix3x2.CreateScale(scale, scale) *
+                       Matrix3x2.CreateRotation(swing) *
+                       Matrix3x2.CreateTranslation(cx, cy) *
+                       prev;
+
+        // Minimalist crisp notification bell outline inside true circle!
+        dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(-4.5f, -5.4f, 9.0f, 7.8f), 4.3f, 4.3f), b, 1.45f);
+        dc.DrawLine(new Vector2(-6.2f, 2.8f), new Vector2(6.2f, 2.8f), b, 1.5f);
+        dc.FillEllipse(new Ellipse(new Vector2(0f, 5.2f), 1.55f, 1.55f), b);
+        dc.Transform = prev;
+        _ = radius;
     }
 
     private void DrawBrightnessCircleButton(ID2D1DeviceContext dc, RectangleF r, float radius, bool dark, Color4 primary, Color4 accent)
@@ -2806,6 +2874,8 @@ internal sealed class GlassBarWindow : IDisposable
             if (!wasApp || !isApp || resizeChanged)
             {
                 InvalidateWidgetClusterCache();
+                if (_settings.EnableAnimations)
+                    EnsureMagnifyTimerRunning();
                 RedrawDock();
             }
             if (!_magnifyTimerActive)
@@ -2840,6 +2910,8 @@ internal sealed class GlassBarWindow : IDisposable
             if (!wasApp || hadResizeHover)
             {
                 InvalidateWidgetClusterCache();
+                if (_settings.EnableAnimations)
+                    EnsureMagnifyTimerRunning();
                 RedrawDock();
             }
             if (!_magnifyTimerActive)
@@ -2947,24 +3019,53 @@ internal sealed class GlassBarWindow : IDisposable
             }
         }
 
+        // 3. 144Hz circular button hover/chevron-flip & brightness/volume ring arc glide
+        bool widgetMicroMoving = false;
+        float microAlpha = 1f - MathF.Exp(-20f * dt);
+        float ringAlpha = 1f - MathF.Exp(-18f * dt);
+        static bool StepSmooth(ref float current, float target, float alpha, float eps = 0.004f)
+        {
+            float d = target - current;
+            if (MathF.Abs(d) > eps) { current += d * alpha; return true; }
+            current = target;
+            return false;
+        }
+
+        widgetMicroMoving |= StepSmooth(ref _bgAppsFlipAnim, _bgAppsOpen ? 1f : 0f, microAlpha);
+        widgetMicroMoving |= StepSmooth(ref _bgAppsHoverAnim, _hoveredZoneId == "bgapps" ? 1f : 0f, microAlpha);
+        widgetMicroMoving |= StepSmooth(ref _notifHoverAnim, _hoveredZoneId == "notif" ? 1f : 0f, microAlpha);
+        widgetMicroMoving |= StepSmooth(ref _controlsHoverAnim, _hoveredZoneId == "controls" ? 1f : 0f, microAlpha);
+        widgetMicroMoving |= StepSmooth(ref _brightHoverAnim, _hoveredZoneId == "brightness" ? 1f : 0f, microAlpha);
+        widgetMicroMoving |= StepSmooth(ref _volHoverAnim, _hoveredZoneId == "volume" ? 1f : 0f, microAlpha);
+        widgetMicroMoving |= StepSmooth(ref _displayBrightAnim, _brightnessPercent, ringAlpha, 0.15f);
+        widgetMicroMoving |= StepSmooth(ref _displayVolAnim, _audio.IsMuted ? 0f : _audio.VolumePercent, ringAlpha, 0.15f);
+
         if (layoutMoved)
         {
             // During active frames, isLiveFrame=true avoids GPU texture reallocation;
             // on the final settled frame (layoutStillMoving==false), shadow mask snaps crisp!
             LayoutAndRender(animateDock: false, isLiveFrame: layoutStillMoving);
         }
-        else if (hoverMoving || _mouseInAppsBand)
+        else
         {
-            // Keep _appSlots' cached HoverScale tuples in sync and redraw only the lightweight icon overlay
-            for (int i = 0; i < visibleCount; i++)
+            if (widgetMicroMoving)
             {
-                var tup = _appSlots[i];
-                _appSlots[i] = (tup.Rect, tup.App, tup.Presence, tup.IsClosing, _animatedSlots[i].HoverScale);
+                InvalidateWidgetClusterCache();
+                RedrawDock(isLiveFrame: false);
             }
-            RedrawMagnifiedIconsOverlay();
+            if (hoverMoving || _mouseInAppsBand)
+            {
+                // Keep _appSlots' cached HoverScale tuples in sync and redraw only the lightweight icon overlay
+                for (int i = 0; i < visibleCount; i++)
+                {
+                    var tup = _appSlots[i];
+                    _appSlots[i] = (tup.Rect, tup.App, tup.Presence, tup.IsClosing, _animatedSlots[i].HoverScale);
+                }
+                RedrawMagnifiedIconsOverlay();
+            }
         }
 
-        if (!layoutStillMoving && !hoverMoving && !_mouseInAppsBand)
+        if (!layoutStillMoving && !hoverMoving && !widgetMicroMoving && !_mouseInAppsBand)
             StopMagnifyTimer();
     }
 

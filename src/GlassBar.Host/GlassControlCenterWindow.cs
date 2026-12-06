@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -76,6 +77,15 @@ internal sealed class GlassControlCenterWindow : IDisposable
     private string? _draggingSliderId;
     private bool _trackingLeave;
     private bool _disposed;
+
+    // 144Hz micro-animation engine (directional view slide/fade, smooth hover glow, toggle knob glide)
+    private readonly HighResFramePacer _framePacer;
+    private volatile bool _animActive;
+    private long _lastAnimTicks;
+    private float _viewTransT = 1f;
+    private int _viewSlideDir = 1;
+    private float _muteKnobT;
+    private readonly Dictionary<string, float> _hoverAnim = new(StringComparer.Ordinal);
 
     private readonly IDWriteTextFormat _backFont;
     private readonly IDWriteTextFormat _sectionFont;
@@ -168,6 +178,9 @@ internal sealed class GlassControlCenterWindow : IDisposable
         _rootVisual.Children.InsertAtTop(_card.RootVisual);
         ApplyCardBounds(animate: false);
 
+        _muteKnobT = _masterAudio.IsMuted ? 0f : 1f;
+        _framePacer = new HighResFramePacer(Hwnd, HostWin32.WM_APP_VSYNC_TICK, anchorMonitor.RefreshRateHz, $"GlassCC-{anchorMonitor.RefreshRateHz}Hz");
+
         Redraw();
         _card.PlayEntranceAnimation();
         HostWin32.SetForegroundWindow(Hwnd);
@@ -214,11 +227,22 @@ internal sealed class GlassControlCenterWindow : IDisposable
         }
     }
 
+    public void NavigateTo(ControlCenterView next)
+    {
+        if (_disposed) return;
+        HostWin32.SetForegroundWindow(Hwnd);
+        if (_view == next) return;
+        SwitchView(next);
+    }
+
     private void SwitchView(ControlCenterView next)
     {
         if (_disposed) return;
+        _viewSlideDir = next == ControlCenterView.Main ? -1 : 1;
+        _viewTransT = 0f;
         _view = next;
         _hoveredId = null;
+        _hoverAnim.Clear();
         _draggingSliderId = null;
         RefreshDataForView();
         if (_view == ControlCenterView.Wifi && _wifiNetworks.Count == 0 && !_isScanningWifi)
@@ -229,8 +253,79 @@ internal sealed class GlassControlCenterWindow : IDisposable
         HostWin32.SetWindowPos(Hwnd, HostWin32.HWND_TOPMOST, winX, winY, winW, winH, HostWin32.SWP_SHOWWINDOW);
         _rootVisual.Size = new Vector2(winW, winH);
         ApplyCardBounds(animate: false);
+        _card.PlaySoftMorphPulse();
+        EnsureAnimRunning();
         Redraw();
     }
+
+    private void EnsureAnimRunning()
+    {
+        if (_disposed || _animActive) return;
+        _lastAnimTicks = Stopwatch.GetTimestamp();
+        _animActive = true;
+        _framePacer.Start();
+    }
+
+    private void StepAnimations()
+    {
+        if (_disposed) return;
+
+        long now = Stopwatch.GetTimestamp();
+        float dt = (float)((now - _lastAnimTicks) / (double)Stopwatch.Frequency);
+        _lastAnimTicks = now;
+        dt = Math.Clamp(dt, 0.001f, 0.04f);
+
+        bool stillMoving = false;
+
+        if (_viewTransT < 1f)
+        {
+            _viewTransT = MathF.Min(1f, _viewTransT + dt / 0.22f);
+            if (_viewTransT < 1f) stillMoving = true;
+        }
+
+        float targetMute = _masterAudio.IsMuted ? 0f : 1f;
+        float muteDelta = targetMute - _muteKnobT;
+        if (MathF.Abs(muteDelta) > 0.004f)
+        {
+            _muteKnobT += muteDelta * (1f - MathF.Exp(-24f * dt));
+            stillMoving = true;
+        }
+        else _muteKnobT = targetMute;
+
+        float hoverK = 1f - MathF.Exp(-22f * dt);
+        if (_hoveredId is not null && !_hoverAnim.ContainsKey(_hoveredId))
+            _hoverAnim[_hoveredId] = 0f;
+
+        if (_hoverAnim.Count > 0)
+        {
+            List<string>? toRemove = null;
+            foreach (string key in _hoverAnim.Keys.ToList())
+            {
+                float target = key == _hoveredId ? 1f : 0f;
+                float val = _hoverAnim[key];
+                val += (target - val) * hoverK;
+                if (MathF.Abs(target - val) > 0.005f)
+                {
+                    _hoverAnim[key] = val;
+                    stillMoving = true;
+                }
+                else if (target == 0f) (toRemove ??= []).Add(key);
+                else _hoverAnim[key] = 1f;
+            }
+            if (toRemove is not null)
+                foreach (string k in toRemove) _hoverAnim.Remove(k);
+        }
+
+        if (!stillMoving)
+        {
+            _animActive = false;
+            _framePacer.Stop();
+        }
+
+        Redraw();
+    }
+
+    private float GetHover(string id) => _hoverAnim.TryGetValue(id, out float v) ? v : (id == _hoveredId ? 1f : 0f);
 
     private void StartWifiScanAsync()
     {
@@ -292,20 +387,49 @@ internal sealed class GlassControlCenterWindow : IDisposable
 
         _card.Redraw((dc, w, h) =>
         {
-            switch (_view)
+            float t = Math.Clamp(_viewTransT, 0f, 1f);
+            float ease = 1f - MathF.Pow(1f - t, 3f);
+            float slideX = (1f - ease) * 28f * _viewSlideDir;
+            bool animatingView = t < 0.998f;
+
+            Matrix3x2 saved = dc.Transform;
+            if (animatingView)
             {
-                case ControlCenterView.Main:
-                    DrawMainView(dc, w, h, dark, primary, secondary, accentBlue, softBlue, macRed);
-                    break;
-                case ControlCenterView.Sound:
-                    DrawSoundView(dc, w, h, dark, primary, secondary, accentBlue, softBlue, macRed);
-                    break;
-                case ControlCenterView.Display:
-                    DrawDisplayView(dc, w, h, dark, primary, secondary, accentBlue, softBlue);
-                    break;
-                case ControlCenterView.Wifi:
-                    DrawWifiView(dc, w, h, dark, primary, secondary, accentBlue, softBlue);
-                    break;
+                dc.PushLayer(new LayerParameters1
+                {
+                    ContentBounds = new Vortice.RawRectF(0f, 0f, w, h),
+                    MaskAntialiasMode = AntialiasMode.PerPrimitive,
+                    MaskTransform = Matrix3x2.Identity,
+                    Opacity = Math.Clamp(0.15f + 0.85f * ease, 0f, 1f)
+                }, null!);
+                dc.Transform = Matrix3x2.CreateTranslation(slideX, 0f) * saved;
+            }
+
+            try
+            {
+                switch (_view)
+                {
+                    case ControlCenterView.Main:
+                        DrawMainView(dc, w, h, dark, primary, secondary, accentBlue, softBlue, macRed);
+                        break;
+                    case ControlCenterView.Sound:
+                        DrawSoundView(dc, w, h, dark, primary, secondary, accentBlue, softBlue, macRed);
+                        break;
+                    case ControlCenterView.Display:
+                        DrawDisplayView(dc, w, h, dark, primary, secondary, accentBlue, softBlue);
+                        break;
+                    case ControlCenterView.Wifi:
+                        DrawWifiView(dc, w, h, dark, primary, secondary, accentBlue, softBlue);
+                        break;
+                }
+            }
+            finally
+            {
+                if (animatingView)
+                {
+                    dc.Transform = saved;
+                    dc.PopLayer();
+                }
             }
         });
     }
@@ -787,16 +911,19 @@ internal sealed class GlassControlCenterWindow : IDisposable
                 _audioProvider.ToggleMute();
                 _masterAudio = _audioProvider.Sample();
                 _onVolumeOrBrightnessChanged();
+                EnsureAnimRunning();
                 Redraw();
             }));
 
-            Color4 pillCol = _masterAudio.IsMuted
-                ? new Color4(macRed.R, macRed.G, macRed.B, 0.85f)
-                : new Color4(accentBlue.R, accentBlue.G, accentBlue.B, 0.85f);
+            Color4 pillCol = new(
+                macRed.R + (accentBlue.R - macRed.R) * _muteKnobT,
+                macRed.G + (accentBlue.G - macRed.G) * _muteKnobT,
+                macRed.B + (accentBlue.B - macRed.B) * _muteKnobT,
+                0.85f);
             using (var pb = dc.CreateSolidColorBrush(pillCol))
                 dc.FillRoundedRectangle(new RoundedRectangle(muteRect, 11f, 11f), pb);
 
-            float kx = _masterAudio.IsMuted ? muteRect.X + 11f : muteRect.Right - 11f;
+            float kx = (muteRect.X + 11f) + ((muteRect.Right - 11f) - (muteRect.X + 11f)) * _muteKnobT;
             using var kb = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.96f));
             dc.FillEllipse(new Ellipse(new Vector2(kx, muteRect.Y + muteRect.Height * 0.5f), 8f, 8f), kb);
         }
@@ -807,16 +934,16 @@ internal sealed class GlassControlCenterWindow : IDisposable
         int iconKind, bool active, bool dark, Color4 primary, Color4 secondary, Color4 accentBlue, Action onClick)
     {
         _hits.Add((id, r, onClick));
-        bool hov = _hoveredId == id;
-        DrawInsetCard(dc, r, 15f, dark, hovered: hov);
+        float hov = GetHover(id);
+        DrawInsetCard(dc, r, 15f, dark, hoverAmount: hov);
 
         float cx = r.X + 24f;
         float cy = r.Y + r.Height * 0.5f;
         Color4 circleCol = active
             ? accentBlue
-            : (dark ? new Color4(1f, 1f, 1f, 0.11f) : new Color4(0f, 0f, 0f, 0.08f));
+            : (dark ? new Color4(1f, 1f, 1f, 0.11f + 0.06f * hov) : new Color4(0f, 0f, 0f, 0.08f + 0.05f * hov));
         using (var cb = dc.CreateSolidColorBrush(circleCol))
-            dc.FillEllipse(new Ellipse(new Vector2(cx, cy), 16f, 16f), cb);
+            dc.FillEllipse(new Ellipse(new Vector2(cx, cy), 16f + 0.7f * hov, 16f + 0.7f * hov), cb);
 
         using (var ib = dc.CreateSolidColorBrush(active ? new Color4(1f, 1f, 1f, 0.98f) : primary))
             DrawSmallGlyph(dc, iconKind, cx, cy, ib);
@@ -923,7 +1050,7 @@ internal sealed class GlassControlCenterWindow : IDisposable
     private void DrawIconActionTile(ID2D1DeviceContext dc, RectangleF r, string id, int iconKind, bool dark, Color4 primary, Action onClick)
     {
         _hits.Add((id, r, onClick));
-        DrawInsetCard(dc, r, 15f, dark, hovered: _hoveredId == id);
+        DrawInsetCard(dc, r, 15f, dark, hoverAmount: GetHover(id));
         using var ib = dc.CreateSolidColorBrush(primary);
         DrawSmallGlyph(dc, iconKind, r.X + r.Width * 0.5f, r.Y + r.Height * 0.5f, ib);
     }
@@ -933,15 +1060,15 @@ internal sealed class GlassControlCenterWindow : IDisposable
         int iconKind, bool active, bool dark, Color4 primary, Color4 secondary, Color4 accentBlue, Action onClick)
     {
         _hits.Add((id, r, onClick));
-        bool hov = _hoveredId == id;
+        float hov = GetHover(id);
         float cx = r.X + r.Width * 0.5f;
         float cy = r.Y + 28f;
 
         Color4 bg = active
             ? accentBlue
-            : (dark ? new Color4(1f, 1f, 1f, hov ? 0.16f : 0.10f) : new Color4(0f, 0f, 0f, hov ? 0.12f : 0.07f));
+            : (dark ? new Color4(1f, 1f, 1f, 0.10f + 0.08f * hov) : new Color4(0f, 0f, 0f, 0.07f + 0.06f * hov));
         using (var cb = dc.CreateSolidColorBrush(bg))
-            dc.FillEllipse(new Ellipse(new Vector2(cx, cy), 23f, 23f), cb);
+            dc.FillEllipse(new Ellipse(new Vector2(cx, cy), 23f + 1.2f * hov, 23f + 1.2f * hov), cb);
 
         using (var ib = dc.CreateSolidColorBrush(active ? new Color4(1f, 1f, 1f, 0.98f) : primary))
             DrawSmallGlyph(dc, iconKind, cx, cy, ib);
@@ -1036,14 +1163,15 @@ internal sealed class GlassControlCenterWindow : IDisposable
         DrawSmallGlyph(dc, 4, editRect.X + 15f, editRect.Y + 15f, ib);
     }
 
-    private static void DrawInsetCard(ID2D1DeviceContext dc, RectangleF r, float radius, bool dark, bool hovered = false)
+    private static void DrawInsetCard(ID2D1DeviceContext dc, RectangleF r, float radius, bool dark, bool hovered = false, float hoverAmount = -1f)
     {
+        float h = hoverAmount >= 0f ? Math.Clamp(hoverAmount, 0f, 1f) : (hovered ? 1f : 0f);
         Color4 fill = dark
-            ? new Color4(1f, 1f, 1f, hovered ? 0.10f : 0.055f)
-            : new Color4(0f, 0f, 0f, hovered ? 0.08f : 0.045f);
+            ? new Color4(1f, 1f, 1f, 0.055f + 0.055f * h)
+            : new Color4(0f, 0f, 0f, 0.045f + 0.045f * h);
         Color4 rim = dark
-            ? new Color4(1f, 1f, 1f, hovered ? 0.16f : 0.08f)
-            : new Color4(0f, 0f, 0f, hovered ? 0.12f : 0.06f);
+            ? new Color4(1f, 1f, 1f, 0.08f + 0.10f * h)
+            : new Color4(0f, 0f, 0f, 0.06f + 0.08f * h);
         var rr = new RoundedRectangle(r, radius, radius);
         using var fb = dc.CreateSolidColorBrush(fill);
         using var rb = dc.CreateSolidColorBrush(rim);
@@ -1130,6 +1258,11 @@ internal sealed class GlassControlCenterWindow : IDisposable
     {
         switch (msg)
         {
+            case HostWin32.WM_APP_VSYNC_TICK:
+                _framePacer.AcknowledgeTick();
+                StepAnimations();
+                return 0;
+
             case HostWin32.WM_ACTIVATE:
                 if ((wParam & 0xFFFF) == HostWin32.WA_INACTIVE)
                     Close();
@@ -1168,7 +1301,7 @@ internal sealed class GlassControlCenterWindow : IDisposable
                 if (_draggingSliderId is null && _hoveredId is not null)
                 {
                     _hoveredId = null;
-                    Redraw();
+                    EnsureAnimRunning();
                 }
                 return 0;
 
@@ -1238,6 +1371,7 @@ internal sealed class GlassControlCenterWindow : IDisposable
         if (next != _hoveredId)
         {
             _hoveredId = next;
+            EnsureAnimRunning();
             Redraw();
         }
     }
@@ -1270,6 +1404,8 @@ internal sealed class GlassControlCenterWindow : IDisposable
         if (_draggingSliderId is not null)
             HostWin32.ReleaseCapture();
 
+        _animActive = false;
+        _framePacer.Dispose();
         _card.Dispose();
         _rootVisual.Dispose();
         _target.Dispose();

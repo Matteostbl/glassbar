@@ -66,6 +66,13 @@ internal sealed class GlassSettingsWindow : IDisposable
     private string? _hoveredControlId;
     private bool _trackingLeave;
 
+    // 144Hz gliding sidebar selection pill + tab content transition
+    private readonly HighResFramePacer _framePacer;
+    private volatile bool _animActive;
+    private long _lastAnimTicks;
+    private float _sidebarPillY = 76f;
+    private float _tabTransT = 1f;
+
     private readonly record struct ControlHit(string Id, RectangleF Rect, string Kind, float Min = 0, float Max = 1, Action? OnClick = null, Action<float>? OnSlide = null);
     private readonly List<ControlHit> _hits = [];
 
@@ -155,6 +162,7 @@ internal sealed class GlassSettingsWindow : IDisposable
         _windowCard.ApplyTheme(theme);
         _rootVisual.Children.InsertAtTop(_windowCard.RootVisual);
         _windowCard.SetBounds(PadDip, PadDip, CardW, CardH, 18f, _dpiScale, animatePosition: false);
+        _framePacer = new HighResFramePacer(Hwnd, HostWin32.WM_APP_VSYNC_TICK, monitor.RefreshRateHz, $"GlassSettings-{monitor.RefreshRateHz}Hz");
 
         Redraw();
         _windowCard.PlayEntranceAnimation();
@@ -269,30 +277,39 @@ internal sealed class GlassSettingsWindow : IDisposable
             ("Système", new Color4(0.96f, 0.56f, 0.14f, 1f))
         ];
 
+        // Gliding 144Hz active tab highlight pill behind sidebar items
+        var glidePillRect = new RectangleF(10f, _sidebarPillY, SidebarW - 20f, 36f);
+        using (var selBrush = dc.CreateSolidColorBrush(new Color4(accent.R, accent.G, accent.B, dark ? 0.78f : 0.88f)))
+            dc.FillRoundedRectangle(new RoundedRectangle(glidePillRect, 10f, 10f), selBrush);
+
         float y = 76f;
         for (int i = 0; i < tabs.Length; i++)
         {
             int idx = i;
-            var rowRect = new RectangleF(10f, y, SidebarW - 20f, 34f);
+            var rowRect = new RectangleF(10f, y, SidebarW - 20f, 36f);
             string id = $"tab_{i}";
-            _hits.Add(new ControlHit(id, rowRect, "btn", OnClick: () => { _activeTab = idx; Redraw(); }));
+            _hits.Add(new ControlHit(id, rowRect, "btn", OnClick: () =>
+            {
+                if (_activeTab != idx)
+                {
+                    _activeTab = idx;
+                    _tabTransT = 0f;
+                    EnsureAnimRunning();
+                    Redraw();
+                }
+            }));
 
             bool selected = _activeTab == i;
             bool hovered = _hoveredControlId == id;
 
-            if (selected)
-            {
-                using var selBrush = dc.CreateSolidColorBrush(new Color4(accent.R, accent.G, accent.B, dark ? 0.78f : 0.88f));
-                dc.FillRoundedRectangle(new RoundedRectangle(rowRect, 9f, 9f), selBrush);
-            }
-            else if (hovered)
+            if (!selected && hovered)
             {
                 using var hovBrush = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.08f) : new Color4(0f, 0f, 0f, 0.06f));
-                dc.FillRoundedRectangle(new RoundedRectangle(rowRect, 9f, 9f), hovBrush);
+                dc.FillRoundedRectangle(new RoundedRectangle(rowRect, 10f, 10f), hovBrush);
             }
 
             // macOS rounded square icon badge with crisp native Direct2D vector glyph
-            var iconRect = new RectangleF(rowRect.X + 8f, rowRect.Y + 6f, 22f, 22f);
+            var iconRect = new RectangleF(rowRect.X + 8f, rowRect.Y + 7f, 22f, 22f);
             using (var badge = dc.CreateSolidColorBrush(selected ? new Color4(1f, 1f, 1f, 0.24f) : tabs[i].BadgeCol))
                 dc.FillRoundedRectangle(new RoundedRectangle(iconRect, 6f, 6f), badge);
 
@@ -304,7 +321,7 @@ internal sealed class GlassSettingsWindow : IDisposable
                 new Vortice.Mathematics.Rect(iconRect.Right + 10f, rowRect.Y, rowRect.Width - 44f, rowRect.Height),
                 selected ? whiteBrush : pBrush);
 
-            y += 38f;
+            y += 40f;
         }
 
         // Subtle version footer at bottom of sidebar
@@ -359,28 +376,55 @@ internal sealed class GlassSettingsWindow : IDisposable
         using var pBrush = dc.CreateSolidColorBrush(primary);
         using var sBrush = dc.CreateSolidColorBrush(secondary);
 
-        _titleFont.TextAlignment = TextAlignment.Leading;
-        dc.DrawText(titles[_activeTab], _titleFont, new Vortice.Mathematics.Rect(x, 18f, contentW, 28f), pBrush);
-
-        float y = 58f;
-
-        switch (_activeTab)
+        float t = Math.Clamp(_tabTransT, 0f, 1f);
+        float ease = 1f - MathF.Pow(1f - t, 3f);
+        bool animatingTab = t < 0.998f;
+        Matrix3x2 saved = dc.Transform;
+        if (animatingTab)
         {
-            case 0: // Apparence
-                DrawAppearanceTab(dc, x, y, contentW, dark, primary, secondary, accent);
-                break;
-            case 1: // Dock & Écrans
-                DrawDockTab(dc, x, y, contentW, dark, primary, secondary, accent, macGreen);
-                break;
-            case 2: // Applications épinglées
-                DrawPinnedAppsTab(dc, x, y, contentW, dark, primary, secondary, accent, macRed);
-                break;
-            case 3: // Widgets
-                DrawWidgetsTab(dc, x, y, contentW, dark, primary, secondary, accent, macGreen);
-                break;
-            case 4: // Système
-                DrawSystemTab(dc, x, y, contentW, dark, primary, secondary, accent, macGreen, macRed);
-                break;
+            dc.PushLayer(new LayerParameters1
+            {
+                ContentBounds = new Vortice.RawRectF(SidebarW + 2f, 0f, w, h),
+                MaskAntialiasMode = AntialiasMode.PerPrimitive,
+                MaskTransform = Matrix3x2.Identity,
+                Opacity = Math.Clamp(0.15f + 0.85f * ease, 0f, 1f)
+            }, null!);
+            dc.Transform = Matrix3x2.CreateTranslation(0f, (1f - ease) * 14f) * saved;
+        }
+
+        try
+        {
+            _titleFont.TextAlignment = TextAlignment.Leading;
+            dc.DrawText(titles[_activeTab], _titleFont, new Vortice.Mathematics.Rect(x, 18f, contentW, 28f), pBrush);
+
+            float y = 58f;
+
+            switch (_activeTab)
+            {
+                case 0: // Apparence
+                    DrawAppearanceTab(dc, x, y, contentW, dark, primary, secondary, accent);
+                    break;
+                case 1: // Dock & Écrans
+                    DrawDockTab(dc, x, y, contentW, dark, primary, secondary, accent, macGreen);
+                    break;
+                case 2: // Applications épinglées
+                    DrawPinnedAppsTab(dc, x, y, contentW, dark, primary, secondary, accent, macRed);
+                    break;
+                case 3: // Widgets
+                    DrawWidgetsTab(dc, x, y, contentW, dark, primary, secondary, accent, macGreen);
+                    break;
+                case 4: // Système
+                    DrawSystemTab(dc, x, y, contentW, dark, primary, secondary, accent, macGreen, macRed);
+                    break;
+            }
+        }
+        finally
+        {
+            if (animatingTab)
+            {
+                dc.Transform = saved;
+                dc.PopLayer();
+            }
         }
     }
 
@@ -788,6 +832,11 @@ internal sealed class GlassSettingsWindow : IDisposable
     {
         switch (msg)
         {
+            case HostWin32.WM_APP_VSYNC_TICK:
+                _framePacer.AcknowledgeTick();
+                StepAnimations();
+                return 0;
+
             case HostWin32.WM_KEYDOWN when (int)wParam == HostWin32.VK_ESCAPE:
                 Close();
                 return 0;
@@ -942,6 +991,48 @@ internal sealed class GlassSettingsWindow : IDisposable
         }
     }
 
+    private void EnsureAnimRunning()
+    {
+        if (_disposed || _animActive) return;
+        _lastAnimTicks = Stopwatch.GetTimestamp();
+        _animActive = true;
+        _framePacer.Start();
+    }
+
+    private void StepAnimations()
+    {
+        if (_disposed) return;
+        long now = Stopwatch.GetTimestamp();
+        float dt = (float)((now - _lastAnimTicks) / (double)Stopwatch.Frequency);
+        _lastAnimTicks = now;
+        dt = Math.Clamp(dt, 0.001f, 0.04f);
+
+        bool stillMoving = false;
+
+        float targetPillY = 76f + _activeTab * 40f;
+        float dy = targetPillY - _sidebarPillY;
+        if (MathF.Abs(dy) > 0.15f)
+        {
+            _sidebarPillY += dy * (1f - MathF.Exp(-24f * dt));
+            stillMoving = true;
+        }
+        else _sidebarPillY = targetPillY;
+
+        if (_tabTransT < 1f)
+        {
+            _tabTransT = MathF.Min(1f, _tabTransT + dt / 0.20f);
+            if (_tabTransT < 1f) stillMoving = true;
+        }
+
+        if (!stillMoving)
+        {
+            _animActive = false;
+            _framePacer.Stop();
+        }
+
+        Redraw();
+    }
+
     public void Close()
     {
         if (_disposed) return;
@@ -957,6 +1048,8 @@ internal sealed class GlassSettingsWindow : IDisposable
         if (_isDraggingWindow || _draggingSliderId is not null)
             HostWin32.ReleaseCapture();
 
+        _animActive = false;
+        _framePacer.Dispose();
         _windowCard.Dispose();
         _rootVisual.Dispose();
         _target.Dispose();

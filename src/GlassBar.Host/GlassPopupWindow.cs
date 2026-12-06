@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -128,6 +129,14 @@ internal sealed class GlassPopupWindow : IDisposable
     private bool _trackingLeave;
     private bool _disposed;
 
+    // 144Hz gliding selection highlight pill for menus
+    private readonly HighResFramePacer _framePacer;
+    private volatile bool _animActive;
+    private long _lastAnimTicks;
+    private float _highlightY = -1f;
+    private float _highlightAlpha;
+    private bool _highlightDanger;
+
     private readonly IDWriteTextFormat _itemFont;
     private readonly IDWriteTextFormat _shortcutFont;
     private readonly IDWriteTextFormat _headerFont;
@@ -233,13 +242,15 @@ internal sealed class GlassPopupWindow : IDisposable
 
         int idealX;
         int idealY;
+        bool submenuOpenedRight = true;
         if (isChildSubmenu)
         {
             int gapPx = (int)MathF.Round(5f * _dpiScale);
             int cardWPx = (int)MathF.Ceiling(cardW * _dpiScale);
             int rightCardX = childParentCardRightPx + gapPx;
             int leftCardX = childParentCardLeftPx - gapPx - cardWPx;
-            int chosenCardX = (rightCardX + cardWPx <= monitor.Bounds.Right - 6) ? rightCardX : leftCardX;
+            submenuOpenedRight = rightCardX + cardWPx <= monitor.Bounds.Right - 6;
+            int chosenCardX = submenuOpenedRight ? rightCardX : leftCardX;
             idealX = chosenCardX - padFullPx;
             idealY = anchorScreenY - padFullPx - (int)MathF.Round(6f * _dpiScale);
         }
@@ -285,10 +296,17 @@ internal sealed class GlassPopupWindow : IDisposable
         _card.ApplyTheme(theme);
         _rootVisual.Children.InsertAtTop(_card.RootVisual);
         _card.SetBounds(PadDip, PadDip, cardW, cardH, cardRadius, _dpiScale, animatePosition: false);
+        _framePacer = new HighResFramePacer(Hwnd, HostWin32.WM_APP_VSYNC_TICK, monitor.RefreshRateHz, $"GlassPopup-{monitor.RefreshRateHz}Hz");
         Redraw();
         if (isChildSubmenu)
+        {
             NativeWin32.ShowWindow(Hwnd, 4 /* SW_SHOWNOACTIVATE */);
-        _card.PlayEntranceAnimation();
+            _card.PlaySubmenuEntranceAnimation(slideFromLeft: submenuOpenedRight);
+        }
+        else
+        {
+            _card.PlayEntranceAnimation();
+        }
 
         if (!isChildSubmenu)
             HostWin32.SetForegroundWindow(Hwnd);
@@ -495,15 +513,26 @@ internal sealed class GlassPopupWindow : IDisposable
 
         float textPadLeft = _menuHasAnyIcon ? 36f : (_menuHasAnyCheckmark ? 28f : 12f);
 
+        // 144Hz silky gliding selection highlight pill
+        int activeHighlightIdx = _hoveredIndex >= 0 ? _hoveredIndex : _openSubmenuIndex;
+        if (_highlightAlpha > 0.01f && _hitRects.Count > 0)
+        {
+            var sampleRect = _hitRects[0].Rect;
+            float pillY = _highlightY >= 0f ? _highlightY : sampleRect.Y;
+            var glideRect = new RectangleF(sampleRect.X, pillY, sampleRect.Width, sampleRect.Height);
+            Color4 pillCol = _highlightDanger
+                ? new Color4(macRed.R, macRed.G, macRed.B, (dark ? 0.18f : 0.12f) * _highlightAlpha)
+                : (dark ? new Color4(1f, 1f, 1f, 0.11f * _highlightAlpha) : new Color4(0f, 0f, 0f, 0.075f * _highlightAlpha));
+            using var glideBrush = dc.CreateSolidColorBrush(pillCol);
+            dc.FillRoundedRectangle(new RoundedRectangle(glideRect, 8f, 8f), glideBrush);
+        }
+
         for (int h = 0; h < _hitRects.Count; h++)
         {
             var (rect, itemIdx) = _hitRects[h];
             GlassMenuEntry item = _menuItems[itemIdx];
             bool hasSub = item.HasSubmenu || (item.SubItems is { Count: > 0 });
-            bool highlighted = _hoveredIndex == itemIdx || _openSubmenuIndex == itemIdx;
-
-            if (highlighted)
-                dc.FillRoundedRectangle(new RoundedRectangle(rect, 7.5f, 7.5f), item.IsDanger ? dangerHoverBrush : hoverFillBrush);
+            bool highlighted = activeHighlightIdx == itemIdx;
 
             float cy = rect.Y + rect.Height * 0.5f;
 
@@ -877,6 +906,11 @@ internal sealed class GlassPopupWindow : IDisposable
     {
         switch (msg)
         {
+            case HostWin32.WM_APP_VSYNC_TICK:
+                _framePacer.AcknowledgeTick();
+                StepAnimations();
+                return 0;
+
             case HostWin32.WM_MOUSEACTIVATE when _isChildSubmenu:
                 return HostWin32.MA_NOACTIVATE;
 
@@ -921,6 +955,7 @@ internal sealed class GlassPopupWindow : IDisposable
                     _footerHovered = false;
                     _muteHovered = false;
                     _sliderHovered = false;
+                    EnsureAnimRunning();
                     Redraw();
                 }
                 return 0;
@@ -1040,10 +1075,83 @@ internal sealed class GlassPopupWindow : IDisposable
             _footerHovered = nextFooter;
 
             if (_mode == GlassPopupMode.Menu)
+            {
                 SyncHoverSubmenu(nextHover);
+                EnsureAnimRunning();
+            }
 
             Redraw();
         }
+    }
+
+    private void EnsureAnimRunning()
+    {
+        if (_disposed || _animActive || _mode != GlassPopupMode.Menu) return;
+        _lastAnimTicks = Stopwatch.GetTimestamp();
+        _animActive = true;
+        _framePacer.Start();
+    }
+
+    private void StepAnimations()
+    {
+        if (_disposed) return;
+
+        long now = Stopwatch.GetTimestamp();
+        float dt = (float)((now - _lastAnimTicks) / (double)Stopwatch.Frequency);
+        _lastAnimTicks = now;
+        dt = Math.Clamp(dt, 0.001f, 0.04f);
+
+        int activeIdx = _hoveredIndex >= 0 ? _hoveredIndex : _openSubmenuIndex;
+        bool hasTarget = false;
+        float targetY = _highlightY;
+        bool targetDanger = false;
+
+        if (activeIdx >= 0)
+        {
+            foreach (var (rect, idx) in _hitRects)
+            {
+                if (idx == activeIdx)
+                {
+                    targetY = rect.Y;
+                    targetDanger = _menuItems[idx].IsDanger;
+                    hasTarget = true;
+                    break;
+                }
+            }
+        }
+
+        bool stillMoving = false;
+        float targetAlpha = hasTarget ? 1f : 0f;
+        if (hasTarget && _highlightY < 0f)
+            _highlightY = targetY;
+
+        if (hasTarget)
+        {
+            _highlightDanger = targetDanger;
+            float dy = targetY - _highlightY;
+            if (MathF.Abs(dy) > 0.15f)
+            {
+                _highlightY += dy * (1f - MathF.Exp(-28f * dt));
+                stillMoving = true;
+            }
+            else _highlightY = targetY;
+        }
+
+        float da = targetAlpha - _highlightAlpha;
+        if (MathF.Abs(da) > 0.008f)
+        {
+            _highlightAlpha += da * (1f - MathF.Exp(-24f * dt));
+            stillMoving = true;
+        }
+        else _highlightAlpha = targetAlpha;
+
+        if (!stillMoving)
+        {
+            _animActive = false;
+            _framePacer.Stop();
+        }
+
+        Redraw();
     }
 
     private void SyncHoverSubmenu(int hoveredIndex)
@@ -1185,6 +1293,8 @@ internal sealed class GlassPopupWindow : IDisposable
         if (_isDraggingSlider)
             HostWin32.ReleaseCapture();
 
+        _animActive = false;
+        _framePacer.Dispose();
         _card.Dispose();
         _rootVisual.Dispose();
         _target.Dispose();

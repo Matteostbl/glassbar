@@ -24,11 +24,11 @@ namespace GlassBar.Host;
 internal sealed class GlassBackgroundAppsWindow : IDisposable
 {
     private const float PadDip = 22f;
-    private const float TopTooltipZoneDip = 36f;
-    private const float CardPad = 8f;
-    private const float CellSize = 40f;
-    private const float CellGap = 4f;
-    private const float CardRadius = 16f;
+    private const float TopTooltipZoneDip = 40f;
+    private const float CardPad = 10f;
+    private const float CellSize = 46f;
+    private const float CellGap = 5f;
+    private const float CardRadius = 18f;
     private const int MaxCols = 5;
 
     private readonly MonitorDescriptor _monitor;
@@ -101,12 +101,12 @@ internal sealed class GlassBackgroundAppsWindow : IDisposable
         string font = theme.Typography.FontFamily;
         var dw = _d2d;
 
-        _tooltipFont = dw.CreateTextFormat(font, FontWeight.Medium, FontStyle.Normal, FontStretch.Normal, 11.6f);
+        _tooltipFont = dw.CreateTextFormat(font, FontWeight.Medium, FontStyle.Normal, FontStretch.Normal, 13.2f);
         _tooltipFont.ParagraphAlignment = ParagraphAlignment.Center;
         _tooltipFont.TextAlignment = TextAlignment.Center;
         _tooltipFont.WordWrapping = WordWrapping.NoWrap;
 
-        _emptyFont = dw.CreateTextFormat(font, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 11.6f);
+        _emptyFont = dw.CreateTextFormat(font, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 13.2f);
         _emptyFont.ParagraphAlignment = ParagraphAlignment.Center;
         _emptyFont.TextAlignment = TextAlignment.Center;
         _emptyFont.WordWrapping = WordWrapping.NoWrap;

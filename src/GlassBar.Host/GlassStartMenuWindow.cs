@@ -99,7 +99,9 @@ internal sealed class GlassStartMenuWindow : IDisposable
     private volatile bool _animActive;
     private long _lastAnimTicks;
 
-    private float _contentTransitionElapsed;
+    private float _contentTransitionElapsed = 0.24f;
+    private int _transitionDir = 1;
+    private float _powerMenuAnim;
     private float _scrollBarAlpha = 0.35f;
     private bool _caretVisible = true;
     private float _caretAlpha = 0.92f;
@@ -391,8 +393,9 @@ internal sealed class GlassStartMenuWindow : IDisposable
         _scrollOffset = Math.Clamp(_scrollOffset, 0f, _maxScroll);
     }
 
-    private void TriggerContentTransition()
+    private void TriggerContentTransition(int dir = 1)
     {
+        _transitionDir = dir;
         _contentTransitionElapsed = 0f;
         EnsureAnimRunning();
     }
@@ -424,12 +427,21 @@ internal sealed class GlassStartMenuWindow : IDisposable
 
         bool stillMoving = false;
 
-        if (_contentTransitionElapsed < 0.35f)
+        if (_contentTransitionElapsed < 0.24f)
         {
-            _contentTransitionElapsed = MathF.Min(0.35f, _contentTransitionElapsed + dt);
-            if (_contentTransitionElapsed < 0.35f)
+            _contentTransitionElapsed = MathF.Min(0.24f, _contentTransitionElapsed + dt);
+            if (_contentTransitionElapsed < 0.24f)
                 stillMoving = true;
         }
+
+        float targetPwr = _powerMenuOpen ? 1f : 0f;
+        float pwrDelta = targetPwr - _powerMenuAnim;
+        if (MathF.Abs(pwrDelta) > 0.005f)
+        {
+            _powerMenuAnim += pwrDelta * (1f - MathF.Exp(-24f * dt));
+            stillMoving = true;
+        }
+        else _powerMenuAnim = targetPwr;
 
         float scrollDelta = _targetScrollOffset - _scrollOffset;
         if (MathF.Abs(scrollDelta) > 0.12f)
@@ -531,23 +543,72 @@ internal sealed class GlassStartMenuWindow : IDisposable
             // 2. Section Header (Groupes / Catégorie / Toutes / Résultats)
             DrawSectionHeader(dc, dark, primary, secondary, accentBlue, searching);
 
-            // 3. Body: Either Windows 11 Category Folder Cards + Settings Strip, OR Scrollable Apps/Search Grid
-            if (!searching && !_showAllApps && _expandedGroup is null)
+            // 3. Body: Smooth 144Hz directional slide + fade between Category Folder Cards & Expanded/Search Grid!
+            float transT = Math.Clamp(_contentTransitionElapsed / 0.24f, 0f, 1f);
+            float transEase = 1f - MathF.Pow(1f - transT, 3f);
+            bool animatingBody = transT < 0.998f;
+            Matrix3x2 savedTransform = dc.Transform;
+
+            if (animatingBody)
             {
-                DrawCategoryFolderCards(dc, dark, primary, secondary, accentBlue);
-                DrawSettingsQuickStrip(dc, dark, primary, secondary, accentBlue, softBlue, dividerCol);
+                dc.PushLayer(new LayerParameters1
+                {
+                    ContentBounds = new Vortice.RawRectF(0f, HeaderY, CardW, FooterY),
+                    MaskAntialiasMode = AntialiasMode.PerPrimitive,
+                    MaskTransform = Matrix3x2.Identity,
+                    Opacity = Math.Clamp(0.15f + 0.85f * transEase, 0f, 1f)
+                }, null!);
+                float slideX = (1f - transEase) * 26f * _transitionDir;
+                dc.Transform = Matrix3x2.CreateTranslation(slideX, 0f) * savedTransform;
             }
-            else
+
+            try
             {
-                DrawExpandedAppsGrid(dc, dark, primary, secondary, accentBlue, searching);
+                if (!searching && !_showAllApps && _expandedGroup is null)
+                {
+                    DrawCategoryFolderCards(dc, dark, primary, secondary, accentBlue);
+                    DrawSettingsQuickStrip(dc, dark, primary, secondary, accentBlue, softBlue, dividerCol);
+                }
+                else
+                {
+                    DrawExpandedAppsGrid(dc, dark, primary, secondary, accentBlue, searching);
+                }
+            }
+            finally
+            {
+                if (animatingBody)
+                {
+                    dc.Transform = savedTransform;
+                    dc.PopLayer();
+                }
             }
 
             // 4. Bottom Profile & Action Footer Bar
             DrawFooterBar(dc, dark, dividerCol, primary, secondary, accentBlue);
 
-            // 5. Inline Power Popover
-            if (_powerMenuOpen)
-                DrawInlinePowerPopover(dc, dark, primary);
+            // 5. Smooth 144Hz Animated Inline Power Popover
+            if (_powerMenuAnim > 0.015f)
+            {
+                float pEase = Math.Clamp(_powerMenuAnim, 0f, 1f);
+                Matrix3x2 pSaved = dc.Transform;
+                dc.PushLayer(new LayerParameters1
+                {
+                    ContentBounds = new Vortice.RawRectF(0f, 0f, CardW, CardH),
+                    MaskAntialiasMode = AntialiasMode.PerPrimitive,
+                    MaskTransform = Matrix3x2.Identity,
+                    Opacity = pEase
+                }, null!);
+                dc.Transform = Matrix3x2.CreateTranslation(0f, (1f - pEase) * 10f) * pSaved;
+                try
+                {
+                    DrawInlinePowerPopover(dc, dark, primary);
+                }
+                finally
+                {
+                    dc.Transform = pSaved;
+                    dc.PopLayer();
+                }
+            }
         });
     }
 
@@ -631,7 +692,7 @@ internal sealed class GlassStartMenuWindow : IDisposable
                 _scrollOffset = 0f;
                 _targetScrollOffset = 0f;
                 RebuildDisplayedApps();
-                TriggerContentTransition();
+                TriggerContentTransition(dir: -1);
                 Redraw();
             }, null, null));
 
@@ -666,7 +727,7 @@ internal sealed class GlassStartMenuWindow : IDisposable
             _scrollOffset = 0f;
             _targetScrollOffset = 0f;
             RebuildDisplayedApps();
-            TriggerContentTransition();
+            TriggerContentTransition(dir: _showAllApps ? 1 : -1);
             Redraw();
         }, null, null));
 
@@ -1042,12 +1103,13 @@ internal sealed class GlassStartMenuWindow : IDisposable
                 _scrollOffset = 0f;
                 _targetScrollOffset = 0f;
                 RebuildDisplayedApps();
-                TriggerContentTransition();
+                TriggerContentTransition(dir: _showAllApps ? 1 : -1);
                 Redraw();
             }),
             ("foot_power", powerX, 2, _powerMenuOpen, () =>
             {
                 _powerMenuOpen = !_powerMenuOpen;
+                EnsureAnimRunning();
                 Redraw();
             })
         ];

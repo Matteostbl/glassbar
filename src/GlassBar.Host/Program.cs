@@ -1481,9 +1481,15 @@ internal static class Program
             _audioProvider is null || _brightnessProvider is null || _networkProvider is null || _pinnedIcons is null)
             return;
 
-        if (_controlCenter is not null && _controlCenter.CurrentView == initialView)
+        if (_controlCenter is not null)
         {
-            CloseActivePopup();
+            if (_controlCenter.CurrentView == initialView)
+            {
+                CloseActivePopup();
+                return;
+            }
+            // Seamlessly morph & slide the already-open Control Center to the new view without closing/flickering!
+            _controlCenter.NavigateTo(initialView);
             return;
         }
 

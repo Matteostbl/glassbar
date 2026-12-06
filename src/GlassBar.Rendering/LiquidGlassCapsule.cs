@@ -196,19 +196,81 @@ public sealed class LiquidGlassCapsule : IDisposable
 
     public void PlayEntranceAnimation()
     {
-        RootVisual.Scale = new Vector3(0.92f, 0.92f, 1f);
+        float wPx = _widthDip * _dpiScale;
+        float hPx = _heightDip * _dpiScale;
+        float xPx = MathF.Round(X * _dpiScale);
+        float yPx = MathF.Round(Y * _dpiScale);
+        float liftPx = 15f * _dpiScale;
+
+        // Anchor scale toward the bottom dock edge so popups emerge organically from the Dock!
+        RootVisual.CenterPoint = new Vector3(wPx * 0.5f, hPx * 0.86f, 0f);
+        RootVisual.Scale = new Vector3(0.945f, 0.945f, 1f);
+        RootVisual.Offset = new Vector3(xPx, yPx + liftPx, 0f);
         RootVisual.Opacity = 0f;
 
         var scaleSpring = _compositor.CreateSpringVector3Animation();
         scaleSpring.FinalValue = Vector3.One;
-        scaleSpring.DampingRatio = 0.68f;
-        scaleSpring.Period = TimeSpan.FromMilliseconds(65);
+        scaleSpring.DampingRatio = 0.78f;
+        scaleSpring.Period = TimeSpan.FromMilliseconds(54);
         RootVisual.StartAnimation(nameof(Visual.Scale), scaleSpring);
 
+        var offsetSpring = _compositor.CreateSpringVector3Animation();
+        offsetSpring.FinalValue = new Vector3(xPx, yPx, 0f);
+        offsetSpring.DampingRatio = 0.82f;
+        offsetSpring.Period = TimeSpan.FromMilliseconds(56);
+        RootVisual.StartAnimation(nameof(Visual.Offset), offsetSpring);
+
+        var ease = _compositor.CreateCubicBezierEasingFunction(new Vector2(0.16f, 1f), new Vector2(0.30f, 1f));
         var fade = _compositor.CreateScalarKeyFrameAnimation();
-        fade.InsertKeyFrame(1f, 1f);
-        fade.Duration = TimeSpan.FromMilliseconds(260);
+        fade.InsertKeyFrame(1f, 1f, ease);
+        fade.Duration = TimeSpan.FromMilliseconds(185);
         RootVisual.StartAnimation(nameof(Visual.Opacity), fade);
+    }
+
+    public void PlaySubmenuEntranceAnimation(bool slideFromLeft = true)
+    {
+        float wPx = _widthDip * _dpiScale;
+        float hPx = _heightDip * _dpiScale;
+        float xPx = MathF.Round(X * _dpiScale);
+        float yPx = MathF.Round(Y * _dpiScale);
+        float shiftPx = (slideFromLeft ? -11f : 11f) * _dpiScale;
+
+        RootVisual.CenterPoint = new Vector3(slideFromLeft ? 0f : wPx, hPx * 0.25f, 0f);
+        RootVisual.Scale = new Vector3(0.965f, 0.965f, 1f);
+        RootVisual.Offset = new Vector3(xPx + shiftPx, yPx, 0f);
+        RootVisual.Opacity = 0f;
+
+        var scaleSpring = _compositor.CreateSpringVector3Animation();
+        scaleSpring.FinalValue = Vector3.One;
+        scaleSpring.DampingRatio = 0.84f;
+        scaleSpring.Period = TimeSpan.FromMilliseconds(46);
+        RootVisual.StartAnimation(nameof(Visual.Scale), scaleSpring);
+
+        var offsetSpring = _compositor.CreateSpringVector3Animation();
+        offsetSpring.FinalValue = new Vector3(xPx, yPx, 0f);
+        offsetSpring.DampingRatio = 0.86f;
+        offsetSpring.Period = TimeSpan.FromMilliseconds(48);
+        RootVisual.StartAnimation(nameof(Visual.Offset), offsetSpring);
+
+        var ease = _compositor.CreateCubicBezierEasingFunction(new Vector2(0.16f, 1f), new Vector2(0.30f, 1f));
+        var fade = _compositor.CreateScalarKeyFrameAnimation();
+        fade.InsertKeyFrame(1f, 1f, ease);
+        fade.Duration = TimeSpan.FromMilliseconds(145);
+        RootVisual.StartAnimation(nameof(Visual.Opacity), fade);
+    }
+
+    public void PlaySoftMorphPulse()
+    {
+        float wPx = _widthDip * _dpiScale;
+        float hPx = _heightDip * _dpiScale;
+        RootVisual.CenterPoint = new Vector3(wPx * 0.5f, hPx * 0.88f, 0f);
+        RootVisual.Scale = new Vector3(0.986f, 0.976f, 1f);
+
+        var scaleSpring = _compositor.CreateSpringVector3Animation();
+        scaleSpring.FinalValue = Vector3.One;
+        scaleSpring.DampingRatio = 0.80f;
+        scaleSpring.Period = TimeSpan.FromMilliseconds(50);
+        RootVisual.StartAnimation(nameof(Visual.Scale), scaleSpring);
     }
 
     public void AnimateHoverLift(bool hovered)

@@ -60,6 +60,13 @@ internal sealed class GlassCalendarWindow : IDisposable
     private bool _trackingLeave;
     private bool _disposed;
 
+    // 144Hz directional month slide transition
+    private readonly HighResFramePacer _framePacer;
+    private volatile bool _animActive;
+    private long _lastAnimTicks;
+    private float _monthTransT = 1f;
+    private int _monthSlideDir = 1;
+
     private readonly IDWriteTextFormat _dateHeaderFont;
     private readonly IDWriteTextFormat _clockSubFont;
     private readonly IDWriteTextFormat _monthFont;
@@ -144,6 +151,7 @@ internal sealed class GlassCalendarWindow : IDisposable
         _card.ApplyTheme(theme);
         _rootVisual.Children.InsertAtTop(_card.RootVisual);
         ApplyCardBounds(animate: false);
+        _framePacer = new HighResFramePacer(Hwnd, HostWin32.WM_APP_VSYNC_TICK, monitor.RefreshRateHz, $"GlassCal-{monitor.RefreshRateHz}Hz");
 
         Redraw();
         _card.PlayEntranceAnimation();
@@ -239,7 +247,38 @@ internal sealed class GlassCalendarWindow : IDisposable
 
     private void NavigateMonth(int deltaMonths)
     {
+        _monthSlideDir = deltaMonths >= 0 ? 1 : -1;
+        _monthTransT = 0f;
         _viewMonth = _viewMonth.AddMonths(deltaMonths);
+        EnsureAnimRunning();
+        Redraw();
+    }
+
+    private void EnsureAnimRunning()
+    {
+        if (_disposed || _animActive) return;
+        _lastAnimTicks = Stopwatch.GetTimestamp();
+        _animActive = true;
+        _framePacer.Start();
+    }
+
+    private void StepAnimations()
+    {
+        if (_disposed) return;
+        long now = Stopwatch.GetTimestamp();
+        float dt = (float)((now - _lastAnimTicks) / (double)Stopwatch.Frequency);
+        _lastAnimTicks = now;
+        dt = Math.Clamp(dt, 0.001f, 0.04f);
+
+        if (_monthTransT < 1f)
+        {
+            _monthTransT = MathF.Min(1f, _monthTransT + dt / 0.21f);
+        }
+        if (_monthTransT >= 1f)
+        {
+            _animActive = false;
+            _framePacer.Stop();
+        }
         Redraw();
     }
 
@@ -350,7 +389,22 @@ internal sealed class GlassCalendarWindow : IDisposable
                 dc.DrawText(FrenchDaysShort[c], _weekdayFont, new Vortice.Mathematics.Rect(cx, 100f, colW, 18f), wBrush);
             }
 
-            // 4. 6x7 Month Calendar Grid
+            // 4. 6x7 Month Calendar Grid (with smooth 144Hz directional slide on month change!)
+            float mEase = 1f - MathF.Pow(1f - Math.Clamp(_monthTransT, 0f, 1f), 3f);
+            bool slidingMonth = _monthTransT < 0.998f;
+            Matrix3x2 savedMonthXform = dc.Transform;
+            if (slidingMonth)
+            {
+                dc.PushLayer(new LayerParameters1
+                {
+                    ContentBounds = new Vortice.RawRectF(0f, 118f, w, 122f + 6f * DayRowH + 4f),
+                    MaskAntialiasMode = AntialiasMode.PerPrimitive,
+                    MaskTransform = Matrix3x2.Identity,
+                    Opacity = Math.Clamp(0.2f + 0.8f * mEase, 0f, 1f)
+                }, null!);
+                dc.Transform = Matrix3x2.CreateTranslation((1f - mEase) * 26f * _monthSlideDir, 0f) * savedMonthXform;
+            }
+
             int startOffset = ((int)_viewMonth.DayOfWeek + 6) % 7; // Monday = 0 .. Sunday = 6
             DateTime gridStart = _viewMonth.AddDays(-startOffset);
 
@@ -410,6 +464,12 @@ internal sealed class GlassCalendarWindow : IDisposable
                     using var dotBrush = dc.CreateSolidColorBrush(dotColor);
                     dc.FillEllipse(new Ellipse(new Vector2(centerX, cellRect.Bottom - 4.2f), 2.0f, 2.0f), dotBrush);
                 }
+            }
+
+            if (slidingMonth)
+            {
+                dc.Transform = savedMonthXform;
+                dc.PopLayer();
             }
 
             // 5. Selected Day Footer Strip (Synced with GoogleCalendarProvider)
@@ -549,6 +609,11 @@ internal sealed class GlassCalendarWindow : IDisposable
     {
         switch (msg)
         {
+            case HostWin32.WM_APP_VSYNC_TICK:
+                _framePacer.AcknowledgeTick();
+                StepAnimations();
+                return 0;
+
             case HostWin32.WM_ACTIVATE:
                 if ((wParam & 0xFFFF) == HostWin32.WA_INACTIVE)
                     Close();
@@ -658,6 +723,8 @@ internal sealed class GlassCalendarWindow : IDisposable
         _disposed = true;
 
         HostWin32.KillTimer(Hwnd, ClockTimerId);
+        _animActive = false;
+        _framePacer.Dispose();
         _card.Dispose();
         _rootVisual.Dispose();
         _target.Dispose();
