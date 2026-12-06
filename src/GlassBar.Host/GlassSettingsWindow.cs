@@ -24,9 +24,9 @@ namespace GlassBar.Host;
 internal sealed class GlassSettingsWindow : IDisposable
 {
     private const float PadDip = 26f;
-    private const float CardW = 736f;
-    private const float CardH = 516f;
-    private const float SidebarW = 198f;
+    private const float CardW = 812f;
+    private const float CardH = 560f;
+    private const float SidebarW = 224f;
 
     private readonly Compositor _compositor;
     private readonly Direct2DContext _d2d;
@@ -118,13 +118,13 @@ internal sealed class GlassSettingsWindow : IDisposable
 
         string font = theme.Typography.FontFamily;
         var dw = _d2d;
-        _titleFont = MakeFmt(dw, font, FontWeight.Bold, 17f);
-        _sectionFont = MakeFmt(dw, font, FontWeight.SemiBold, 11.5f);
-        _sidebarFont = MakeFmt(dw, font, FontWeight.Medium, 12.5f);
-        _labelFont = MakeFmt(dw, font, FontWeight.Normal, 12.5f);
-        _subFont = MakeFmt(dw, font, FontWeight.Normal, 10.5f);
-        _valueFont = MakeFmt(dw, font, FontWeight.SemiBold, 11.5f);
-        _btnFont = MakeFmt(dw, font, FontWeight.Medium, 11.8f);
+        _titleFont = MakeFmt(dw, font, FontWeight.Bold, 19.0f);
+        _sectionFont = MakeFmt(dw, font, FontWeight.SemiBold, 13.2f);
+        _sidebarFont = MakeFmt(dw, font, FontWeight.Medium, 14.4f);
+        _labelFont = MakeFmt(dw, font, FontWeight.Normal, 14.2f);
+        _subFont = MakeFmt(dw, font, FontWeight.Normal, 12.2f);
+        _valueFont = MakeFmt(dw, font, FontWeight.SemiBold, 13.2f);
+        _btnFont = MakeFmt(dw, font, FontWeight.Medium, 13.4f);
 
         int winW = (int)MathF.Ceiling((CardW + PadDip * 2f) * _dpiScale);
         int winH = (int)MathF.Ceiling((CardH + PadDip * 2f) * _dpiScale);

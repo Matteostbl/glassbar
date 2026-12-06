@@ -24,10 +24,10 @@ namespace GlassBar.Host;
 internal sealed class GlassAgendaWindow : IDisposable
 {
     private const float PadDip = 22f;
-    private const float CardW = 360f;
-    private const float CardH = 416f;
-    private const float HeaderH = 54f;
-    private const float FooterH = 44f;
+    private const float CardW = 416f;
+    private const float CardH = 476f;
+    private const float HeaderH = 62f;
+    private const float FooterH = 50f;
 
     private readonly Compositor _compositor;
     private readonly Direct2DContext _d2d;
@@ -83,11 +83,11 @@ internal sealed class GlassAgendaWindow : IDisposable
 
         string font = theme.Typography.FontFamily;
         var dw = _d2d;
-        _titleFont = MakeFmt(dw, font, FontWeight.SemiBold, 14.2f);
-        _dayHeaderFont = MakeFmt(dw, font, FontWeight.SemiBold, 10.2f);
-        _eventTitleFont = MakeFmt(dw, font, FontWeight.Medium, 12.2f);
-        _subFont = MakeFmt(dw, font, FontWeight.Normal, 10.6f);
-        _btnFont = MakeFmt(dw, font, FontWeight.Medium, 11.4f);
+        _titleFont = MakeFmt(dw, font, FontWeight.SemiBold, 16.2f);
+        _dayHeaderFont = MakeFmt(dw, font, FontWeight.SemiBold, 12.0f);
+        _eventTitleFont = MakeFmt(dw, font, FontWeight.Medium, 14.0f);
+        _subFont = MakeFmt(dw, font, FontWeight.Normal, 12.4f);
+        _btnFont = MakeFmt(dw, font, FontWeight.Medium, 13.2f);
 
         int winW = (int)MathF.Ceiling((CardW + PadDip * 2f) * _dpiScale);
         int winH = (int)MathF.Ceiling((CardH + PadDip * 2f) * _dpiScale);
@@ -200,10 +200,10 @@ internal sealed class GlassAgendaWindow : IDisposable
         using var sBrush = dc.CreateSolidColorBrush(secondary);
 
         _titleFont.TextAlignment = TextAlignment.Leading;
-        dc.DrawText(todayTitle, _titleFont, new Vortice.Mathematics.Rect(16f, 10f, w - 96f, 20f), pBrush);
+        dc.DrawText(todayTitle, _titleFont, new Vortice.Mathematics.Rect(16f, 12f, w - 100f, 24f), pBrush);
 
         _subFont.TextAlignment = TextAlignment.Leading;
-        dc.DrawText(sub, _subFont, new Vortice.Mathematics.Rect(16f, 30f, w - 96f, 16f), sBrush);
+        dc.DrawText(sub, _subFont, new Vortice.Mathematics.Rect(16f, 36f, w - 100f, 18f), sBrush);
 
         // Top-right circular buttons: (+) Add Calendar & (↻) Refresh
         if (_snapshot.HasConfiguredCalendars)
@@ -412,7 +412,7 @@ internal sealed class GlassAgendaWindow : IDisposable
                     y += 20f;
                 }
 
-                var rowRect = new RectangleF(x, y, cw, 44f);
+                var rowRect = new RectangleF(x, y, cw, 50f);
                 string hitId = $"ev_{idx++}";
                 string targetUrl = ev.MeetingUrl ?? "https://calendar.google.com";
                 if (rowRect.Bottom >= top && rowRect.Top <= bottom)
@@ -424,36 +424,36 @@ internal sealed class GlassAgendaWindow : IDisposable
                     : (dark ? new Color4(1f, 1f, 1f, 0.045f) : new Color4(1f, 1f, 1f, 0.36f));
 
                 using (var rb = dc.CreateSolidColorBrush(rowBg))
-                    dc.FillRoundedRectangle(new RoundedRectangle(rowRect, 10f, 10f), rb);
+                    dc.FillRoundedRectangle(new RoundedRectangle(rowRect, 11f, 11f), rb);
 
                 // Calendar color vertical pill bar
                 Color4 barCol = hovered ? new Color4(1f, 1f, 1f, 0.95f) : Direct2DContext.ToColor4(RgbaColor.ParseHex(ev.AccentColorHex));
                 using (var bb = dc.CreateSolidColorBrush(barCol))
-                    dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(rowRect.X + 8f, rowRect.Y + 8f, 3.2f, rowRect.Height - 16f), 1.6f, 1.6f), bb);
+                    dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(rowRect.X + 9f, rowRect.Y + 9f, 3.4f, rowRect.Height - 18f), 1.7f, 1.7f), bb);
 
-                float rightPad = string.IsNullOrEmpty(ev.MeetingUrl) ? 10f : 68f;
+                float rightPad = string.IsNullOrEmpty(ev.MeetingUrl) ? 12f : 74f;
                 _eventTitleFont.TextAlignment = TextAlignment.Leading;
-                dc.DrawText(Truncate(ev.Title, 28), _eventTitleFont,
-                    new Vortice.Mathematics.Rect(rowRect.X + 18f, rowRect.Y + 5f, rowRect.Width - 18f - rightPad, 18f),
+                dc.DrawText(Truncate(ev.Title, 30), _eventTitleFont,
+                    new Vortice.Mathematics.Rect(rowRect.X + 20f, rowRect.Y + 6f, rowRect.Width - 20f - rightPad, 20f),
                     hovered ? whiteBrush : pBrush);
 
                 _subFont.TextAlignment = TextAlignment.Leading;
-                string meta = $"{ev.FormatTimeRange()}  ·  {Truncate(ev.CalendarName, 16)}";
+                string meta = $"{ev.FormatTimeRange()}  ·  {Truncate(ev.CalendarName, 18)}";
                 dc.DrawText(meta, _subFont,
-                    new Vortice.Mathematics.Rect(rowRect.X + 18f, rowRect.Y + 23f, rowRect.Width - 18f - rightPad, 15f),
+                    new Vortice.Mathematics.Rect(rowRect.X + 20f, rowRect.Y + 27f, rowRect.Width - 20f - rightPad, 17f),
                     hovered ? whiteBrush : sBrush);
 
                 if (!string.IsNullOrEmpty(ev.MeetingUrl))
                 {
-                    var joinPill = new RectangleF(rowRect.Right - 64f, rowRect.Y + 11f, 54f, 22f);
+                    var joinPill = new RectangleF(rowRect.Right - 70f, rowRect.Y + 13f, 60f, 24f);
                     using var jbg = dc.CreateSolidColorBrush(hovered ? new Color4(1f, 1f, 1f, 0.22f) : new Color4(macBlue.R, macBlue.G, macBlue.B, 0.20f));
                     using var jtxt = dc.CreateSolidColorBrush(hovered ? new Color4(1f, 1f, 1f, 0.98f) : macBlue);
-                    dc.FillRoundedRectangle(new RoundedRectangle(joinPill, 6.5f, 6.5f), jbg);
+                    dc.FillRoundedRectangle(new RoundedRectangle(joinPill, 7f, 7f), jbg);
                     _dayHeaderFont.TextAlignment = TextAlignment.Center;
                     dc.DrawText("Visio", _dayHeaderFont, new Vortice.Mathematics.Rect(joinPill.X, joinPill.Y, joinPill.Width, joinPill.Height), jtxt);
                 }
 
-                y += 48f;
+                y += 55f;
             }
 
             float totalContentH = (y + _scrollOffset) - (top + 4f);

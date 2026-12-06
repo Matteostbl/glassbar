@@ -190,27 +190,27 @@ internal sealed class GlassPopupWindow : IDisposable
         var dw = _d2d;
 
         // Crisp Lucent/macOS menu typography
-        _itemFont = dw.CreateTextFormat(font, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 13.0f);
+        _itemFont = dw.CreateTextFormat(font, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 14.8f);
         _itemFont.ParagraphAlignment = ParagraphAlignment.Center;
         _itemFont.WordWrapping = WordWrapping.NoWrap;
 
-        _shortcutFont = dw.CreateTextFormat(font, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 11.8f);
+        _shortcutFont = dw.CreateTextFormat(font, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 13.0f);
         _shortcutFont.ParagraphAlignment = ParagraphAlignment.Center;
         _shortcutFont.WordWrapping = WordWrapping.NoWrap;
 
-        _headerFont = dw.CreateTextFormat(font, FontWeight.SemiBold, FontStyle.Normal, FontStretch.Normal, 12.0f);
+        _headerFont = dw.CreateTextFormat(font, FontWeight.SemiBold, FontStyle.Normal, FontStretch.Normal, 13.6f);
         _headerFont.ParagraphAlignment = ParagraphAlignment.Center;
         _headerFont.WordWrapping = WordWrapping.NoWrap;
 
-        _cardTitleFont = dw.CreateTextFormat(font, FontWeight.SemiBold, FontStyle.Normal, FontStretch.Normal, 13.6f);
+        _cardTitleFont = dw.CreateTextFormat(font, FontWeight.SemiBold, FontStyle.Normal, FontStretch.Normal, 15.2f);
         _cardTitleFont.ParagraphAlignment = ParagraphAlignment.Center;
         _cardTitleFont.WordWrapping = WordWrapping.NoWrap;
 
-        _cardPctFont = dw.CreateTextFormat(font, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 13.0f);
+        _cardPctFont = dw.CreateTextFormat(font, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 14.6f);
         _cardPctFont.ParagraphAlignment = ParagraphAlignment.Center;
         _cardPctFont.WordWrapping = WordWrapping.NoWrap;
 
-        _subFont = dw.CreateTextFormat(font, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 10.4f);
+        _subFont = dw.CreateTextFormat(font, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 12.2f);
         _subFont.ParagraphAlignment = ParagraphAlignment.Center;
         _subFont.WordWrapping = WordWrapping.NoWrap;
 
@@ -342,19 +342,19 @@ internal sealed class GlassPopupWindow : IDisposable
             bool hasLongLabel = _menuItems.Any(m => m.Label.Length > 26);
 
             float cardW = _isChildSubmenu
-                ? (hasLongLabel ? 236f : 196f)
-                : (hasLongShortcut ? 286f : (hasLongLabel || _menuHasAnyIcon ? 264f : 244f));
+                ? (hasLongLabel ? 270f : 228f)
+                : (hasLongShortcut ? 326f : (hasLongLabel || _menuHasAnyIcon ? 304f : 276f));
 
-            const float padY = 6f;
-            const float padX = 6f;
-            float rowH = _menuHasAnyIcon ? 31f : 28f;
-            const float sepH = 11f;
+            const float padY = 7f;
+            const float padX = 7f;
+            float rowH = _menuHasAnyIcon ? 37f : 33f;
+            const float sepH = 12f;
 
             float y = padY;
 
             if (!string.IsNullOrWhiteSpace(_menuHeader))
             {
-                y += 25f;
+                y += 30f;
                 _separatorYs.Add(y + sepH * 0.5f);
                 y += sepH;
             }
@@ -389,13 +389,13 @@ internal sealed class GlassPopupWindow : IDisposable
         // BackgroundApps
         {
             const int cols = 4;
-            const float cellW = 58f;
-            const float cellH = 54f;
-            const float gap = 6f;
-            const float pad = 10f;
+            const float cellW = 68f;
+            const float cellH = 64f;
+            const float gap = 8f;
+            const float pad = 12f;
             float cardW = pad * 2f + cols * cellW + (cols - 1) * gap;
 
-            float y = 32f;
+            float y = 38f;
             int rows = Math.Max(1, (int)Math.Ceiling(_bgApps.Count / (float)cols));
 
             for (int i = 0; i < _bgApps.Count; i++)
@@ -407,10 +407,10 @@ internal sealed class GlassPopupWindow : IDisposable
                 _hitRects.Add((new RectangleF(cx, cy, cellW, cellH), i));
             }
 
-            float gridBottom = _bgApps.Count > 0 ? y + rows * cellH + (rows - 1) * gap : y + 32f;
-            float footerY = gridBottom + 10f;
-            _footerBtnRect = new RectangleF(pad, footerY, cardW - pad * 2f, 28f);
-            return (cardW, footerY + 28f + pad);
+            float gridBottom = _bgApps.Count > 0 ? y + rows * cellH + (rows - 1) * gap : y + 36f;
+            float footerY = gridBottom + 12f;
+            _footerBtnRect = new RectangleF(pad, footerY, cardW - pad * 2f, 34f);
+            return (cardW, footerY + 34f + pad);
         }
     }
 
@@ -474,26 +474,26 @@ internal sealed class GlassPopupWindow : IDisposable
         if (!string.IsNullOrWhiteSpace(_menuHeader))
         {
             float hx = 14f;
-            float hy = 6f;
+            float hy = 7f;
 
             if (_headerIconHandle != 0)
             {
                 using ID2D1Bitmap? appBmp = _d2d.CreateBitmapFromHIcon(dc, _headerIconHandle);
                 if (appBmp is not null)
-                    dc.DrawBitmap(appBmp, new Vortice.RawRectF(hx, hy + 4.5f, hx + 16f, hy + 20.5f),
+                    dc.DrawBitmap(appBmp, new Vortice.RawRectF(hx, hy + 6f, hx + 18f, hy + 24f),
                         1f, InterpolationMode.HighQualityCubic, null, null);
-                hx += 22f;
+                hx += 24f;
             }
 
             _headerFont.TextAlignment = TextAlignment.Leading;
-            dc.DrawText(_menuHeader, _headerFont, new Vortice.Mathematics.Rect(hx, hy, w - hx - 14f, 25f), secondaryBrush);
+            dc.DrawText(_menuHeader, _headerFont, new Vortice.Mathematics.Rect(hx, hy, w - hx - 14f, 30f), secondaryBrush);
         }
 
         // Thin hairline section separators
         foreach (float sy in _separatorYs)
             dc.DrawLine(new Vector2(14f, sy), new Vector2(w - 14f, sy), sepBrush, 0.85f);
 
-        float textPadLeft = _menuHasAnyIcon ? 32f : (_menuHasAnyCheckmark ? 26f : 10f);
+        float textPadLeft = _menuHasAnyIcon ? 36f : (_menuHasAnyCheckmark ? 28f : 12f);
 
         for (int h = 0; h < _hitRects.Count; h++)
         {

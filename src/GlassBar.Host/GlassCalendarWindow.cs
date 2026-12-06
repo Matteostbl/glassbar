@@ -26,10 +26,10 @@ namespace GlassBar.Host;
 internal sealed class GlassCalendarWindow : IDisposable
 {
     private const float PadDip = 22f;
-    private const float CardW = 316f;
+    private const float CardW = 368f;
     private const float CardRadius = 24f;
-    private const float GridPadX = 16f;
-    private const float DayRowH = 34f;
+    private const float GridPadX = 18f;
+    private const float DayRowH = 40f;
     private const nuint ClockTimerId = 4101;
 
     private static readonly string[] FrenchDaysShort = ["L", "M", "M", "J", "V", "S", "D"];
@@ -104,15 +104,15 @@ internal sealed class GlassCalendarWindow : IDisposable
 
         string font = theme.Typography.FontFamily;
         var dw = _d2d;
-        _dateHeaderFont = MakeFmt(dw, font, FontWeight.SemiBold, 14.0f);
-        _clockSubFont = MakeFmt(dw, font, FontWeight.Normal, 11.4f);
-        _monthFont = MakeFmt(dw, font, FontWeight.SemiBold, 13.0f);
-        _weekdayFont = MakeFmt(dw, font, FontWeight.SemiBold, 10.6f);
-        _dayFont = MakeFmt(dw, font, FontWeight.Normal, 12.6f);
-        _dayBoldFont = MakeFmt(dw, font, FontWeight.SemiBold, 12.6f);
-        _pillFont = MakeFmt(dw, font, FontWeight.Medium, 11.0f);
-        _eventTitleFont = MakeFmt(dw, font, FontWeight.Medium, 12.0f);
-        _eventTimeFont = MakeFmt(dw, font, FontWeight.Normal, 10.8f);
+        _dateHeaderFont = MakeFmt(dw, font, FontWeight.SemiBold, 16.0f);
+        _clockSubFont = MakeFmt(dw, font, FontWeight.Normal, 13.0f);
+        _monthFont = MakeFmt(dw, font, FontWeight.SemiBold, 15.0f);
+        _weekdayFont = MakeFmt(dw, font, FontWeight.SemiBold, 12.2f);
+        _dayFont = MakeFmt(dw, font, FontWeight.Normal, 14.4f);
+        _dayBoldFont = MakeFmt(dw, font, FontWeight.SemiBold, 14.4f);
+        _pillFont = MakeFmt(dw, font, FontWeight.Medium, 12.6f);
+        _eventTitleFont = MakeFmt(dw, font, FontWeight.Medium, 13.6f);
+        _eventTimeFont = MakeFmt(dw, font, FontWeight.Normal, 12.4f);
 
         _cardH = ComputeCardHeight();
         var (winX, winY, winW, winH) = ComputeWindowRectPx(_cardH);
@@ -312,10 +312,10 @@ internal sealed class GlassCalendarWindow : IDisposable
             bool awayFromToday = _viewMonth.Year != today.Year || _viewMonth.Month != today.Month || _selectedDate != today;
             if (awayFromToday)
             {
-                var todayBtn = new RectangleF(w - 94f, 20f, 76f, 24f);
+                var todayBtn = new RectangleF(w - 110f, 18f, 92f, 28f);
                 _clickHits.Add(("today_btn", todayBtn, JumpToToday));
                 bool hov = _hoveredId == "today_btn";
-                var rr = new RoundedRectangle(todayBtn, 12f, 12f);
+                var rr = new RoundedRectangle(todayBtn, 14f, 14f);
                 dc.FillRoundedRectangle(rr, hov ? pillBgHov : pillBg);
                 dc.DrawRoundedRectangle(rr, pillRim, 0.85f);
 
@@ -371,13 +371,13 @@ internal sealed class GlassCalendarWindow : IDisposable
                 bool isHovered = _hoveredId == cellId;
                 float centerX = cellRect.X + cellRect.Width * 0.5f;
                 float centerY = cellRect.Y + cellRect.Height * 0.5f - 1f;
-                var circle = new Ellipse(new Vector2(centerX, centerY), 14.2f, 14.2f);
+                var circle = new Ellipse(new Vector2(centerX, centerY), 16.8f, 16.8f);
 
                 if (isToday)
                 {
                     dc.FillEllipse(circle, blueBrush);
                     if (isSelected && !isHovered)
-                        dc.DrawEllipse(new Ellipse(new Vector2(centerX, centerY), 15.2f, 15.2f), whiteBrush, 0.9f);
+                        dc.DrawEllipse(new Ellipse(new Vector2(centerX, centerY), 17.8f, 17.8f), whiteBrush, 0.95f);
                 }
                 else if (isSelected)
                 {
@@ -426,7 +426,7 @@ internal sealed class GlassCalendarWindow : IDisposable
             _pillFont.TextAlignment = TextAlignment.Leading;
             dc.DrawText(selectedLabel, _pillFont, new Vortice.Mathematics.Rect(18f, headY, w - 108f, 22f), secondaryBrush);
 
-            var agendaLinkRect = new RectangleF(w - 86f, headY, 68f, 22f);
+            var agendaLinkRect = new RectangleF(w - 100f, headY, 82f, 24f);
             _clickHits.Add(("open_agenda", agendaLinkRect, () =>
             {
                 Close();

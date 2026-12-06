@@ -26,28 +26,28 @@ namespace GlassBar.Host;
 internal sealed class GlassStartMenuWindow : IDisposable
 {
     private const float PadDip = 26f;
-    private const float CardW = 584f;
-    private const float CardH = 564f;
-    private const float OuterRadius = 20f;
+    private const float CardW = 676f;
+    private const float CardH = 656f;
+    private const float OuterRadius = 22f;
 
-    private const float SearchX = 18f;
-    private const float SearchY = 18f;
-    private const float SearchW = CardW - 36f;
-    private const float SearchH = 40f;
-    private const float SearchRadius = 13f;
+    private const float SearchX = 20f;
+    private const float SearchY = 20f;
+    private const float SearchW = CardW - 40f;
+    private const float SearchH = 46f;
+    private const float SearchRadius = 14f;
 
-    private const float HeaderY = 70f;
-    private const float GroupsTop = 98f;
-    private const float SettingsHeaderY = 404f;
-    private const float SettingsRowY = 428f;
-    private const float FooterH = 54f;
-    private const float FooterY = CardH - FooterH; // 510
-    private const float FullAppsBottom = FooterY - 10f; // 500
+    private const float HeaderY = 80f;
+    private const float GroupsTop = 112f;
+    private const float SettingsHeaderY = 468f;
+    private const float SettingsRowY = 496f;
+    private const float FooterH = 62f;
+    private const float FooterY = CardH - FooterH; // 594
+    private const float FullAppsBottom = FooterY - 12f; // 582
 
     private const int AllAppsCols = 6;
-    private const float GridPadX = 18f;
+    private const float GridPadX = 20f;
     private const float AllAppsCellW = (CardW - GridPadX * 2f) / AllAppsCols;
-    private const float AllAppsCellH = 76f;
+    private const float AllAppsCellH = 88f;
 
     private readonly Compositor _compositor;
     private readonly Direct2DContext _d2d;
@@ -176,14 +176,14 @@ internal sealed class GlassStartMenuWindow : IDisposable
         RebuildDisplayedApps();
 
         string font = theme.Typography.FontFamily;
-        _searchFont = MakeFmt(_d2d, font, FontWeight.Normal, 13.8f);
-        _sectionFont = MakeFmt(_d2d, font, FontWeight.SemiBold, 12.8f);
-        _groupLabelFont = MakeFmt(_d2d, font, FontWeight.Medium, 11.4f);
-        _itemNameFont = MakeFmt(_d2d, font, FontWeight.Normal, 10.8f);
-        _optionTitleFont = MakeFmt(_d2d, font, FontWeight.Medium, 11.6f);
-        _optionSubFont = MakeFmt(_d2d, font, FontWeight.Normal, 10.0f);
-        _footerUserFont = MakeFmt(_d2d, font, FontWeight.Medium, 12.4f);
-        _badgeFont = MakeFmt(_d2d, font, FontWeight.SemiBold, 11.0f);
+        _searchFont = MakeFmt(_d2d, font, FontWeight.Normal, 15.6f);
+        _sectionFont = MakeFmt(_d2d, font, FontWeight.SemiBold, 15.0f);
+        _groupLabelFont = MakeFmt(_d2d, font, FontWeight.Medium, 13.4f);
+        _itemNameFont = MakeFmt(_d2d, font, FontWeight.Normal, 12.6f);
+        _optionTitleFont = MakeFmt(_d2d, font, FontWeight.Medium, 13.6f);
+        _optionSubFont = MakeFmt(_d2d, font, FontWeight.Normal, 11.8f);
+        _footerUserFont = MakeFmt(_d2d, font, FontWeight.Medium, 14.2f);
+        _badgeFont = MakeFmt(_d2d, font, FontWeight.SemiBold, 12.8f);
 
         int winW = (int)MathF.Ceiling((CardW + PadDip * 2f) * _dpiScale);
         int winH = (int)MathF.Ceiling((CardH + PadDip * 2f) * _dpiScale);
@@ -656,8 +656,8 @@ internal sealed class GlassStartMenuWindow : IDisposable
 
         // Right pill toggle: "Toutes ›" / "‹ Groupes"
         string pillText = _showAllApps ? "‹  Groupes" : "Toutes  ›";
-        float pillW = _showAllApps ? 92f : 78f;
-        var pillRect = new RectangleF(CardW - 18f - pillW, HeaderY - 1f, pillW, 24f);
+        float pillW = _showAllApps ? 110f : 96f;
+        var pillRect = new RectangleF(CardW - 20f - pillW, HeaderY - 2f, pillW, 28f);
         _hits.Add(("toggle_all_apps", pillRect, () =>
         {
             _powerMenuOpen = false;
@@ -687,13 +687,13 @@ internal sealed class GlassStartMenuWindow : IDisposable
     private void DrawCategoryFolderCards(ID2D1DeviceContext dc, bool dark, Color4 primary, Color4 secondary, Color4 accent)
     {
         const int cols = 3;
-        const float padX = 18f;
-        const float gapX = 14f;
-        const float gapY = 14f;
-        float cardW = (CardW - padX * 2f - gapX * (cols - 1)) / cols; // 173.3
-        const float folderBoxH = 114f;
-        const float labelH = 22f;
-        const float totalRowH = folderBoxH + labelH; // 136
+        const float padX = 20f;
+        const float gapX = 16f;
+        const float gapY = 16f;
+        float cardW = (CardW - padX * 2f - gapX * (cols - 1)) / cols; // 201.3
+        const float folderBoxH = 132f;
+        const float labelH = 28f;
+        const float totalRowH = folderBoxH + labelH; // 160
 
         for (int g = 0; g < _categoryGroups.Count; g++)
         {
@@ -714,24 +714,24 @@ internal sealed class GlassStartMenuWindow : IDisposable
             Color4 boxRim = dark
                 ? new Color4(1f, 1f, 1f, 0.09f + 0.06f * ghov)
                 : new Color4(0f, 0f, 0f, 0.07f + 0.05f * ghov);
-            var folderRr = new RoundedRectangle(folderRect, 16f, 16f);
+            var folderRr = new RoundedRectangle(folderRect, 18f, 18f);
             using (var fb = dc.CreateSolidColorBrush(boxFill)) dc.FillRoundedRectangle(folderRr, fb);
             using (var rb = dc.CreateSolidColorBrush(boxRim)) dc.DrawRoundedRectangle(folderRr, rb, 0.85f);
 
             // 2x2 inner slots (3 direct-launch large icons + 4th slot either 4th icon or 2x2 mini-cluster!)
-            float slotPadX = 18f;
-            float slotPadY = 10f;
-            float slotW = (cardW - slotPadX * 2f - 14f) * 0.5f;
-            float slotH = (folderBoxH - slotPadY * 2f - 10f) * 0.5f;
-            float iconSize = MathF.Min(slotW, slotH) - 4f; // ~38 DIP crisp icons!
+            float slotPadX = 20f;
+            float slotPadY = 12f;
+            float slotW = (cardW - slotPadX * 2f - 16f) * 0.5f;
+            float slotH = (folderBoxH - slotPadY * 2f - 12f) * 0.5f;
+            float iconSize = MathF.Min(slotW, slotH) - 4f; // ~44 DIP crisp icons!
 
             int directCount = group.Apps.Count > 4 ? 3 : group.Apps.Count;
             for (int s = 0; s < directCount; s++)
             {
                 int sr = s / 2;
                 int sc = s % 2;
-                float sx = gx + slotPadX + sc * (slotW + 14f);
-                float sy = gy + slotPadY + sr * (slotH + 10f);
+                float sx = gx + slotPadX + sc * (slotW + 16f);
+                float sy = gy + slotPadY + sr * (slotH + 12f);
                 var app = group.Apps[s];
                 string appHitId = $"grp_{g}_app_{s}";
                 var slotRect = new RectangleF(sx, sy, slotW, slotH);
@@ -743,7 +743,7 @@ internal sealed class GlassStartMenuWindow : IDisposable
                 if (ahov > 0.01f)
                 {
                     using var ahb = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.12f * ahov) : new Color4(0f, 0f, 0f, 0.08f * ahov));
-                    dc.FillRoundedRectangle(new RoundedRectangle(slotRect, 10f, 10f), ahb);
+                    dc.FillRoundedRectangle(new RoundedRectangle(slotRect, 11f, 11f), ahb);
                 }
 
                 float drawSz = iconSize * (1f + 0.07f * ahov);
@@ -755,8 +755,8 @@ internal sealed class GlassStartMenuWindow : IDisposable
             // 4th slot: 2x2 mini-cluster when category has > 4 apps (EXACT Windows 11 / Image 1 signature!)
             if (group.Apps.Count > 4)
             {
-                float sx = gx + slotPadX + (slotW + 14f);
-                float sy = gy + slotPadY + (slotH + 10f);
+                float sx = gx + slotPadX + (slotW + 16f);
+                float sy = gy + slotPadY + (slotH + 12f);
                 var clusterRect = new RectangleF(sx, sy, slotW, slotH);
                 string clusterId = $"grp_{g}_more";
                 float chov = GetHover(clusterId);
@@ -779,15 +779,15 @@ internal sealed class GlassStartMenuWindow : IDisposable
                 using (var mbg = dc.CreateSolidColorBrush(dark
                     ? new Color4(1f, 1f, 1f, 0.09f + 0.08f * chov)
                     : new Color4(0f, 0f, 0f, 0.07f + 0.06f * chov)))
-                    dc.FillRoundedRectangle(new RoundedRectangle(miniBgRect, 9f, 9f), mbg);
+                    dc.FillRoundedRectangle(new RoundedRectangle(miniBgRect, 10f, 10f), mbg);
 
-                float miniIco = (boxSz - 9f) * 0.5f;
+                float miniIco = (boxSz - 10f) * 0.5f;
                 for (int m = 0; m < 4 && (3 + m) < group.Apps.Count; m++)
                 {
                     int mr = m / 2;
                     int mc = m % 2;
-                    float mx = miniBgRect.X + 3f + mc * (miniIco + 3f);
-                    float my = miniBgRect.Y + 3f + mr * (miniIco + 3f);
+                    float mx = miniBgRect.X + 3.5f + mc * (miniIco + 3f);
+                    float my = miniBgRect.Y + 3.5f + mr * (miniIco + 3f);
                     DrawAppIcon(dc, group.Apps[3 + m], new RectangleF(mx, my, miniIco, miniIco), accent, 0.96f);
                 }
             }
@@ -807,7 +807,7 @@ internal sealed class GlassStartMenuWindow : IDisposable
                 }, null, null));
             }
 
-            using var lb = dc.CreateSolidColorBrush(ghov > 0.15f ? primary : new Color4(primary.R, primary.G, primary.B, 0.88f));
+            using var lb = dc.CreateSolidColorBrush(ghov > 0.15f ? primary : new Color4(primary.R, primary.G, primary.B, 0.90f));
             _groupLabelFont.TextAlignment = TextAlignment.Center;
             dc.DrawText(group.Name, _groupLabelFont, new Vortice.Mathematics.Rect(titleRect.X, titleRect.Y, titleRect.Width, titleRect.Height), lb);
         }
@@ -818,12 +818,12 @@ internal sealed class GlassStartMenuWindow : IDisposable
         Color4 accentBlue, Color4 softBlue, Color4 dividerCol)
     {
         using (var db = dc.CreateSolidColorBrush(dividerCol))
-            dc.DrawLine(new Vector2(18f, SettingsHeaderY - 8f), new Vector2(CardW - 18f, SettingsHeaderY - 8f), db, 0.9f);
+            dc.DrawLine(new Vector2(20f, SettingsHeaderY - 10f), new Vector2(CardW - 20f, SettingsHeaderY - 10f), db, 0.9f);
 
         using (var pb = dc.CreateSolidColorBrush(secondary))
         {
             _badgeFont.TextAlignment = TextAlignment.Leading;
-            dc.DrawText("Paramètres & Contrôles rapides", _badgeFont, new Vortice.Mathematics.Rect(20f, SettingsHeaderY, 260f, 18f), pb);
+            dc.DrawText("Paramètres & Contrôles rapides", _badgeFont, new Vortice.Mathematics.Rect(22f, SettingsHeaderY, 320f, 22f), pb);
         }
 
         (string Id, string Title, string Sub, int Kind, Action OnClick)[] quickCards =
@@ -834,10 +834,10 @@ internal sealed class GlassStartMenuWindow : IDisposable
             ("q_glass", "GlassBar", dark ? "Thème sombre" : "Thème clair", 3, () => { Close(); _onOpenSettings(); })
         ];
 
-        const float padX = 18f;
-        const float gap = 10f;
-        float wCard = (CardW - padX * 2f - gap * 3f) / 4f; // 129.5
-        const float hCard = 66f;
+        const float padX = 20f;
+        const float gap = 12f;
+        float wCard = (CardW - padX * 2f - gap * 3f) / 4f; // 150
+        const float hCard = 78f;
 
         for (int i = 0; i < quickCards.Length; i++)
         {
@@ -855,13 +855,13 @@ internal sealed class GlassStartMenuWindow : IDisposable
             Color4 rim = dark
                 ? new Color4(1f, 1f, 1f, 0.09f + 0.06f * hov)
                 : new Color4(0f, 0f, 0f, 0.07f + 0.05f * hov);
-            var rr = new RoundedRectangle(rect, 13f, 13f);
+            var rr = new RoundedRectangle(rect, 15f, 15f);
             using (var fb = dc.CreateSolidColorBrush(bg)) dc.FillRoundedRectangle(rr, fb);
             using (var rb = dc.CreateSolidColorBrush(rim)) dc.DrawRoundedRectangle(rr, rb, 0.8f);
 
             // Harmonized Orchard sky-blue / tinted circular badge at top-left
-            float cx = rect.X + 20f;
-            float cy = rect.Y + 21f;
+            float cx = rect.X + 23f;
+            float cy = rect.Y + 23f;
             Color4 circleCol = q.Kind switch
             {
                 0 => accentBlue,
@@ -869,7 +869,7 @@ internal sealed class GlassStartMenuWindow : IDisposable
                 _ => dark ? new Color4(1f, 1f, 1f, 0.12f) : new Color4(0f, 0f, 0f, 0.08f)
             };
             using (var cb = dc.CreateSolidColorBrush(circleCol))
-                dc.FillEllipse(new Ellipse(new Vector2(cx, cy), 11.5f, 11.5f), cb);
+                dc.FillEllipse(new Ellipse(new Vector2(cx, cy), 13.5f, 13.5f), cb);
 
             Color4 glyphCol = q.Kind == 0
                 ? new Color4(1f, 1f, 1f, 0.98f)
@@ -881,9 +881,9 @@ internal sealed class GlassStartMenuWindow : IDisposable
             using (var sb = dc.CreateSolidColorBrush(secondary))
             {
                 _optionTitleFont.TextAlignment = TextAlignment.Leading;
-                dc.DrawText(q.Title, _optionTitleFont, new Vortice.Mathematics.Rect(rect.X + 10f, rect.Y + 35f, rect.Width - 16f, 15f), pb);
+                dc.DrawText(q.Title, _optionTitleFont, new Vortice.Mathematics.Rect(rect.X + 12f, rect.Y + 41f, rect.Width - 20f, 18f), pb);
                 _optionSubFont.TextAlignment = TextAlignment.Leading;
-                dc.DrawText(Truncate(q.Sub, 17), _optionSubFont, new Vortice.Mathematics.Rect(rect.X + 10f, rect.Y + 49f, rect.Width - 16f, 13f), sb);
+                dc.DrawText(Truncate(q.Sub, 19), _optionSubFont, new Vortice.Mathematics.Rect(rect.X + 12f, rect.Y + 58f, rect.Width - 20f, 15f), sb);
             }
         }
     }
@@ -924,9 +924,9 @@ internal sealed class GlassStartMenuWindow : IDisposable
                     dc.FillRoundedRectangle(new RoundedRectangle(cellRect, 11f, 11f), hb);
                 }
 
-                float iconSize = 32f * (1f + 0.06f * hov);
+                float iconSize = 38f * (1f + 0.06f * hov);
                 float icx = cellRect.X + cellRect.Width * 0.5f;
-                float icy = cellRect.Y + 24f - 1f * hov;
+                float icy = cellRect.Y + 29f - 1f * hov;
                 var iconRect = new RectangleF(icx - iconSize * 0.5f, icy - iconSize * 0.5f, iconSize, iconSize);
 
                 if (entry.App is not null)
@@ -934,10 +934,10 @@ internal sealed class GlassStartMenuWindow : IDisposable
                 else if (entry.Setting is not null)
                     DrawSettingTile(dc, iconRect, entry.Setting.IconKind, accent);
 
-                using var lb = dc.CreateSolidColorBrush(hov > 0.25f ? primary : new Color4(primary.R, primary.G, primary.B, 0.88f));
+                using var lb = dc.CreateSolidColorBrush(hov > 0.25f ? primary : new Color4(primary.R, primary.G, primary.B, 0.90f));
                 _itemNameFont.TextAlignment = TextAlignment.Center;
-                dc.DrawText(Truncate(entry.DisplayName, 13), _itemNameFont,
-                    new Vortice.Mathematics.Rect(cellRect.X + 2f, cellRect.Y + 46f, cellRect.Width - 4f, 18f), lb);
+                dc.DrawText(Truncate(entry.DisplayName, 14), _itemNameFont,
+                    new Vortice.Mathematics.Rect(cellRect.X + 2f, cellRect.Y + 55f, cellRect.Width - 4f, 22f), lb);
             }
         }
 
@@ -1008,24 +1008,24 @@ internal sealed class GlassStartMenuWindow : IDisposable
             dc.DrawLine(new Vector2(0f, FooterY + 0.5f), new Vector2(CardW, FooterY + 0.5f), db, 0.9f);
 
         float cy = FooterY + FooterH * 0.5f;
-        float avCx = 30f;
+        float avCx = 34f;
         using (var av = dc.CreateSolidColorBrush(WithAlpha(primary, 0.65f)))
         {
-            dc.DrawEllipse(new Ellipse(new Vector2(avCx, cy), 11.5f, 11.5f), av, 1.3f);
-            dc.DrawEllipse(new Ellipse(new Vector2(avCx, cy - 2.4f), 3.0f, 3.0f), av, 1.25f);
-            dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(avCx - 5.2f, cy + 2.2f, 10.4f, 4.8f), 3f, 3f), av, 1.2f);
+            dc.DrawEllipse(new Ellipse(new Vector2(avCx, cy), 13.0f, 13.0f), av, 1.4f);
+            dc.DrawEllipse(new Ellipse(new Vector2(avCx, cy - 2.6f), 3.4f, 3.4f), av, 1.3f);
+            dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(avCx - 5.8f, cy + 2.4f, 11.6f, 5.4f), 3.2f, 3.2f), av, 1.3f);
         }
 
         string userName = string.IsNullOrWhiteSpace(Environment.UserName) ? "Utilisateur" : Environment.UserName;
         using (var ub = dc.CreateSolidColorBrush(primary))
         {
             _footerUserFont.TextAlignment = TextAlignment.Leading;
-            dc.DrawText(Truncate(userName, 26), _footerUserFont, new Vortice.Mathematics.Rect(50f, FooterY, 240f, FooterH), ub);
+            dc.DrawText(Truncate(userName, 28), _footerUserFont, new Vortice.Mathematics.Rect(56f, FooterY, 280f, FooterH), ub);
         }
 
-        const float btnSize = 32f;
-        const float btnGap = 6f;
-        float powerX = CardW - 18f - btnSize;
+        const float btnSize = 36f;
+        const float btnGap = 8f;
+        float powerX = CardW - 20f - btnSize;
         float appsX = powerX - btnGap - btnSize;
         float settingsX = appsX - btnGap - btnSize;
         float btnY = FooterY + (FooterH - btnSize) * 0.5f;
@@ -1074,11 +1074,11 @@ internal sealed class GlassStartMenuWindow : IDisposable
 
     private void DrawInlinePowerPopover(ID2D1DeviceContext dc, bool dark, Color4 primary)
     {
-        const float popW = 172f;
-        const float itemH = 34f;
-        const float pad = 6f;
+        const float popW = 204f;
+        const float itemH = 40f;
+        const float pad = 7f;
         float popH = pad * 2f + itemH * 4f;
-        float popX = CardW - 18f - popW;
+        float popX = CardW - 20f - popW;
         float popY = FooterY - popH - 6f;
         var popRect = new RectangleF(popX, popY, popW, popH);
         var popRr = new RoundedRectangle(popRect, 13f, 13f);

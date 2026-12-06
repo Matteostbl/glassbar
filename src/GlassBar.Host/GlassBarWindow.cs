@@ -354,27 +354,27 @@ internal sealed class GlassBarWindow : IDisposable
         string font = theme.Typography.FontFamily;
         var f = _d2d;
 
-        var b11 = f.CreateTextFormat(font, FontWeight.SemiBold, FontStyle.Normal, FontStretch.Normal, 11f);
+        var b11 = f.CreateTextFormat(font, FontWeight.SemiBold, FontStyle.Normal, FontStretch.Normal, 12.6f);
         b11.WordWrapping = WordWrapping.NoWrap;
         b11.ParagraphAlignment = ParagraphAlignment.Center;
 
-        var b13 = f.CreateTextFormat(font, FontWeight.SemiBold, FontStyle.Normal, FontStretch.Normal, 13f);
+        var b13 = f.CreateTextFormat(font, FontWeight.SemiBold, FontStyle.Normal, FontStretch.Normal, 14.4f);
         b13.WordWrapping = WordWrapping.NoWrap;
         b13.ParagraphAlignment = ParagraphAlignment.Center;
 
-        var b15 = f.CreateTextFormat(font, FontWeight.Bold, FontStyle.Normal, FontStretch.Normal, 15f);
+        var b15 = f.CreateTextFormat(font, FontWeight.Bold, FontStyle.Normal, FontStretch.Normal, 16.5f);
         b15.WordWrapping = WordWrapping.NoWrap;
         b15.ParagraphAlignment = ParagraphAlignment.Center;
 
-        var b16 = f.CreateTextFormat(font, FontWeight.Bold, FontStyle.Normal, FontStretch.Normal, 16.5f);
+        var b16 = f.CreateTextFormat(font, FontWeight.Bold, FontStyle.Normal, FontStretch.Normal, 18.2f);
         b16.WordWrapping = WordWrapping.NoWrap;
         b16.ParagraphAlignment = ParagraphAlignment.Center;
 
-        var r10 = f.CreateTextFormat(font, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 10f);
+        var r10 = f.CreateTextFormat(font, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 11.6f);
         r10.WordWrapping = WordWrapping.NoWrap;
         r10.ParagraphAlignment = ParagraphAlignment.Center;
 
-        var m9 = f.CreateTextFormat(font, FontWeight.Bold, FontStyle.Normal, FontStretch.Normal, 8.8f);
+        var m9 = f.CreateTextFormat(font, FontWeight.Bold, FontStyle.Normal, FontStretch.Normal, 10.0f);
         m9.WordWrapping = WordWrapping.NoWrap;
         m9.ParagraphAlignment = ParagraphAlignment.Center;
 
@@ -694,12 +694,12 @@ internal sealed class GlassBarWindow : IDisposable
         float startW = _settings.StartButtonWidth >= 40f
             ? Math.Clamp(_settings.StartButtonWidth, 40f, 180f)
             : tileH;
-        float musicW = compact ? 204f : 236f;
-        float calendarW = compact ? 168f : 192f;
+        float musicW = compact ? 220f : 254f;
+        float calendarW = compact ? 184f : 212f;
         float circleBtnSize = tileH; // Unified height & concentric squircle radius with Start / Agenda / Clock
         float circlePadY = tilePadY;
         float circleGap = compact ? 5f : 6f;
-        float clockW = isNarrow ? 96f : (compact ? 136f : 150f);
+        float clockW = isNarrow ? 104f : (compact ? 148f : 168f);
         float dividerSpace = 14f;
         float appSlotW = compact ? 38f : _theme.Layout.IconSlotWidth;
         float appGap = compact ? 5.5f : _theme.Layout.IconSlotGap;
@@ -715,8 +715,8 @@ internal sealed class GlassBarWindow : IDisposable
         bool anyRightItem = _showMusic || _showCalendar || _showSystem || _showClock;
         float fixedWidth = padX * 2f + startW + gap + circleBtnSize + circleGap;
         if (_showMusic) fixedWidth += curMusicW + gap * musicEase;
-        float controlsPillW = (MathF.Min(tileH - 6f, 36f) + 6f) * 3f + 8f;
-        float notifBtnW = MathF.Min(tileH - 4f, 38f);
+        float controlsPillW = (MathF.Min(tileH - 5f, 38f) + 6f) * 3f + 8f;
+        float notifBtnW = MathF.Min(tileH - 2f, 40f);
         if (_showCalendar) fixedWidth += calendarW + gap;
         if (_showSystem) fixedWidth += controlsPillW + circleGap + notifBtnW + circleGap;
         if (_showClock) fixedWidth += clockW;
@@ -908,7 +908,7 @@ internal sealed class GlassBarWindow : IDisposable
                 case "volume":
                 {
                     // Unified Orchard circular control pill: [🎛️  (☀️ ring)  (🔊 ring)] + [🔔 bell]
-                    float ringSize = MathF.Min(tileH - 6f, 36f);
+                    float ringSize = MathF.Min(tileH - 5f, 38f);
                     float innerGap = 5f;
                     float padPill = 5f;
                     float pillW = padPill * 2f + ringSize * 3f + innerGap * 2f;
@@ -1864,7 +1864,7 @@ internal sealed class GlassBarWindow : IDisposable
             }
 
             // 2. Right 3-Button Transport Layout (⏮  [🔵 ⏸/▶]  ⏭)
-            float fullMusicW = _settings.IsCompactMode ? 204f : 236f;
+            float fullMusicW = _settings.IsCompactMode ? 220f : 254f;
             float skipBtnSize = 20f;
             float playBtnSize = MathF.Min(28f, r.Height - 12f);
             float controlsCy = r.Y + (r.Height - 4f) * 0.5f;
@@ -1898,16 +1898,16 @@ internal sealed class GlassBarWindow : IDisposable
             using var subWhiteBrush = dc.CreateSolidColorBrush(new Color4(0.92f, 0.94f, 0.98f, 0.78f));
             using var shadowTxtBrush = dc.CreateSolidColorBrush(new Color4(0f, 0f, 0f, 0.45f));
 
-            float stackTop = r.Y + (r.Height - 34f) * 0.5f - 1.5f;
+            float stackTop = r.Y + (r.Height - 36f) * 0.5f - 1.5f;
             float titleY = stackTop;
-            float artistY = stackTop + 16.5f;
+            float artistY = stackTop + 18.0f;
 
             _bold13.TextAlignment = TextAlignment.Leading;
-            dc.DrawText(title, _bold13, new Vortice.Mathematics.Rect(textX, titleY + 0.8f, textW, 16f), shadowTxtBrush);
-            dc.DrawText(title, _bold13, new Vortice.Mathematics.Rect(textX, titleY, textW, 16f), whiteBrush);
+            dc.DrawText(title, _bold13, new Vortice.Mathematics.Rect(textX, titleY + 0.8f, textW, 18.5f), shadowTxtBrush);
+            dc.DrawText(title, _bold13, new Vortice.Mathematics.Rect(textX, titleY, textW, 18.5f), whiteBrush);
 
             _regular10.TextAlignment = TextAlignment.Leading;
-            dc.DrawText(artist, _regular10, new Vortice.Mathematics.Rect(textX, artistY, textW, 14f), subWhiteBrush);
+            dc.DrawText(artist, _regular10, new Vortice.Mathematics.Rect(textX, artistY, textW, 15.5f), subWhiteBrush);
 
             // 4. Previous Track Button (⏮ solid crisp white)
             bool prevHov = !isFading && _hoveredZoneId == "music_prev";
@@ -2052,10 +2052,10 @@ internal sealed class GlassBarWindow : IDisposable
 
         float tileMidY = leftTile.Y + leftTile.Height * 0.5f;
         _microBold9.TextAlignment = TextAlignment.Center;
-        dc.DrawText(shortDay, _microBold9, new Vortice.Mathematics.Rect(leftTile.X, tileMidY - 15.0f, leftTile.Width, 12.5f), redBrush);
+        dc.DrawText(shortDay, _microBold9, new Vortice.Mathematics.Rect(leftTile.X, tileMidY - 16.0f, leftTile.Width, 13.5f), redBrush);
 
         _bold15.TextAlignment = TextAlignment.Center;
-        dc.DrawText(dayNum, _bold15, new Vortice.Mathematics.Rect(leftTile.X, tileMidY - 3.0f, leftTile.Width, 19f), pBrush);
+        dc.DrawText(dayNum, _bold15, new Vortice.Mathematics.Rect(leftTile.X, tileMidY - 3.0f, leftTile.Width, 20.5f), pBrush);
 
         // Right clean 2-line stack: Title on top, Time · Coral countdown below
         float textX = leftTile.Right + 9f;
@@ -2124,36 +2124,36 @@ internal sealed class GlassBarWindow : IDisposable
             leftMeta = "Cliquer pour lier";
         }
 
-        float stackTop = r.Y + (r.Height - 33f) * 0.5f;
+        float stackTop = r.Y + (r.Height - 35f) * 0.5f;
         float line1Y = stackTop;
-        float line2Y = stackTop + 17.5f;
+        float line2Y = stackTop + 18.5f;
 
         _bold13.TextAlignment = TextAlignment.Leading;
-        dc.DrawText(title, _bold13, new Vortice.Mathematics.Rect(textX, line1Y, textW, 16.5f), pBrush);
+        dc.DrawText(title, _bold13, new Vortice.Mathematics.Rect(textX, line1Y, textW, 18.5f), pBrush);
 
         _regular10.TextAlignment = TextAlignment.Leading;
         if (!string.IsNullOrEmpty(accentMeta))
         {
             string prefix = $"{leftMeta} · ";
-            using var prefixLayout = _d2d.DWriteFactory.CreateTextLayout(prefix, _regular10, textW, 14f);
+            using var prefixLayout = _d2d.DWriteFactory.CreateTextLayout(prefix, _regular10, textW, 16f);
             float prefixW = prefixLayout.Metrics.WidthIncludingTrailingWhitespace;
             dc.DrawTextLayout(new Vector2(textX, line2Y), prefixLayout, sBrush);
 
             float remW = textW - prefixW;
             if (remW > 18f)
             {
-                int maxAccentChars = Math.Max(6, (int)(remW / 5.0f));
+                int maxAccentChars = Math.Max(6, (int)(remW / 5.4f));
                 dc.DrawText(
                     Truncate(accentMeta, maxAccentChars),
                     _regular10,
-                    new Vortice.Mathematics.Rect(textX + prefixW, line2Y, remW, 14f),
+                    new Vortice.Mathematics.Rect(textX + prefixW, line2Y, remW, 16f),
                     highlightAccent ? redBrush : sBrush);
             }
         }
         else
         {
-            int maxSubChars = Math.Max(16, (int)(textW / 5.1f));
-            dc.DrawText(Truncate(leftMeta, maxSubChars), _regular10, new Vortice.Mathematics.Rect(textX, line2Y, textW, 14f), sBrush);
+            int maxSubChars = Math.Max(16, (int)(textW / 5.6f));
+            dc.DrawText(Truncate(leftMeta, maxSubChars), _regular10, new Vortice.Mathematics.Rect(textX, line2Y, textW, 16f), sBrush);
         }
     }
 
@@ -2499,13 +2499,13 @@ internal sealed class GlassBarWindow : IDisposable
         // Left half: Day (coral-red uppercase) + Date (bold white), cleanly vertically centered!
         float midY = r.Y + r.Height * 0.5f;
         float leftX = r.X + 12f;
-        float leftW = r.Width * 0.50f;
+        float leftW = r.Width * 0.52f;
 
         _microBold9.TextAlignment = TextAlignment.Leading;
-        dc.DrawText(dayName, _microBold9, new Vortice.Mathematics.Rect(leftX, midY - 16.0f, leftW, 13f), redBrush);
+        dc.DrawText(dayName, _microBold9, new Vortice.Mathematics.Rect(leftX, midY - 17.0f, leftW, 14.5f), redBrush);
 
         _bold13.TextAlignment = TextAlignment.Leading;
-        dc.DrawText(dateStr, _bold13, new Vortice.Mathematics.Rect(leftX, midY - 2.5f, leftW, 19f), primaryBrush);
+        dc.DrawText(dateStr, _bold13, new Vortice.Mathematics.Rect(leftX, midY - 2.0f, leftW, 20.5f), primaryBrush);
 
         // Right half: Bold time at top + crisp live weather icon & temperature underneath (no divider line!)
         float rightEdge = r.Right - 12f;
@@ -2515,18 +2515,18 @@ internal sealed class GlassBarWindow : IDisposable
         if (_weather.HasData)
         {
             _bold15.TextAlignment = TextAlignment.Trailing;
-            dc.DrawText(timeStr, _bold15, new Vortice.Mathematics.Rect(rightX, midY - 19.0f, rightW, 20f), primaryBrush);
+            dc.DrawText(timeStr, _bold15, new Vortice.Mathematics.Rect(rightX, midY - 19.5f, rightW, 21f), primaryBrush);
 
             string tempStr = $"{_weather.TemperatureC}°";
-            float tempW = tempStr.Length >= 3 ? 25f : 19f;
+            float tempW = tempStr.Length >= 3 ? 28f : 22f;
             float tempY = midY + 1.5f;
-            float iconCenterY = tempY + 7.5f;
-            float iconCenterX = rightEdge - tempW - 8.5f;
+            float iconCenterY = tempY + 8.5f;
+            float iconCenterX = rightEdge - tempW - 9.5f;
 
             DrawWeatherGlyph(dc, iconCenterX, iconCenterY, _weather.Condition, dark);
 
             _bold11.TextAlignment = TextAlignment.Trailing;
-            dc.DrawText(tempStr, _bold11, new Vortice.Mathematics.Rect(rightEdge - tempW - 2f, tempY, tempW + 2f, 15f), secondaryBrush);
+            dc.DrawText(tempStr, _bold11, new Vortice.Mathematics.Rect(rightEdge - tempW - 2f, tempY, tempW + 2f, 17f), secondaryBrush);
         }
         else
         {

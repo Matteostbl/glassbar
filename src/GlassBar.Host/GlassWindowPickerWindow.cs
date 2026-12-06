@@ -22,11 +22,11 @@ namespace GlassBar.Host;
 internal sealed class GlassWindowPickerWindow : IDisposable
 {
     private const float PadDip = 22f;
-    private const float OuterPad = 10f;
-    private const float CardW = 224f;
-    private const float CardH = 156f;
-    private const float CardGap = 10f;
-    private const float OuterRadius = 18f;
+    private const float OuterPad = 12f;
+    private const float CardW = 256f;
+    private const float CardH = 178f;
+    private const float CardGap = 12f;
+    private const float OuterRadius = 20f;
     private const int MaxCols = 4;
 
     private readonly MonitorDescriptor _monitor;
@@ -90,12 +90,12 @@ internal sealed class GlassWindowPickerWindow : IDisposable
         string font = theme.Typography.FontFamily;
         var dw = _d2d;
 
-        _titleFont = dw.CreateTextFormat(font, FontWeight.Medium, FontStyle.Normal, FontStretch.Normal, 11.8f);
+        _titleFont = dw.CreateTextFormat(font, FontWeight.Medium, FontStyle.Normal, FontStretch.Normal, 13.6f);
         _titleFont.ParagraphAlignment = ParagraphAlignment.Center;
         _titleFont.TextAlignment = TextAlignment.Leading;
         _titleFont.WordWrapping = WordWrapping.NoWrap;
 
-        _subFont = dw.CreateTextFormat(font, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 10.6f);
+        _subFont = dw.CreateTextFormat(font, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 12.2f);
         _subFont.ParagraphAlignment = ParagraphAlignment.Center;
         _subFont.TextAlignment = TextAlignment.Center;
         _subFont.WordWrapping = WordWrapping.NoWrap;

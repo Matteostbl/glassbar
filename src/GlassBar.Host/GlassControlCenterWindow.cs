@@ -32,8 +32,8 @@ internal enum ControlCenterView
 internal sealed class GlassControlCenterWindow : IDisposable
 {
     private const float PadDip = 22f;
-    private const float CardW = 348f;
-    private const float OuterRadius = 20f;
+    private const float CardW = 416f;
+    private const float OuterRadius = 22f;
 
     private readonly MonitorDescriptor _anchorMonitor;
     private readonly IReadOnlyList<MonitorDescriptor> _allMonitors;
@@ -130,12 +130,12 @@ internal sealed class GlassControlCenterWindow : IDisposable
         RefreshDataForView();
 
         string font = theme.Typography.FontFamily;
-        _backFont = MakeFmt(_d2d, font, FontWeight.Medium, 12.2f);
-        _sectionFont = MakeFmt(_d2d, font, FontWeight.SemiBold, 13.0f);
-        _titleFont = MakeFmt(_d2d, font, FontWeight.SemiBold, 12.2f);
-        _rowFont = MakeFmt(_d2d, font, FontWeight.Medium, 11.8f);
-        _subFont = MakeFmt(_d2d, font, FontWeight.Normal, 10.4f);
-        _microFont = MakeFmt(_d2d, font, FontWeight.Medium, 9.8f);
+        _backFont = MakeFmt(_d2d, font, FontWeight.Medium, 14.0f);
+        _sectionFont = MakeFmt(_d2d, font, FontWeight.SemiBold, 15.6f);
+        _titleFont = MakeFmt(_d2d, font, FontWeight.SemiBold, 14.2f);
+        _rowFont = MakeFmt(_d2d, font, FontWeight.Medium, 13.8f);
+        _subFont = MakeFmt(_d2d, font, FontWeight.Normal, 12.0f);
+        _microFont = MakeFmt(_d2d, font, FontWeight.Medium, 11.4f);
 
         _cardH = ComputeCardHeight();
         var (winX, winY, winW, winH) = ComputeWindowRectPx(_cardH);
@@ -248,16 +248,16 @@ internal sealed class GlassControlCenterWindow : IDisposable
     {
         return _view switch
         {
-            ControlCenterView.Main => 410f,
-            ControlCenterView.Display => 44f + 34f + Math.Max(1, _allMonitors.Count) * 38f + 14f + 84f + 16f + 34f + 42f,
+            ControlCenterView.Main => 502f,
+            ControlCenterView.Display => 50f + 36f + Math.Max(1, _allMonitors.Count) * 44f + 16f + 98f + 14f + 32f + 46f,
             ControlCenterView.Sound =>
-                44f + 72f + 12f +
-                (26f + Math.Max(1, Math.Min(_outputDevices.Count, 4)) * 34f + 12f) +
-                (26f + Math.Max(1, Math.Min(_appSessions.Count, 6)) * 34f + 12f) +
-                32f + 42f,
+                50f + 78f + 14f +
+                (28f + Math.Max(1, Math.Min(_outputDevices.Count, 4)) * 40f + 14f) +
+                (28f + Math.Max(1, Math.Min(_appSessions.Count, 6)) * 40f + 12f) +
+                32f + 46f,
             ControlCenterView.Wifi =>
-                44f + 68f + 12f + Math.Max(1, Math.Min(_wifiNetworks.Count, 5)) * 34f + 36f + 42f,
-            _ => 400f
+                50f + 74f + 14f + Math.Max(1, Math.Min(_wifiNetworks.Count, 5)) * 40f + 36f + 46f,
+            _ => 480f
         };
     }
 
@@ -314,17 +314,17 @@ internal sealed class GlassControlCenterWindow : IDisposable
         ID2D1DeviceContext dc, float w, float h, bool dark,
         Color4 primary, Color4 secondary, Color4 accentBlue, Color4 softBlue, Color4 macRed)
     {
-        const float pad = 14f;
-        const float gap = 10f;
-        float colW = (w - pad * 2f - gap) * 0.5f; // 155
+        const float pad = 16f;
+        const float gap = 12f;
+        float colW = (w - pad * 2f - gap) * 0.5f; // 186
         float y = pad;
 
         // Top-Left stack: Wi-Fi, Bluetooth, Ne pas déranger (3 compact pills, exact Image 4 layout!)
-        float pillH = 44f;
-        float pillGap = 7f;
+        float pillH = 54f;
+        float pillGap = 9f;
 
         bool wifiOn = _netStatus.Kind != NetworkKind.Offline;
-        string wifiSub = !wifiOn ? "Déconnecté" : Truncate(_netStatus.DisplayName, 14);
+        string wifiSub = !wifiOn ? "Déconnecté" : Truncate(_netStatus.DisplayName, 17);
         DrawTogglePill(dc, new RectangleF(pad, y, colW, pillH), "cc_wifi",
             "Wi-Fi", wifiSub, iconKind: 0, active: wifiOn, dark, primary, secondary, accentBlue,
             () => SwitchView(ControlCenterView.Wifi));
@@ -339,38 +339,38 @@ internal sealed class GlassControlCenterWindow : IDisposable
 
         // Top-Right stack: Mini Now Playing card + 2 quick action tiles underneath (exact Image 4 layout!)
         float rightX = pad + colW + gap;
-        float mediaH = pillH * 2f + pillGap; // 95
+        float mediaH = pillH * 2f + pillGap; // 117
         DrawMiniMediaCard(dc, new RectangleF(rightX, y, colW, mediaH), dark, primary, secondary, accentBlue);
 
-        float miniTileW = (colW - 8f) * 0.5f;
+        float miniTileW = (colW - 10f) * 0.5f;
         float miniTileY = y + mediaH + pillGap;
         DrawIconActionTile(dc, new RectangleF(rightX, miniTileY, miniTileW, pillH), "cc_snip",
             iconKind: 3, dark, primary, () => { Close(); ShellActions.OpenScreenSnip(); });
-        DrawIconActionTile(dc, new RectangleF(rightX + miniTileW + 8f, miniTileY, miniTileW, pillH), "cc_winset",
+        DrawIconActionTile(dc, new RectangleF(rightX + miniTileW + 10f, miniTileY, miniTileW, pillH), "cc_winset",
             iconKind: 4, dark, primary, () => { Close(); ShellActions.OpenSettingsUri("ms-settings:"); });
 
-        y += pillH * 3f + pillGap * 2f + 12f; // 146 + 12 = 158
+        y += pillH * 3f + pillGap * 2f + 12f; // 192
 
         // Middle Card 1: Affichage (Display brightness slider — click header to open Display sub-view!)
-        float sliderCardH = 68f;
+        float sliderCardH = 78f;
         var dispCard = new RectangleF(pad, y, w - pad * 2f, sliderCardH);
-        DrawInsetCard(dc, dispCard, 14f, dark);
+        DrawInsetCard(dc, dispCard, 16f, dark);
         int curBri = _brightnessByMon.TryGetValue(_anchorMonitor.Handle, out int bv) ? bv : 80;
-        var dispHeaderRect = new RectangleF(dispCard.X + 6f, dispCard.Y + 4f, dispCard.Width - 12f, 24f);
+        var dispHeaderRect = new RectangleF(dispCard.X + 8f, dispCard.Y + 6f, dispCard.Width - 16f, 26f);
         _hits.Add(("cc_open_display", dispHeaderRect, () => SwitchView(ControlCenterView.Display)));
 
         using (var pb = dc.CreateSolidColorBrush(primary))
         using (var sb = dc.CreateSolidColorBrush(secondary))
         {
             _titleFont.TextAlignment = TextAlignment.Leading;
-            dc.DrawText("Affichage", _titleFont, new Vortice.Mathematics.Rect(dispCard.X + 12f, dispCard.Y + 6f, 120f, 20f), pb);
+            dc.DrawText("Affichage", _titleFont, new Vortice.Mathematics.Rect(dispCard.X + 14f, dispCard.Y + 8f, 140f, 22f), pb);
             _subFont.TextAlignment = TextAlignment.Trailing;
-            dc.DrawText($"{Truncate(_anchorMonitor.FriendlyName, 16)}  ›", _subFont,
-                new Vortice.Mathematics.Rect(dispCard.Right - 165f, dispCard.Y + 6f, 153f, 20f),
+            dc.DrawText($"{Truncate(_anchorMonitor.FriendlyName, 20)}  ›", _subFont,
+                new Vortice.Mathematics.Rect(dispCard.Right - 200f, dispCard.Y + 8f, 186f, 22f),
                 _hoveredId == "cc_open_display" ? pb : sb);
         }
 
-        DrawSleekSlider(dc, "main_bri", new RectangleF(dispCard.X + 34f, dispCard.Y + 34f, dispCard.Width - 68f, 24f),
+        DrawSleekSlider(dc, "main_bri", new RectangleF(dispCard.X + 38f, dispCard.Y + 40f, dispCard.Width - 76f, 28f),
             curBri, dark, primary, secondary, softBlue, isBrightness: true,
             onDrag: pct =>
             {
@@ -380,27 +380,27 @@ internal sealed class GlassControlCenterWindow : IDisposable
                 Redraw();
             });
 
-        y += sliderCardH + 10f;
+        y += sliderCardH + 12f;
 
         // Middle Card 2: Son (Master volume slider — click header to open Sound sub-view!)
         var soundCard = new RectangleF(pad, y, w - pad * 2f, sliderCardH);
-        DrawInsetCard(dc, soundCard, 14f, dark);
-        var soundHeaderRect = new RectangleF(soundCard.X + 6f, soundCard.Y + 4f, soundCard.Width - 12f, 24f);
+        DrawInsetCard(dc, soundCard, 16f, dark);
+        var soundHeaderRect = new RectangleF(soundCard.X + 8f, soundCard.Y + 6f, soundCard.Width - 16f, 26f);
         _hits.Add(("cc_open_sound", soundHeaderRect, () => SwitchView(ControlCenterView.Sound)));
 
         using (var pb = dc.CreateSolidColorBrush(primary))
         using (var sb = dc.CreateSolidColorBrush(secondary))
         {
             _titleFont.TextAlignment = TextAlignment.Leading;
-            dc.DrawText("Son", _titleFont, new Vortice.Mathematics.Rect(soundCard.X + 12f, soundCard.Y + 6f, 100f, 20f), pb);
+            dc.DrawText("Son", _titleFont, new Vortice.Mathematics.Rect(soundCard.X + 14f, soundCard.Y + 8f, 120f, 22f), pb);
             _subFont.TextAlignment = TextAlignment.Trailing;
             string volLbl = _masterAudio.IsMuted ? "Muet  ›" : $"{_masterAudio.VolumePercent} %  ›";
             dc.DrawText(volLbl, _subFont,
-                new Vortice.Mathematics.Rect(soundCard.Right - 140f, soundCard.Y + 6f, 128f, 20f),
+                new Vortice.Mathematics.Rect(soundCard.Right - 160f, soundCard.Y + 8f, 146f, 22f),
                 _hoveredId == "cc_open_sound" ? pb : sb);
         }
 
-        DrawSleekSlider(dc, "master_vol", new RectangleF(soundCard.X + 34f, soundCard.Y + 34f, soundCard.Width - 68f, 24f),
+        DrawSleekSlider(dc, "master_vol", new RectangleF(soundCard.X + 38f, soundCard.Y + 40f, soundCard.Width - 76f, 28f),
             _masterAudio.IsMuted ? 0 : _masterAudio.VolumePercent, dark, primary, secondary, _masterAudio.IsMuted ? macRed : softBlue, isBrightness: false,
             onDrag: pct =>
             {
@@ -410,10 +410,10 @@ internal sealed class GlassControlCenterWindow : IDisposable
                 Redraw();
             });
 
-        y += sliderCardH + 10f;
+        y += sliderCardH + 12f;
 
         // Bottom Quick Row: Mode Sombre pill + Éclairage nocturne pill
-        float botPillH = 44f;
+        float botPillH = 54f;
         DrawTogglePill(dc, new RectangleF(pad, y, colW, botPillH), "cc_darkmode",
             "Mode Sombre", dark ? "Activé" : "Désactivé", iconKind: 5, active: dark, dark, primary, secondary, accentBlue,
             () => _onToggleDarkMode());
@@ -429,24 +429,24 @@ internal sealed class GlassControlCenterWindow : IDisposable
         ID2D1DeviceContext dc, float w, float h, bool dark,
         Color4 primary, Color4 secondary, Color4 accentBlue, Color4 softBlue, Color4 macRed)
     {
-        const float pad = 14f;
+        const float pad = 16f;
         DrawBackHeader(dc, w, dark, primary, secondary, showMuteToggle: true, accentBlue, macRed);
 
-        float y = 44f;
+        float y = 50f;
 
         // Master Sound Slider Card (Image 2 top!)
-        var masterCard = new RectangleF(pad, y, w - pad * 2f, 68f);
-        DrawInsetCard(dc, masterCard, 14f, dark);
+        var masterCard = new RectangleF(pad, y, w - pad * 2f, 78f);
+        DrawInsetCard(dc, masterCard, 16f, dark);
         using (var pb = dc.CreateSolidColorBrush(primary))
         using (var sb = dc.CreateSolidColorBrush(secondary))
         {
             _sectionFont.TextAlignment = TextAlignment.Leading;
-            dc.DrawText("Son", _sectionFont, new Vortice.Mathematics.Rect(masterCard.X + 12f, masterCard.Y + 7f, 120f, 20f), pb);
+            dc.DrawText("Son", _sectionFont, new Vortice.Mathematics.Rect(masterCard.X + 14f, masterCard.Y + 8f, 140f, 24f), pb);
             _subFont.TextAlignment = TextAlignment.Trailing;
             dc.DrawText(_masterAudio.IsMuted ? "Muet" : $"{_masterAudio.VolumePercent} %", _subFont,
-                new Vortice.Mathematics.Rect(masterCard.Right - 80f, masterCard.Y + 7f, 68f, 20f), sb);
+                new Vortice.Mathematics.Rect(masterCard.Right - 94f, masterCard.Y + 8f, 80f, 24f), sb);
         }
-        DrawSleekSlider(dc, "master_vol", new RectangleF(masterCard.X + 34f, masterCard.Y + 34f, masterCard.Width - 68f, 24f),
+        DrawSleekSlider(dc, "master_vol", new RectangleF(masterCard.X + 38f, masterCard.Y + 40f, masterCard.Width - 76f, 28f),
             _masterAudio.IsMuted ? 0 : _masterAudio.VolumePercent, dark, primary, secondary, _masterAudio.IsMuted ? macRed : softBlue, isBrightness: false,
             onDrag: pct =>
             {
@@ -456,30 +456,30 @@ internal sealed class GlassControlCenterWindow : IDisposable
                 Redraw();
             });
 
-        y += 68f + 12f;
+        y += 78f + 14f;
 
         // Sortie (Output devices — exact Image 2 style with sky-blue circular active icon!)
         using (var sb = dc.CreateSolidColorBrush(secondary))
         {
             _subFont.TextAlignment = TextAlignment.Leading;
-            dc.DrawText("Sortie", _subFont, new Vortice.Mathematics.Rect(pad + 6f, y, 160f, 18f), sb);
+            dc.DrawText("Sortie", _subFont, new Vortice.Mathematics.Rect(pad + 6f, y, 180f, 22f), sb);
         }
-        y += 22f;
+        y += 26f;
 
         int devCount = Math.Min(_outputDevices.Count, 4);
         if (devCount == 0)
         {
             using var sb = dc.CreateSolidColorBrush(secondary);
             _rowFont.TextAlignment = TextAlignment.Leading;
-            dc.DrawText("Aucun périphérique détecté", _rowFont, new Vortice.Mathematics.Rect(pad + 10f, y, w - pad * 2f, 28f), sb);
-            y += 34f;
+            dc.DrawText("Aucun périphérique détecté", _rowFont, new Vortice.Mathematics.Rect(pad + 10f, y, w - pad * 2f, 34f), sb);
+            y += 40f;
         }
         else
         {
             for (int i = 0; i < devCount; i++)
             {
                 var dev = _outputDevices[i];
-                var rowRect = new RectangleF(pad, y, w - pad * 2f, 32f);
+                var rowRect = new RectangleF(pad, y, w - pad * 2f, 38f);
                 string id = $"out_dev_{i}";
                 _hits.Add((id, rowRect, () =>
                 {
@@ -496,14 +496,14 @@ internal sealed class GlassControlCenterWindow : IDisposable
                 if (hov)
                 {
                     using var hb = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.08f) : new Color4(0f, 0f, 0f, 0.06f));
-                    dc.FillRoundedRectangle(new RoundedRectangle(rowRect, 9f, 9f), hb);
+                    dc.FillRoundedRectangle(new RoundedRectangle(rowRect, 10f, 10f), hb);
                 }
 
-                float cx = rowRect.X + 16f;
+                float cx = rowRect.X + 19f;
                 float cy = rowRect.Y + rowRect.Height * 0.5f;
                 Color4 circleCol = dev.IsDefault ? softBlue : (dark ? new Color4(1f, 1f, 1f, 0.10f) : new Color4(0f, 0f, 0f, 0.08f));
                 using (var cb = dc.CreateSolidColorBrush(circleCol))
-                    dc.FillEllipse(new Ellipse(new Vector2(cx, cy), 12f, 12f), cb);
+                    dc.FillEllipse(new Ellipse(new Vector2(cx, cy), 14.5f, 14.5f), cb);
 
                 using (var ib = dc.CreateSolidColorBrush(dev.IsDefault ? new Color4(0.06f, 0.08f, 0.14f, 0.95f) : primary))
                     DrawSmallGlyph(dc, 6, cx, cy, ib);
@@ -511,43 +511,43 @@ internal sealed class GlassControlCenterWindow : IDisposable
                 using (var tb = dc.CreateSolidColorBrush(dev.IsDefault ? primary : new Color4(primary.R, primary.G, primary.B, 0.80f)))
                 {
                     _rowFont.TextAlignment = TextAlignment.Leading;
-                    dc.DrawText(Truncate(dev.FriendlyName, 34), _rowFont,
-                        new Vortice.Mathematics.Rect(rowRect.X + 36f, rowRect.Y, rowRect.Width - 44f, rowRect.Height), tb);
+                    dc.DrawText(Truncate(dev.FriendlyName, 36), _rowFont,
+                        new Vortice.Mathematics.Rect(rowRect.X + 42f, rowRect.Y, rowRect.Width - 50f, rowRect.Height), tb);
                 }
-                y += 34f;
+                y += 40f;
             }
         }
 
-        y += 8f;
+        y += 10f;
 
         // Applications (Per-App Core Audio Volume Mixer — exact Image 2 style!)
         using (var sb = dc.CreateSolidColorBrush(secondary))
         {
             _subFont.TextAlignment = TextAlignment.Leading;
-            dc.DrawText("Applications", _subFont, new Vortice.Mathematics.Rect(pad + 6f, y, 160f, 18f), sb);
+            dc.DrawText("Applications", _subFont, new Vortice.Mathematics.Rect(pad + 6f, y, 180f, 22f), sb);
         }
-        y += 22f;
+        y += 26f;
 
         int appCount = Math.Min(_appSessions.Count, 6);
         if (appCount == 0)
         {
             using var sb = dc.CreateSolidColorBrush(secondary);
             _rowFont.TextAlignment = TextAlignment.Leading;
-            dc.DrawText("Aucune application audio active", _rowFont, new Vortice.Mathematics.Rect(pad + 10f, y, w - pad * 2f, 28f), sb);
-            y += 34f;
+            dc.DrawText("Aucune application audio active", _rowFont, new Vortice.Mathematics.Rect(pad + 10f, y, w - pad * 2f, 34f), sb);
+            y += 40f;
         }
         else
         {
             for (int i = 0; i < appCount; i++)
             {
                 var sess = _appSessions[i];
-                var rowRect = new RectangleF(pad, y, w - pad * 2f, 32f);
-                float cx = rowRect.X + 16f;
+                var rowRect = new RectangleF(pad, y, w - pad * 2f, 38f);
+                float cx = rowRect.X + 19f;
                 float cy = rowRect.Y + rowRect.Height * 0.5f;
 
                 // Clickable sky-blue circular app mute icon on left (exact Image 2 look!)
                 string muteId = $"app_mute_{i}";
-                _hits.Add((muteId, new RectangleF(rowRect.X + 2f, rowRect.Y + 2f, 28f, 28f), () =>
+                _hits.Add((muteId, new RectangleF(rowRect.X + 2f, rowRect.Y + 2f, 34f, 34f), () =>
                 {
                     _audioProvider.ToggleAppSessionMute(sess.SessionKey);
                     _appSessions = _audioProvider.GetActiveAppSessions();
@@ -555,14 +555,14 @@ internal sealed class GlassControlCenterWindow : IDisposable
                 }));
 
                 using (var cb = dc.CreateSolidColorBrush(sess.IsMuted ? new Color4(macRed.R, macRed.G, macRed.B, 0.35f) : softBlue))
-                    dc.FillEllipse(new Ellipse(new Vector2(cx, cy), 12f, 12f), cb);
+                    dc.FillEllipse(new Ellipse(new Vector2(cx, cy), 14.5f, 14.5f), cb);
 
                 nint hIcon = !string.IsNullOrWhiteSpace(sess.ExecutablePath) ? _iconService.GetIconForPath(sess.ExecutablePath) : 0;
                 if (hIcon != 0)
                 {
                     using ID2D1Bitmap? bmp = _d2d.CreateBitmapFromHIcon(dc, hIcon);
                     if (bmp is not null)
-                        dc.DrawBitmap(bmp, new Vortice.RawRectF(cx - 7.5f, cy - 7.5f, cx + 7.5f, cy + 7.5f),
+                        dc.DrawBitmap(bmp, new Vortice.RawRectF(cx - 9f, cy - 9f, cx + 9f, cy + 9f),
                             sess.IsMuted ? 0.45f : 1f, InterpolationMode.HighQualityCubic, null, null);
                 }
                 else
@@ -575,12 +575,12 @@ internal sealed class GlassControlCenterWindow : IDisposable
                 using (var tb = dc.CreateSolidColorBrush(primary))
                 {
                     _rowFont.TextAlignment = TextAlignment.Leading;
-                    dc.DrawText(Truncate(sess.DisplayName, 17), _rowFont,
-                        new Vortice.Mathematics.Rect(rowRect.X + 36f, rowRect.Y, 130f, rowRect.Height), tb);
+                    dc.DrawText(Truncate(sess.DisplayName, 18), _rowFont,
+                        new Vortice.Mathematics.Rect(rowRect.X + 42f, rowRect.Y, 160f, rowRect.Height), tb);
                 }
 
                 // Thin sleek horizontal white slider bar on the right (exact Image 2 look!)
-                var sliderRect = new RectangleF(rowRect.Right - 138f, rowRect.Y + 4f, 132f, 24f);
+                var sliderRect = new RectangleF(rowRect.Right - 166f, rowRect.Y + 6f, 158f, 26f);
                 int idxCopy = i;
                 DrawCompactInlineSlider(dc, $"app_vol_{i}", sliderRect, sess.IsMuted ? 0 : sess.VolumePercent, dark,
                     sess.IsMuted ? macRed : new Color4(0.95f, 0.96f, 0.99f, 0.92f),
@@ -591,7 +591,7 @@ internal sealed class GlassControlCenterWindow : IDisposable
                         Redraw();
                     });
 
-                y += 34f;
+                y += 40f;
             }
         }
 
@@ -606,39 +606,39 @@ internal sealed class GlassControlCenterWindow : IDisposable
         ID2D1DeviceContext dc, float w, float h, bool dark,
         Color4 primary, Color4 secondary, Color4 accentBlue, Color4 softBlue)
     {
-        const float pad = 14f;
+        const float pad = 16f;
         DrawBackHeader(dc, w, dark, primary, secondary, showMuteToggle: false, accentBlue, default);
 
-        float y = 44f;
+        float y = 50f;
         using (var pb = dc.CreateSolidColorBrush(primary))
         {
             _sectionFont.TextAlignment = TextAlignment.Leading;
-            dc.DrawText("Affichage", _sectionFont, new Vortice.Mathematics.Rect(pad + 6f, y, 200f, 22f), pb);
+            dc.DrawText("Affichage", _sectionFont, new Vortice.Mathematics.Rect(pad + 6f, y, 220f, 26f), pb);
         }
-        y += 30f;
+        y += 34f;
 
         // Per-Monitor DDC/CI Brightness rows (exact Image 3 layout: circle icon + monitor name + thin slider!)
         for (int i = 0; i < _allMonitors.Count; i++)
         {
             var mon = _allMonitors[i];
             int pct = _brightnessByMon.TryGetValue(mon.Handle, out int v) ? v : 80;
-            var rowRect = new RectangleF(pad, y, w - pad * 2f, 34f);
+            var rowRect = new RectangleF(pad, y, w - pad * 2f, 40f);
 
-            float cx = rowRect.X + 16f;
+            float cx = rowRect.X + 19f;
             float cy = rowRect.Y + rowRect.Height * 0.5f;
             using (var cb = dc.CreateSolidColorBrush(softBlue))
-                dc.FillEllipse(new Ellipse(new Vector2(cx, cy), 12f, 12f), cb);
+                dc.FillEllipse(new Ellipse(new Vector2(cx, cy), 14.5f, 14.5f), cb);
             using (var ib = dc.CreateSolidColorBrush(new Color4(0.06f, 0.08f, 0.14f, 0.95f)))
                 DrawSmallGlyph(dc, 7, cx, cy, ib);
 
             using (var tb = dc.CreateSolidColorBrush(primary))
             {
                 _rowFont.TextAlignment = TextAlignment.Leading;
-                dc.DrawText(Truncate(mon.FriendlyName, 16), _rowFont,
-                    new Vortice.Mathematics.Rect(rowRect.X + 36f, rowRect.Y, 126f, rowRect.Height), tb);
+                dc.DrawText(Truncate(mon.FriendlyName, 17), _rowFont,
+                    new Vortice.Mathematics.Rect(rowRect.X + 42f, rowRect.Y, 152f, rowRect.Height), tb);
             }
 
-            var sliderRect = new RectangleF(rowRect.Right - 144f, rowRect.Y + 5f, 138f, 24f);
+            var sliderRect = new RectangleF(rowRect.Right - 172f, rowRect.Y + 7f, 164f, 26f);
             nint monHandle = mon.Handle;
             DrawCompactInlineSlider(dc, $"mon_bri_{i}", sliderRect, pct, dark, softBlue, nextPct =>
             {
@@ -648,26 +648,26 @@ internal sealed class GlassControlCenterWindow : IDisposable
                 Redraw();
             }, showThumb: true);
 
-            y += 38f;
+            y += 44f;
         }
 
-        y += 14f;
+        y += 16f;
 
         // 3 Centered Circular Quick Toggles (Night Light | Dark Mode | HDR — exact Image 3 layout!)
         float colW = (w - pad * 2f) / 3f;
-        DrawCircularFeatureToggle(dc, new RectangleF(pad, y, colW, 78f), "disp_night",
+        DrawCircularFeatureToggle(dc, new RectangleF(pad, y, colW, 94f), "disp_night",
             "Éclairage noct.", "Réglages", iconKind: 2, active: false, dark, primary, secondary, accentBlue,
             () => { Close(); ShellActions.OpenSettingsUri("ms-settings:nightlight"); });
 
-        DrawCircularFeatureToggle(dc, new RectangleF(pad + colW, y, colW, 78f), "disp_dark",
+        DrawCircularFeatureToggle(dc, new RectangleF(pad + colW, y, colW, 94f), "disp_dark",
             "Mode Sombre", dark ? "Activé" : "Désactivé", iconKind: 5, active: dark, dark, primary, secondary, accentBlue,
             () => _onToggleDarkMode());
 
-        DrawCircularFeatureToggle(dc, new RectangleF(pad + colW * 2f, y, colW, 78f), "disp_hdr",
+        DrawCircularFeatureToggle(dc, new RectangleF(pad + colW * 2f, y, colW, 94f), "disp_hdr",
             "HDR", "Réglages", iconKind: 7, active: false, dark, primary, secondary, accentBlue,
             () => { Close(); ShellActions.OpenSettingsUri("ms-settings:display-advanced"); });
 
-        y += 88f;
+        y += 102f;
 
         DrawFooterActionLink(dc, pad, y, "display_settings", "Paramètres d’affichage…", primary, secondary,
             () => { Close(); ShellActions.OpenSettingsUri("ms-settings:display"); });
@@ -679,19 +679,19 @@ internal sealed class GlassControlCenterWindow : IDisposable
         ID2D1DeviceContext dc, float w, float h, bool dark,
         Color4 primary, Color4 secondary, Color4 accentBlue, Color4 softBlue)
     {
-        const float pad = 14f;
+        const float pad = 16f;
         DrawBackHeader(dc, w, dark, primary, secondary, showMuteToggle: false, accentBlue, default);
 
-        float y = 44f;
+        float y = 50f;
 
         // Current connection summary card
-        var statusCard = new RectangleF(pad, y, w - pad * 2f, 64f);
-        DrawInsetCard(dc, statusCard, 14f, dark);
-        float cx = statusCard.X + 24f;
+        var statusCard = new RectangleF(pad, y, w - pad * 2f, 74f);
+        DrawInsetCard(dc, statusCard, 16f, dark);
+        float cx = statusCard.X + 28f;
         float cy = statusCard.Y + statusCard.Height * 0.5f;
         bool online = _netStatus.Kind != NetworkKind.Offline;
         using (var cb = dc.CreateSolidColorBrush(online ? accentBlue : (dark ? new Color4(1f, 1f, 1f, 0.12f) : new Color4(0f, 0f, 0f, 0.08f))))
-            dc.FillEllipse(new Ellipse(new Vector2(cx, cy), 15f, 15f), cb);
+            dc.FillEllipse(new Ellipse(new Vector2(cx, cy), 17.5f, 17.5f), cb);
         using (var ib = dc.CreateSolidColorBrush(online ? new Color4(1f, 1f, 1f, 0.98f) : primary))
             DrawSmallGlyph(dc, 0, cx, cy, ib);
 
@@ -699,27 +699,27 @@ internal sealed class GlassControlCenterWindow : IDisposable
         using (var sb = dc.CreateSolidColorBrush(secondary))
         {
             _titleFont.TextAlignment = TextAlignment.Leading;
-            dc.DrawText(Truncate(_netStatus.DisplayName, 26), _titleFont, new Vortice.Mathematics.Rect(statusCard.X + 48f, statusCard.Y + 12f, statusCard.Width - 60f, 20f), pb);
+            dc.DrawText(Truncate(_netStatus.DisplayName, 28), _titleFont, new Vortice.Mathematics.Rect(statusCard.X + 56f, statusCard.Y + 14f, statusCard.Width - 68f, 22f), pb);
             _subFont.TextAlignment = TextAlignment.Leading;
             string sub = online ? $"{_netStatus.SpeedOrSignalLabel} · {_netStatus.LocalIp}" : "Aucune connexion réseau";
-            dc.DrawText(Truncate(sub, 34), _subFont, new Vortice.Mathematics.Rect(statusCard.X + 48f, statusCard.Y + 33f, statusCard.Width - 60f, 18f), sb);
+            dc.DrawText(Truncate(sub, 38), _subFont, new Vortice.Mathematics.Rect(statusCard.X + 56f, statusCard.Y + 38f, statusCard.Width - 68f, 20f), sb);
         }
 
-        y += 64f + 12f;
+        y += 74f + 14f;
 
         if (_isScanningWifi)
         {
             using var sb = dc.CreateSolidColorBrush(secondary);
             _rowFont.TextAlignment = TextAlignment.Center;
-            dc.DrawText("Recherche des réseaux Wi-Fi…", _rowFont, new Vortice.Mathematics.Rect(pad, y, w - pad * 2f, 30f), sb);
-            y += 34f;
+            dc.DrawText("Recherche des réseaux Wi-Fi…", _rowFont, new Vortice.Mathematics.Rect(pad, y, w - pad * 2f, 34f), sb);
+            y += 40f;
         }
         else if (_wifiNetworks.Count == 0)
         {
             using var sb = dc.CreateSolidColorBrush(secondary);
             _rowFont.TextAlignment = TextAlignment.Leading;
-            dc.DrawText("Connexion filaire ou aucun réseau Wi-Fi", _rowFont, new Vortice.Mathematics.Rect(pad + 6f, y, w - pad * 2f, 30f), sb);
-            y += 34f;
+            dc.DrawText("Connexion filaire ou aucun réseau Wi-Fi", _rowFont, new Vortice.Mathematics.Rect(pad + 6f, y, w - pad * 2f, 34f), sb);
+            y += 40f;
         }
         else
         {
@@ -727,7 +727,7 @@ internal sealed class GlassControlCenterWindow : IDisposable
             for (int i = 0; i < count; i++)
             {
                 var net = _wifiNetworks[i];
-                var rowRect = new RectangleF(pad, y, w - pad * 2f, 32f);
+                var rowRect = new RectangleF(pad, y, w - pad * 2f, 38f);
                 string id = $"wifi_{i}";
                 _hits.Add((id, rowRect, () =>
                 {
@@ -739,18 +739,18 @@ internal sealed class GlassControlCenterWindow : IDisposable
                 if (_hoveredId == id)
                 {
                     using var hb = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.08f) : new Color4(0f, 0f, 0f, 0.06f));
-                    dc.FillRoundedRectangle(new RoundedRectangle(rowRect, 9f, 9f), hb);
+                    dc.FillRoundedRectangle(new RoundedRectangle(rowRect, 10f, 10f), hb);
                 }
 
                 using (var pb = dc.CreateSolidColorBrush(net.IsConnected ? accentBlue : primary))
                 using (var sb = dc.CreateSolidColorBrush(secondary))
                 {
                     _rowFont.TextAlignment = TextAlignment.Leading;
-                    dc.DrawText(Truncate(net.Ssid, 26), _rowFont, new Vortice.Mathematics.Rect(rowRect.X + 12f, rowRect.Y, rowRect.Width - 70f, rowRect.Height), pb);
+                    dc.DrawText(Truncate(net.Ssid, 28), _rowFont, new Vortice.Mathematics.Rect(rowRect.X + 12f, rowRect.Y, rowRect.Width - 88f, rowRect.Height), pb);
                     _subFont.TextAlignment = TextAlignment.Trailing;
-                    dc.DrawText(net.IsConnected ? "Connecté" : $"{net.SignalPercent} %", _subFont, new Vortice.Mathematics.Rect(rowRect.Right - 72f, rowRect.Y, 62f, rowRect.Height), sb);
+                    dc.DrawText(net.IsConnected ? "Connecté" : $"{net.SignalPercent} %", _subFont, new Vortice.Mathematics.Rect(rowRect.Right - 84f, rowRect.Y, 74f, rowRect.Height), sb);
                 }
-                y += 34f;
+                y += 40f;
             }
         }
 
@@ -764,13 +764,13 @@ internal sealed class GlassControlCenterWindow : IDisposable
         ID2D1DeviceContext dc, float w, bool dark, Color4 primary, Color4 secondary,
         bool showMuteToggle, Color4 accentBlue, Color4 macRed)
     {
-        var backRect = new RectangleF(10f, 10f, 114f, 26f);
+        var backRect = new RectangleF(12f, 11f, 134f, 30f);
         _hits.Add(("cc_back", backRect, () => SwitchView(ControlCenterView.Main)));
 
         if (_hoveredId == "cc_back")
         {
             using var hb = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.08f) : new Color4(0f, 0f, 0f, 0.06f));
-            dc.FillRoundedRectangle(new RoundedRectangle(backRect, 8f, 8f), hb);
+            dc.FillRoundedRectangle(new RoundedRectangle(backRect, 9f, 9f), hb);
         }
 
         using (var pb = dc.CreateSolidColorBrush(_hoveredId == "cc_back" ? primary : secondary))
@@ -781,7 +781,7 @@ internal sealed class GlassControlCenterWindow : IDisposable
 
         if (showMuteToggle)
         {
-            var muteRect = new RectangleF(w - 46f, 12f, 32f, 20f);
+            var muteRect = new RectangleF(w - 52f, 14f, 36f, 22f);
             _hits.Add(("cc_mute_pill", muteRect, () =>
             {
                 _audioProvider.ToggleMute();
@@ -794,11 +794,11 @@ internal sealed class GlassControlCenterWindow : IDisposable
                 ? new Color4(macRed.R, macRed.G, macRed.B, 0.85f)
                 : new Color4(accentBlue.R, accentBlue.G, accentBlue.B, 0.85f);
             using (var pb = dc.CreateSolidColorBrush(pillCol))
-                dc.FillRoundedRectangle(new RoundedRectangle(muteRect, 10f, 10f), pb);
+                dc.FillRoundedRectangle(new RoundedRectangle(muteRect, 11f, 11f), pb);
 
-            float kx = _masterAudio.IsMuted ? muteRect.X + 10f : muteRect.Right - 10f;
+            float kx = _masterAudio.IsMuted ? muteRect.X + 11f : muteRect.Right - 11f;
             using var kb = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.96f));
-            dc.FillEllipse(new Ellipse(new Vector2(kx, muteRect.Y + muteRect.Height * 0.5f), 7f, 7f), kb);
+            dc.FillEllipse(new Ellipse(new Vector2(kx, muteRect.Y + muteRect.Height * 0.5f), 8f, 8f), kb);
         }
     }
 
@@ -808,40 +808,40 @@ internal sealed class GlassControlCenterWindow : IDisposable
     {
         _hits.Add((id, r, onClick));
         bool hov = _hoveredId == id;
-        DrawInsetCard(dc, r, 13f, dark, hovered: hov);
+        DrawInsetCard(dc, r, 15f, dark, hovered: hov);
 
-        float cx = r.X + 20f;
+        float cx = r.X + 24f;
         float cy = r.Y + r.Height * 0.5f;
         Color4 circleCol = active
             ? accentBlue
             : (dark ? new Color4(1f, 1f, 1f, 0.11f) : new Color4(0f, 0f, 0f, 0.08f));
         using (var cb = dc.CreateSolidColorBrush(circleCol))
-            dc.FillEllipse(new Ellipse(new Vector2(cx, cy), 13.5f, 13.5f), cb);
+            dc.FillEllipse(new Ellipse(new Vector2(cx, cy), 16f, 16f), cb);
 
         using (var ib = dc.CreateSolidColorBrush(active ? new Color4(1f, 1f, 1f, 0.98f) : primary))
             DrawSmallGlyph(dc, iconKind, cx, cy, ib);
 
-        float tx = r.X + 40f;
-        float tw = r.Right - tx - 8f;
+        float tx = r.X + 48f;
+        float tw = r.Right - tx - 10f;
         using (var pb = dc.CreateSolidColorBrush(primary))
         using (var sb = dc.CreateSolidColorBrush(secondary))
         {
             _rowFont.TextAlignment = TextAlignment.Leading;
-            dc.DrawText(Truncate(title, 15), _rowFont, new Vortice.Mathematics.Rect(tx, r.Y + 7f, tw, 16f), pb);
+            dc.DrawText(Truncate(title, 17), _rowFont, new Vortice.Mathematics.Rect(tx, r.Y + 8f, tw, 19f), pb);
             _subFont.TextAlignment = TextAlignment.Leading;
-            dc.DrawText(Truncate(subtitle, 16), _subFont, new Vortice.Mathematics.Rect(tx, r.Y + 23f, tw, 14f), sb);
+            dc.DrawText(Truncate(subtitle, 19), _subFont, new Vortice.Mathematics.Rect(tx, r.Y + 28f, tw, 17f), sb);
         }
     }
 
     private void DrawMiniMediaCard(ID2D1DeviceContext dc, RectangleF r, bool dark, Color4 primary, Color4 secondary, Color4 accentBlue)
     {
-        DrawInsetCard(dc, r, 14f, dark);
+        DrawInsetCard(dc, r, 16f, dark);
         var media = _mediaProvider?.Current ?? new MediaSnapshot(false, string.Empty, string.Empty, false, null, 0);
 
-        float artSize = 34f;
-        var artRect = new RectangleF(r.X + (r.Width - artSize) * 0.5f, r.Y + 8f, artSize, artSize);
+        float artSize = 44f;
+        var artRect = new RectangleF(r.X + (r.Width - artSize) * 0.5f, r.Y + 10f, artSize, artSize);
         ID2D1Bitmap1? cover = media.HasSession && media.ThumbnailBytes is { Length: > 0 }
-            ? _d2d.GetOrBakeTileBitmap($"cc_media_{media.ThumbnailVersion}", 96, (bdc, sz) =>
+            ? _d2d.GetOrBakeTileBitmap($"cc_media_{media.ThumbnailVersion}", 112, (bdc, sz) =>
             {
                 using ID2D1Bitmap? raw = _d2d.CreateBitmapFromBytes(bdc, media.ThumbnailBytes);
                 if (raw is not null)
@@ -851,7 +851,7 @@ internal sealed class GlassControlCenterWindow : IDisposable
 
         if (cover is not null)
         {
-            using var clip = _d2d.D2DFactory.CreateRoundedRectangleGeometry(new RoundedRectangle(artRect, 8f, 8f));
+            using var clip = _d2d.D2DFactory.CreateRoundedRectangleGeometry(new RoundedRectangle(artRect, 9f, 9f));
             dc.PushLayer(new LayerParameters1
             {
                 ContentBounds = new Vortice.RawRectF(artRect.X, artRect.Y, artRect.Right, artRect.Bottom),
@@ -866,64 +866,64 @@ internal sealed class GlassControlCenterWindow : IDisposable
         else
         {
             using var bg = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.10f) : new Color4(0f, 0f, 0f, 0.08f));
-            dc.FillRoundedRectangle(new RoundedRectangle(artRect, 8f, 8f), bg);
+            dc.FillRoundedRectangle(new RoundedRectangle(artRect, 9f, 9f), bg);
             using var mb = dc.CreateSolidColorBrush(secondary);
             DrawSmallGlyph(dc, 6, artRect.X + artSize * 0.5f, artRect.Y + artSize * 0.5f, mb);
         }
 
-        string title = media.HasSession ? Truncate(media.Title, 17) : "Aucune lecture";
+        string title = media.HasSession ? Truncate(media.Title, 19) : "Aucune lecture";
         using (var pb = dc.CreateSolidColorBrush(primary))
         {
             _microFont.TextAlignment = TextAlignment.Center;
-            dc.DrawText(title, _microFont, new Vortice.Mathematics.Rect(r.X + 8f, artRect.Bottom + 4f, r.Width - 16f, 14f), pb);
+            dc.DrawText(title, _microFont, new Vortice.Mathematics.Rect(r.X + 8f, artRect.Bottom + 6f, r.Width - 16f, 17f), pb);
         }
 
         // Compact ⏮ ⏸/▶ ⏭ row
-        float btnY = r.Bottom - 26f;
+        float btnY = r.Bottom - 30f;
         float midX = r.X + r.Width * 0.5f;
-        var prevR = new RectangleF(midX - 38f, btnY, 22f, 22f);
-        var playR = new RectangleF(midX - 11f, btnY, 22f, 22f);
-        var nextR = new RectangleF(midX + 16f, btnY, 22f, 22f);
+        var prevR = new RectangleF(midX - 44f, btnY, 26f, 26f);
+        var playR = new RectangleF(midX - 13f, btnY, 26f, 26f);
+        var nextR = new RectangleF(midX + 18f, btnY, 26f, 26f);
 
         _hits.Add(("cc_prev", prevR, () => _mediaProvider?.PreviousTrack()));
         _hits.Add(("cc_play", playR, () => _mediaProvider?.TogglePlayPause()));
         _hits.Add(("cc_next", nextR, () => _mediaProvider?.NextTrack()));
 
         using var pb2 = dc.CreateSolidColorBrush(primary);
-        float cy = btnY + 11f;
+        float cy = btnY + 13f;
         // Prev
-        dc.DrawLine(new Vector2(prevR.X + 7f, cy - 3.5f), new Vector2(prevR.X + 7f, cy + 3.5f), pb2, 1.4f);
-        dc.DrawLine(new Vector2(prevR.X + 14f, cy - 3.5f), new Vector2(prevR.X + 9f, cy), pb2, 1.4f);
-        dc.DrawLine(new Vector2(prevR.X + 9f, cy), new Vector2(prevR.X + 14f, cy + 3.5f), pb2, 1.4f);
+        dc.DrawLine(new Vector2(prevR.X + 8f, cy - 4.2f), new Vector2(prevR.X + 8f, cy + 4.2f), pb2, 1.55f);
+        dc.DrawLine(new Vector2(prevR.X + 16f, cy - 4.2f), new Vector2(prevR.X + 10.5f, cy), pb2, 1.55f);
+        dc.DrawLine(new Vector2(prevR.X + 10.5f, cy), new Vector2(prevR.X + 16f, cy + 4.2f), pb2, 1.55f);
         // Play/Pause
         if (media.HasSession && media.IsPlaying)
         {
-            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(midX - 3.2f, cy - 4f, 2.2f, 8f), 0.9f, 0.9f), pb2);
-            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(midX + 1.0f, cy - 4f, 2.2f, 8f), 0.9f, 0.9f), pb2);
+            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(midX - 3.8f, cy - 4.8f, 2.6f, 9.6f), 1.0f, 1.0f), pb2);
+            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(midX + 1.2f, cy - 4.8f, 2.6f, 9.6f), 1.0f, 1.0f), pb2);
         }
         else
         {
             using var tri = _d2d.D2DFactory.CreatePathGeometry();
             using (var s = tri.Open())
             {
-                s.BeginFigure(new Vector2(midX - 2.5f, cy - 4.2f), FigureBegin.Filled);
-                s.AddLine(new Vector2(midX + 4.2f, cy));
-                s.AddLine(new Vector2(midX - 2.5f, cy + 4.2f));
+                s.BeginFigure(new Vector2(midX - 3.0f, cy - 5.0f), FigureBegin.Filled);
+                s.AddLine(new Vector2(midX + 5.0f, cy));
+                s.AddLine(new Vector2(midX - 3.0f, cy + 5.0f));
                 s.EndFigure(FigureEnd.Closed);
                 s.Close();
             }
             dc.FillGeometry(tri, pb2);
         }
         // Next
-        dc.DrawLine(new Vector2(nextR.X + 8f, cy - 3.5f), new Vector2(nextR.X + 13f, cy), pb2, 1.4f);
-        dc.DrawLine(new Vector2(nextR.X + 13f, cy), new Vector2(nextR.X + 8f, cy + 3.5f), pb2, 1.4f);
-        dc.DrawLine(new Vector2(nextR.X + 15f, cy - 3.5f), new Vector2(nextR.X + 15f, cy + 3.5f), pb2, 1.4f);
+        dc.DrawLine(new Vector2(nextR.X + 9.5f, cy - 4.2f), new Vector2(nextR.X + 15.0f, cy), pb2, 1.55f);
+        dc.DrawLine(new Vector2(nextR.X + 15.0f, cy), new Vector2(nextR.X + 9.5f, cy + 4.2f), pb2, 1.55f);
+        dc.DrawLine(new Vector2(nextR.X + 17.5f, cy - 4.2f), new Vector2(nextR.X + 17.5f, cy + 4.2f), pb2, 1.55f);
     }
 
     private void DrawIconActionTile(ID2D1DeviceContext dc, RectangleF r, string id, int iconKind, bool dark, Color4 primary, Action onClick)
     {
         _hits.Add((id, r, onClick));
-        DrawInsetCard(dc, r, 13f, dark, hovered: _hoveredId == id);
+        DrawInsetCard(dc, r, 15f, dark, hovered: _hoveredId == id);
         using var ib = dc.CreateSolidColorBrush(primary);
         DrawSmallGlyph(dc, iconKind, r.X + r.Width * 0.5f, r.Y + r.Height * 0.5f, ib);
     }
@@ -935,13 +935,13 @@ internal sealed class GlassControlCenterWindow : IDisposable
         _hits.Add((id, r, onClick));
         bool hov = _hoveredId == id;
         float cx = r.X + r.Width * 0.5f;
-        float cy = r.Y + 24f;
+        float cy = r.Y + 28f;
 
         Color4 bg = active
             ? accentBlue
             : (dark ? new Color4(1f, 1f, 1f, hov ? 0.16f : 0.10f) : new Color4(0f, 0f, 0f, hov ? 0.12f : 0.07f));
         using (var cb = dc.CreateSolidColorBrush(bg))
-            dc.FillEllipse(new Ellipse(new Vector2(cx, cy), 19f, 19f), cb);
+            dc.FillEllipse(new Ellipse(new Vector2(cx, cy), 23f, 23f), cb);
 
         using (var ib = dc.CreateSolidColorBrush(active ? new Color4(1f, 1f, 1f, 0.98f) : primary))
             DrawSmallGlyph(dc, iconKind, cx, cy, ib);
@@ -950,9 +950,9 @@ internal sealed class GlassControlCenterWindow : IDisposable
         using (var sb = dc.CreateSolidColorBrush(secondary))
         {
             _microFont.TextAlignment = TextAlignment.Center;
-            dc.DrawText(title, _microFont, new Vortice.Mathematics.Rect(r.X + 2f, r.Y + 47f, r.Width - 4f, 15f), pb);
+            dc.DrawText(title, _microFont, new Vortice.Mathematics.Rect(r.X + 2f, r.Y + 56f, r.Width - 4f, 18f), pb);
             _subFont.TextAlignment = TextAlignment.Center;
-            dc.DrawText(sub, _subFont, new Vortice.Mathematics.Rect(r.X + 2f, r.Y + 62f, r.Width - 4f, 14f), sb);
+            dc.DrawText(sub, _subFont, new Vortice.Mathematics.Rect(r.X + 2f, r.Y + 74f, r.Width - 4f, 16f), sb);
         }
     }
 
@@ -966,8 +966,8 @@ internal sealed class GlassControlCenterWindow : IDisposable
         // Left & right muted icons (matching Image 2 & 4!)
         using (var sb = dc.CreateSolidColorBrush(secondary))
         {
-            DrawSmallGlyph(dc, isBrightness ? 8 : 6, trackArea.X - 15f, cy, sb);
-            DrawSmallGlyph(dc, isBrightness ? 8 : 6, trackArea.Right + 15f, cy, sb);
+            DrawSmallGlyph(dc, isBrightness ? 8 : 6, trackArea.X - 17f, cy, sb);
+            DrawSmallGlyph(dc, isBrightness ? 8 : 6, trackArea.Right + 17f, cy, sb);
         }
 
         DrawCompactInlineSlider(dc, id, trackArea, pct, dark, fillCol, onDrag, showThumb: true, registerHit: false);
@@ -981,7 +981,7 @@ internal sealed class GlassControlCenterWindow : IDisposable
             _sliders.Add((id, area, onDrag));
 
         float cy = area.Y + area.Height * 0.5f;
-        float trackH = showThumb ? 4.2f : 3.6f;
+        float trackH = showThumb ? 5.2f : 4.4f;
         float frac = Math.Clamp(pct / 100f, 0f, 1f);
 
         using (var tb = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.16f) : new Color4(0f, 0f, 0f, 0.14f)))
@@ -996,8 +996,8 @@ internal sealed class GlassControlCenterWindow : IDisposable
 
         if (showThumb || _draggingSliderId == id)
         {
-            float thumbW = 14f;
-            float thumbH = 10f;
+            float thumbW = 16.5f;
+            float thumbH = 11.5f;
             float tx = Math.Clamp(area.X + area.Width * frac - thumbW * 0.5f, area.X, area.Right - thumbW);
             using var th = dc.CreateSolidColorBrush(fillCol);
             dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(tx, cy - thumbH * 0.5f, thumbW, thumbH), thumbH * 0.5f, thumbH * 0.5f), th);
@@ -1006,7 +1006,7 @@ internal sealed class GlassControlCenterWindow : IDisposable
 
     private void DrawFooterActionLink(ID2D1DeviceContext dc, float pad, float y, string id, string label, Color4 primary, Color4 secondary, Action onClick)
     {
-        var linkRect = new RectangleF(pad + 2f, y, 190f, 24f);
+        var linkRect = new RectangleF(pad + 2f, y, 240f, 28f);
         _hits.Add((id, linkRect, onClick));
         using var b = dc.CreateSolidColorBrush(_hoveredId == id ? primary : secondary);
         _subFont.TextAlignment = TextAlignment.Leading;
@@ -1015,25 +1015,25 @@ internal sealed class GlassControlCenterWindow : IDisposable
 
     private void DrawBottomFooter(ID2D1DeviceContext dc, float w, float h, bool dark, Color4 primary, Color4 secondary)
     {
-        float footY = h - 38f;
+        float footY = h - 44f;
         using (var div = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.08f) : new Color4(0f, 0f, 0f, 0.08f)))
-            dc.DrawLine(new Vector2(14f, footY), new Vector2(w - 14f, footY), div, 0.85f);
+            dc.DrawLine(new Vector2(16f, footY), new Vector2(w - 16f, footY), div, 0.9f);
 
         using (var sb = dc.CreateSolidColorBrush(secondary))
         {
             _subFont.TextAlignment = TextAlignment.Leading;
-            dc.DrawText("GlassBar · Contrôles", _subFont, new Vortice.Mathematics.Rect(16f, footY + 7f, 180f, 22f), sb);
+            dc.DrawText("GlassBar · Contrôles", _subFont, new Vortice.Mathematics.Rect(18f, footY + 9f, 220f, 24f), sb);
         }
 
-        var editRect = new RectangleF(w - 42f, footY + 6f, 26f, 26f);
+        var editRect = new RectangleF(w - 46f, footY + 7f, 30f, 30f);
         _hits.Add(("cc_glass_settings", editRect, () => { Close(); _onOpenGlassBarSettings(); }));
         if (_hoveredId == "cc_glass_settings")
         {
             using var hb = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.10f) : new Color4(0f, 0f, 0f, 0.07f));
-            dc.FillRoundedRectangle(new RoundedRectangle(editRect, 7f, 7f), hb);
+            dc.FillRoundedRectangle(new RoundedRectangle(editRect, 8f, 8f), hb);
         }
         using var ib = dc.CreateSolidColorBrush(_hoveredId == "cc_glass_settings" ? primary : secondary);
-        DrawSmallGlyph(dc, 4, editRect.X + 13f, editRect.Y + 13f, ib);
+        DrawSmallGlyph(dc, 4, editRect.X + 15f, editRect.Y + 15f, ib);
     }
 
     private static void DrawInsetCard(ID2D1DeviceContext dc, RectangleF r, float radius, bool dark, bool hovered = false)
