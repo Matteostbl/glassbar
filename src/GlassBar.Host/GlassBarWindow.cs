@@ -118,7 +118,10 @@ internal sealed class GlassBarWindow : IDisposable
     private volatile bool _magnifyTimerActive;
     private long _lastAnimTicks;
 
-    // 144Hz Dock circular widget micro-animations
+    // 144Hz Dock circular widget & Start button micro-animations
+    private float _startHoverAnim;
+    private float _startSheenT = 1f;
+    private bool _wasStartHovered;
     private float _bgAppsFlipAnim;
     private float _bgAppsHoverAnim;
     private float _notifHoverAnim;
@@ -1688,6 +1691,7 @@ internal sealed class GlassBarWindow : IDisposable
     private void DrawStartTile(ID2D1DeviceContext dc, RectangleF r, float radius, bool dark, Color4 primary, Color4 accent)
     {
         bool hovered = _hoveredZoneId == "start" && !_hoverStartResizeEdge;
+        float hov = _startHoverAnim;
         LoadedMediaAsset? media = _d2d.GetOrLoadStartMedia(_settings.StartButtonImagePath);
 
         DrawGlassTile(dc, r, radius, dark, hovered, emphasize: true);
@@ -1711,10 +1715,12 @@ internal sealed class GlassBarWindow : IDisposable
             dc.PushLayer(clipParams, null!);
             try
             {
+                // Silky 144Hz hover zoom-in (1.00x -> 1.11x) clipped cleanly inside the rounded glass pill!
+                float hoverZoom = 1f + 0.11f * hov;
                 if (_settings.StartButtonImageFill)
                 {
-                    // Cover-crop ("Remplir"): fills the entire Start pill cleanly with zero distortion
-                    float scale = MathF.Max(r.Width / bw, r.Height / bh);
+                    // Cover-crop ("Remplir"): fills the entire Start pill cleanly with smooth hover zoom
+                    float scale = MathF.Max(r.Width / bw, r.Height / bh) * hoverZoom;
                     float drawW = bw * scale;
                     float drawH = bh * scale;
                     float dx = r.X + (r.Width - drawW) * 0.5f;
@@ -1722,18 +1728,18 @@ internal sealed class GlassBarWindow : IDisposable
                     dc.DrawBitmap(
                         bmp,
                         new Vortice.RawRectF(dx, dy, dx + drawW, dy + drawH),
-                        hovered ? 1.0f : 0.96f,
+                        0.93f + 0.07f * hov,
                         InterpolationMode.HighQualityCubic,
                         null,
                         null);
                 }
                 else
                 {
-                    // Aspect-fit ("Image entière"): shows the full image/GIF without cropping
+                    // Aspect-fit ("Image entière"): shows the full image/GIF with smooth hover zoom
                     float pad = 3.5f;
                     float availW = MathF.Max(8f, r.Width - pad * 2f);
                     float availH = MathF.Max(8f, r.Height - pad * 2f);
-                    float scale = MathF.Min(availW / bw, availH / bh);
+                    float scale = MathF.Min(availW / bw, availH / bh) * hoverZoom;
                     float drawW = bw * scale;
                     float drawH = bh * scale;
                     float dx = r.X + (r.Width - drawW) * 0.5f;
@@ -1746,34 +1752,76 @@ internal sealed class GlassBarWindow : IDisposable
                         null,
                         null);
                 }
+
+                // Subtle top luminous gloss lift on hover
+                if (hov > 0.01f)
+                {
+                    GradientStop[] liftStops =
+                    [
+                        new GradientStop(0.0f, new Color4(1f, 1f, 1f, 0.16f * hov)),
+                        new GradientStop(0.55f, new Color4(1f, 1f, 1f, 0.02f * hov)),
+                        new GradientStop(1.0f, new Color4(1f, 1f, 1f, 0f))
+                    ];
+                    using var lCol = dc.CreateGradientStopCollection(liftStops);
+                    using var lBrush = dc.CreateLinearGradientBrush(
+                        new LinearGradientBrushProperties(new Vector2(r.X, r.Y), new Vector2(r.X, r.Bottom)), lCol);
+                    dc.FillRectangle(new Vortice.RawRectF(r.X, r.Y, r.Right, r.Bottom), lBrush);
+                }
+
+                // Luxury diagonal glass sheen sweep when entering hover!
+                if (_startSheenT > 0.005f && _startSheenT < 0.995f)
+                {
+                    float ease = 1f - MathF.Pow(1f - _startSheenT, 2.4f);
+                    float sweepCenterX = (r.X - r.Width * 0.55f) + (r.Width * 2.10f) * ease;
+                    float bandHalf = MathF.Max(22f, r.Width * 0.28f);
+                    float fadeEnv = MathF.Sin(_startSheenT * MathF.PI);
+
+                    GradientStop[] sheenStops =
+                    [
+                        new GradientStop(0.00f, new Color4(1f, 1f, 1f, 0f)),
+                        new GradientStop(0.50f, new Color4(1f, 1f, 1f, 0.34f * fadeEnv)),
+                        new GradientStop(1.00f, new Color4(1f, 1f, 1f, 0f))
+                    ];
+                    using var sCol = dc.CreateGradientStopCollection(sheenStops);
+                    using var sBrush = dc.CreateLinearGradientBrush(
+                        new LinearGradientBrushProperties(
+                            new Vector2(sweepCenterX - bandHalf, r.Y),
+                            new Vector2(sweepCenterX + bandHalf, r.Bottom)),
+                        sCol);
+                    dc.FillRectangle(new Vortice.RawRectF(r.X, r.Y, r.Right, r.Bottom), sBrush);
+                }
             }
             finally
             {
                 dc.PopLayer();
             }
 
-            // Delicate specular glass rim on top of custom image/GIF
-            using var rim = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, hovered ? 0.30f : 0.16f) : new Color4(1f, 1f, 1f, hovered ? 0.65f : 0.42f));
-            var inset = new RectangleF(r.X + 0.45f, r.Y + 0.45f, r.Width - 0.9f, r.Height - 0.9f);
-            dc.DrawRoundedRectangle(new RoundedRectangle(inset, radius, radius), rim, 0.8f);
+            // Luminous animated specular glass rim on top of custom image/GIF
+            float rimAlpha = dark ? (0.16f + 0.30f * hov) : (0.42f + 0.32f * hov);
+            using var rim = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, rimAlpha));
+            var inset = new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1.0f, r.Height - 1.0f);
+            dc.DrawRoundedRectangle(new RoundedRectangle(inset, radius, radius), rim, 0.85f + 0.35f * hov);
         }
         else
         {
-            float glyphSize = MathF.Min(r.Width, r.Height) * 0.42f;
-            float gap = 2.6f;
+            // Smooth 144Hz scale + 4-pane outward bloom + accent color glide for default Windows glyph
+            float glyphSize = MathF.Min(r.Width, r.Height) * (0.42f + 0.05f * hov);
+            float gap = 2.6f + 0.9f * hov;
             float pane = (glyphSize - gap) * 0.5f;
             float gx = r.X + (r.Width - glyphSize) * 0.5f;
             float gy = r.Y + (r.Height - glyphSize) * 0.5f;
 
-            Color4 topPane = hovered ? accent : primary;
-            Color4 botPane = hovered ? accent : new Color4(primary.R, primary.G, primary.B, primary.A * 0.80f);
+            Color4 topPane = LerpColor(primary, accent, hov);
+            Color4 botBase = new(primary.R, primary.G, primary.B, primary.A * 0.80f);
+            Color4 botPane = LerpColor(botBase, accent, hov);
 
             using var bTop = dc.CreateSolidColorBrush(topPane);
             using var bBot = dc.CreateSolidColorBrush(botPane);
-            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(gx, gy, pane, pane), 2.2f, 2.2f), bTop);
-            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(gx + pane + gap, gy, pane, pane), 2.2f, 2.2f), bTop);
-            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(gx, gy + pane + gap, pane, pane), 2.2f, 2.2f), bBot);
-            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(gx + pane + gap, gy + pane + gap, pane, pane), 2.2f, 2.2f), bBot);
+            float pr = 2.2f + 0.5f * hov;
+            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(gx, gy, pane, pane), pr, pr), bTop);
+            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(gx + pane + gap, gy, pane, pane), pr, pr), bTop);
+            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(gx, gy + pane + gap, pane, pane), pr, pr), bBot);
+            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(gx + pane + gap, gy + pane + gap, pane, pane), pr, pr), bBot);
         }
 
         // Sleek vertical resize indicator right on the right border when hovering/dragging to resize width
@@ -3075,6 +3123,18 @@ internal sealed class GlassBarWindow : IDisposable
             if (MathF.Abs(d) > eps) { current += d * alpha; return true; }
             current = target;
             return false;
+        }
+
+        bool startNowHov = _hoveredZoneId == "start" && !_hoverStartResizeEdge;
+        if (startNowHov && !_wasStartHovered)
+            _startSheenT = 0.001f;
+        _wasStartHovered = startNowHov;
+
+        widgetMicroMoving |= StepSmooth(ref _startHoverAnim, startNowHov ? 1f : 0f, 1f - MathF.Exp(-16f * dt));
+        if (_startSheenT < 1f)
+        {
+            _startSheenT = MathF.Min(1f, _startSheenT + dt / 0.46f);
+            widgetMicroMoving = true;
         }
 
         widgetMicroMoving |= StepSmooth(ref _bgAppsFlipAnim, _bgAppsOpen ? 1f : 0f, microAlpha);
