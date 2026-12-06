@@ -2730,17 +2730,25 @@ internal sealed class GlassBarWindow : IDisposable
     {
         if (_isDragging) return;
 
-        if (!HostWin32.GetCursorPos(out var pt))
+        if (!HostWin32.GetCursorPos(out var screenPt))
             return;
 
+        // Strictly stay inside this monitor's physical bounds so a top monitor's bottom shadow padding
+        // can NEVER intercept clicks at the top edge of the monitor positioned below it!
+        bool insideOwnMonitor =
+            screenPt.X >= _monitor.Bounds.Left && screenPt.X < _monitor.Bounds.Right &&
+            screenPt.Y >= _monitor.Bounds.Top && screenPt.Y < _monitor.Bounds.Bottom;
+
+        var pt = screenPt;
         HostWin32.ScreenToClient(Hwnd, ref pt);
         float xDip = pt.X / _dpiScale;
         float yDip = pt.Y / _dpiScale;
 
-        bool overDock = _dockCapsule.ContainsDip(xDip, yDip);
+        bool overDock = insideOwnMonitor && _dockCapsule.ContainsDip(xDip, yDip);
         bool overEmptyBottomStrip =
+            insideOwnMonitor &&
             xDip >= 0f && xDip <= _barWidthDip &&
-            yDip >= _dockCapsule.Y && yDip <= _barHeightDip;
+            yDip >= _dockCapsule.Y && yDip <= _dockCapsule.Y + _dockCapsule.HeightDip;
         bool interactive = overDock || overEmptyBottomStrip;
 
         if (interactive && _isClickThrough)
@@ -3127,8 +3135,14 @@ internal sealed class GlassBarWindow : IDisposable
         if (zone is null)
         {
             // Click on the empty bottom wallpaper strip left or right of the floating dock -> macOS Reveal Desktop toggle!
-            if (!_dockCapsule.ContainsDip(xDip, yDip) && yDip >= _dockCapsule.Y && yDip <= _barHeightDip)
+            // Guard strictly against this monitor's bounds & dock height so a top monitor never captures clicks on the monitor below!
+            int screenY = _winScreenY + clientY;
+            if (screenY < _monitor.Bounds.Bottom &&
+                !_dockCapsule.ContainsDip(xDip, yDip) &&
+                yDip >= _dockCapsule.Y && yDip <= _dockCapsule.Y + _dockCapsule.HeightDip)
+            {
                 _onToggleRevealDesktop(this);
+            }
             return;
         }
 
