@@ -376,11 +376,28 @@ internal sealed class GlassBarWindow : IDisposable
 
         LayoutAndRender(animateDock: false);
 
-        if (_settings.EnableAnimations)
-            _dockCapsule.PlayEntranceAnimation();
-
         EnsureTopmost();
         HostWin32.SetTimer(Hwnd, HitTestTimerId, 16, 0);
+    }
+
+    private void PlayUnifiedDockEntrance()
+    {
+        if (_disposed || !_settings.EnableAnimations) return;
+        float liftPx = 16f * _dpiScale;
+        _rootVisual.Offset = new Vector3(0f, liftPx, 0f);
+        _rootVisual.Opacity = 0f;
+
+        var offsetY = _compositor.CreateSpringScalarAnimation();
+        offsetY.FinalValue = 0f;
+        offsetY.DampingRatio = 0.82f;
+        offsetY.Period = TimeSpan.FromMilliseconds(56);
+        _rootVisual.StartAnimation("Offset.Y", offsetY);
+
+        var ease = _compositor.CreateCubicBezierEasingFunction(new Vector2(0.16f, 1f), new Vector2(0.30f, 1f));
+        var fade = _compositor.CreateScalarKeyFrameAnimation();
+        fade.InsertKeyFrame(1f, 1f, ease);
+        fade.Duration = TimeSpan.FromMilliseconds(200);
+        _rootVisual.StartAnimation(nameof(Visual.Opacity), fade);
     }
 
     private (IDWriteTextFormat b11, IDWriteTextFormat b13, IDWriteTextFormat b15, IDWriteTextFormat b16, IDWriteTextFormat r10, IDWriteTextFormat m9)
@@ -546,6 +563,7 @@ internal sealed class GlassBarWindow : IDisposable
 
         if (!_hasInitialDockLayout || !_settings.EnableAnimations)
         {
+            bool isFirstLayout = !_hasInitialDockLayout;
             _animatedSlots.Clear();
             foreach (var app in dockApps)
             {
@@ -561,6 +579,8 @@ internal sealed class GlassBarWindow : IDisposable
             }
             _hasInitialDockLayout = true;
             LayoutAndRender(animateDock: false, isLiveFrame: false);
+            if (isFirstLayout)
+                PlayUnifiedDockEntrance();
             return;
         }
 
@@ -990,7 +1010,8 @@ internal sealed class GlassBarWindow : IDisposable
         if (!isLiveFrame)
             InvalidateWidgetClusterCache();
 
-        _dockCapsule.SetBounds(dockX, dockY, totalDockW, dockH, radius, _dpiScale, animatePosition: animateDock && !isLiveFrame, isLiveLayoutFrame: isLiveFrame);
+        // Always keep _dockCapsule.RootVisual.Offset.X strictly locked to _iconOverlayVisual.Offset.X (never animate Offset.X independently)
+        _dockCapsule.SetBounds(dockX, dockY, totalDockW, dockH, radius, _dpiScale, animatePosition: false, isLiveLayoutFrame: isLiveFrame);
         RedrawDock(isLiveFrame);
         RedrawMagnifiedIconsOverlay();
     }

@@ -198,14 +198,14 @@ public sealed class LiquidGlassCapsule : IDisposable
     {
         float wPx = _widthDip * _dpiScale;
         float hPx = _heightDip * _dpiScale;
-        float xPx = MathF.Round(X * _dpiScale);
         float yPx = MathF.Round(Y * _dpiScale);
         float liftPx = 15f * _dpiScale;
 
         // Anchor scale toward the bottom dock edge so popups emerge organically from the Dock!
+        // Animate ONLY Offset.Y (never Offset.X) so horizontal layout updates can never be desynced.
         RootVisual.CenterPoint = new Vector3(wPx * 0.5f, hPx * 0.86f, 0f);
         RootVisual.Scale = new Vector3(0.945f, 0.945f, 1f);
-        RootVisual.Offset = new Vector3(xPx, yPx + liftPx, 0f);
+        RootVisual.Offset = new Vector3(RootVisual.Offset.X, yPx + liftPx, 0f);
         RootVisual.Opacity = 0f;
 
         var scaleSpring = _compositor.CreateSpringVector3Animation();
@@ -214,11 +214,11 @@ public sealed class LiquidGlassCapsule : IDisposable
         scaleSpring.Period = TimeSpan.FromMilliseconds(54);
         RootVisual.StartAnimation(nameof(Visual.Scale), scaleSpring);
 
-        var offsetSpring = _compositor.CreateSpringVector3Animation();
-        offsetSpring.FinalValue = new Vector3(xPx, yPx, 0f);
-        offsetSpring.DampingRatio = 0.82f;
-        offsetSpring.Period = TimeSpan.FromMilliseconds(56);
-        RootVisual.StartAnimation(nameof(Visual.Offset), offsetSpring);
+        var offsetYSpring = _compositor.CreateSpringScalarAnimation();
+        offsetYSpring.FinalValue = yPx;
+        offsetYSpring.DampingRatio = 0.82f;
+        offsetYSpring.Period = TimeSpan.FromMilliseconds(56);
+        RootVisual.StartAnimation("Offset.Y", offsetYSpring);
 
         var ease = _compositor.CreateCubicBezierEasingFunction(new Vector2(0.16f, 1f), new Vector2(0.30f, 1f));
         var fade = _compositor.CreateScalarKeyFrameAnimation();
