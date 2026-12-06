@@ -50,6 +50,7 @@ internal static class Program
     private static GlassAudioWindow? _audioWindow;
     private static GlassBrightnessWindow? _brightnessWindow;
     private static GlassNetworkWindow? _networkWindow;
+    private static GlassControlCenterWindow? _controlCenter;
     private static GlassBackgroundAppsWindow? _bgAppsWindow;
     private static GlassCalendarWindow? _clockCalendarWindow;
     private static GlassWindowPickerWindow? _windowPicker;
@@ -303,7 +304,8 @@ internal static class Program
             _winKeyInterceptor.IsEnabled = Settings.UseGlassStartMenu;
 
         _settingsWindow?.UpdateTheme(_activeTheme, _sharedGlassBrush);
-        _startMenu?.RefreshThemeLive();
+        _controlCenter?.UpdateTheme(_activeTheme, _sharedGlassBrush);
+        _startMenu?.UpdateTheme(_activeTheme, _sharedGlassBrush);
         oldBrush?.Dispose();
     }
 
@@ -469,7 +471,11 @@ internal static class Program
                     _audioProvider?.ToggleMute();
                     PushWidgetSnapshots();
                 },
-                onBrightnessScroll: (hMon, delta) => _brightnessProvider?.AdjustBrightness(hMon, delta),
+                onBrightnessScroll: (hMon, delta) =>
+                {
+                    _brightnessProvider?.AdjustBrightness(hMon, delta);
+                    PushWidgetSnapshots();
+                },
                 onToggleRevealDesktop: bar =>
                 {
                     CloseActivePopup();
@@ -491,6 +497,8 @@ internal static class Program
                     WindowTracker.ActivateOrToggleMinimize(hwnd);
             };
             bar.OnShowStartContextMenu = ShowStartButtonContextMenu;
+            bar.OnShowControlCenter = (b, ax, ay) => ShowControlCenter(b, ax, ay, ControlCenterView.Main);
+            bar.OnShowNotifications = ShellActions.OpenNotificationCenter;
             bar.OnStartButtonWidthChanged = (newWidthDip, committed) =>
             {
                 Settings.StartButtonWidth = newWidthDip;
@@ -965,6 +973,12 @@ internal static class Program
             _networkWindow = null;
             nw.Dispose();
         }
+        if (_controlCenter is not null)
+        {
+            var cc = _controlCenter;
+            _controlCenter = null;
+            cc.Dispose();
+        }
         if (_bgAppsWindow is not null)
         {
             var bg = _bgAppsWindow;
@@ -1057,26 +1071,31 @@ internal static class Program
         var (_, dockTopY, _) = sourceBar.DockAnchorGeometry();
         _startMenu = new GlassStartMenuWindow(
             WindowClassName, sourceBar.Monitor, anchorX, dockTopY,
-            _compositor, _d2d, _activeTheme, Settings,
+            _compositor, _d2d, _sharedGlassBrush, _activeTheme, Settings,
             _pinnedStore, _startFavoritesStore, _pinnedIcons,
             networkStatus: netStatus,
             audioStatus: audStatus,
             brightnessStatus: briStatus,
             onOpenSettings: () => OpenSettingsWindow(sourceBar),
+            onOpenControls: () =>
+            {
+                var (cx, cy) = sourceBar.VolumeButtonScreenAnchor();
+                ShowControlCenter(sourceBar, cx, cy, ControlCenterView.Main);
+            },
             onOpenNetwork: () =>
             {
                 var (nx, ny) = sourceBar.NetworkButtonScreenAnchor();
-                ShowNetworkFlyout(sourceBar, nx, ny, false);
+                ShowControlCenter(sourceBar, nx, ny, ControlCenterView.Wifi);
             },
             onOpenBrightness: () =>
             {
                 var (bx, by) = sourceBar.BrightnessButtonScreenAnchor();
-                ShowBrightnessFlyout(sourceBar, bx, by, false);
+                ShowControlCenter(sourceBar, bx, by, ControlCenterView.Display);
             },
             onOpenAudio: () =>
             {
                 var (vx, vy) = sourceBar.VolumeButtonScreenAnchor();
-                ShowAudioFlyout(sourceBar, vx, vy, false);
+                ShowControlCenter(sourceBar, vx, vy, ControlCenterView.Sound);
             },
             onShowItemContextMenu: (app, setting, sx, sy) => ShowStartMenuItemContextMenu(sourceBar, app, setting, sx, sy),
             onClosed: () => _startMenu = null);
@@ -1456,12 +1475,13 @@ internal static class Program
             items, onClosed: () => _activePopup = null);
     }
 
-    private static void ShowAudioFlyout(GlassBarWindow sourceBar, int anchorX, int anchorY, bool openMixer)
+    private static void ShowControlCenter(GlassBarWindow sourceBar, int anchorX, int anchorY, ControlCenterView initialView)
     {
-        if (_compositor is null || _d2d is null || _sharedGlassBrush is null || _audioProvider is null || _pinnedIcons is null)
+        if (_compositor is null || _d2d is null || _sharedGlassBrush is null ||
+            _audioProvider is null || _brightnessProvider is null || _networkProvider is null || _pinnedIcons is null)
             return;
 
-        if (_audioWindow is not null && !openMixer)
+        if (_controlCenter is not null && _controlCenter.CurrentView == initialView)
         {
             CloseActivePopup();
             return;
@@ -1469,14 +1489,25 @@ internal static class Program
 
         CloseActivePopup();
 
-        _audioWindow = new GlassAudioWindow(
-            WindowClassName, sourceBar.Monitor, anchorX, anchorY,
+        var allMonitors = WindowsByHwnd.Values
+            .Select(b => b.Monitor)
+            .OrderByDescending(m => m.IsPrimary)
+            .ThenBy(m => m.Bounds.Left)
+            .ToList();
+
+        _controlCenter = new GlassControlCenterWindow(
+            WindowClassName, sourceBar.Monitor, allMonitors, anchorX, anchorY,
             _compositor, _d2d, _sharedGlassBrush, _activeTheme,
-            _audioProvider, _pinnedIcons,
-            onVolumeChanged: PushWidgetSnapshots,
-            onClosed: () => _audioWindow = null,
-            initialView: openMixer ? AudioPopupView.AppMixer : AudioPopupView.Compact);
+            _audioProvider, _brightnessProvider, _networkProvider, _mediaProvider, _pinnedIcons,
+            onVolumeOrBrightnessChanged: PushWidgetSnapshots,
+            onToggleDarkMode: ToggleTheme,
+            onOpenGlassBarSettings: () => OpenSettingsWindow(sourceBar),
+            onClosed: () => _controlCenter = null,
+            initialView: initialView);
     }
+
+    private static void ShowAudioFlyout(GlassBarWindow sourceBar, int anchorX, int anchorY, bool openMixer) =>
+        ShowControlCenter(sourceBar, anchorX, anchorY, ControlCenterView.Sound);
 
     private static void ShowCalendarFlyout(GlassBarWindow sourceBar, int anchorX, int anchorY)
     {
@@ -1519,53 +1550,11 @@ internal static class Program
             onClosed: () => _clockCalendarWindow = null);
     }
 
-    private static void ShowBrightnessFlyout(GlassBarWindow sourceBar, int anchorX, int anchorY, bool openAllMonitors)
-    {
-        if (_compositor is null || _d2d is null || _sharedGlassBrush is null || _brightnessProvider is null)
-            return;
+    private static void ShowBrightnessFlyout(GlassBarWindow sourceBar, int anchorX, int anchorY, bool openAllMonitors) =>
+        ShowControlCenter(sourceBar, anchorX, anchorY, ControlCenterView.Display);
 
-        if (_brightnessWindow is not null && !openAllMonitors)
-        {
-            CloseActivePopup();
-            return;
-        }
-
-        CloseActivePopup();
-
-        var allMonitors = WindowsByHwnd.Values
-            .Select(b => b.Monitor)
-            .OrderByDescending(m => m.IsPrimary)
-            .ThenBy(m => m.Bounds.Left)
-            .ToList();
-
-        _brightnessWindow = new GlassBrightnessWindow(
-            WindowClassName, sourceBar.Monitor, allMonitors, anchorX, anchorY,
-            _compositor, _d2d, _sharedGlassBrush, _activeTheme,
-            _brightnessProvider,
-            onClosed: () => _brightnessWindow = null,
-            initialView: openAllMonitors ? BrightnessPopupView.AllMonitorsMixer : BrightnessPopupView.Compact);
-    }
-
-    private static void ShowNetworkFlyout(GlassBarWindow sourceBar, int anchorX, int anchorY, bool openDetails)
-    {
-        if (_compositor is null || _d2d is null || _sharedGlassBrush is null || _networkProvider is null)
-            return;
-
-        if (_networkWindow is not null && !openDetails)
-        {
-            CloseActivePopup();
-            return;
-        }
-
-        CloseActivePopup();
-
-        _networkWindow = new GlassNetworkWindow(
-            WindowClassName, sourceBar.Monitor, anchorX, anchorY,
-            _compositor, _d2d, _sharedGlassBrush, _activeTheme,
-            _networkProvider,
-            onClosed: () => _networkWindow = null,
-            initialView: openDetails ? NetworkPopupView.Details : NetworkPopupView.Compact);
-    }
+    private static void ShowNetworkFlyout(GlassBarWindow sourceBar, int anchorX, int anchorY, bool openDetails) =>
+        ShowControlCenter(sourceBar, anchorX, anchorY, ControlCenterView.Wifi);
 
     private static IReadOnlyList<BackgroundAppItem> ScanCurrentBackgroundApps()
     {
@@ -2004,10 +1993,14 @@ internal static class Program
                     ?? new WeatherSnapshot(false, 0, WeatherCondition.PartlyCloudy, string.Empty, string.Empty);
 
         foreach (var bar in WindowsByHwnd.Values)
-            bar.UpdateWidgets(media, calendar, audio, network, weather);
+        {
+            int bri = _brightnessProvider?.GetBrightness(bar.Monitor.Handle) ?? -1;
+            bar.UpdateWidgets(media, calendar, audio, network, weather, bri);
+        }
 
         _activePopup?.UpdateAudioSnapshot(audio);
         _audioWindow?.UpdateAudioSnapshot(audio);
+        _controlCenter?.UpdateAudioSnapshot(audio);
         _networkWindow?.RefreshIfNeeded();
         _agendaWindow?.UpdateSnapshot(calendar);
         _clockCalendarWindow?.UpdateSnapshot(calendar);
@@ -2144,6 +2137,9 @@ internal static class Program
 
         if (_networkWindow is not null && hwnd == _networkWindow.Hwnd)
             return _networkWindow.HandleMessage(msg, wParam, lParam);
+
+        if (_controlCenter is not null && hwnd == _controlCenter.Hwnd)
+            return _controlCenter.HandleMessage(msg, wParam, lParam);
 
         if (_bgAppsWindow is not null && hwnd == _bgAppsWindow.Hwnd)
             return _bgAppsWindow.HandleMessage(msg, wParam, lParam);

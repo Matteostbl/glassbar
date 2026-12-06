@@ -324,17 +324,17 @@ public sealed class LiquidGlassCapsule : IDisposable
     {
         if (UseFrostedStyle)
         {
-            // Neutral smoked Frosted Glass scrim: stays crystal-clear & translucent over dark desktops
-            // while guaranteeing crisp white-text legibility even over pure #FFFFFF white web pages!
+            // Harmonized Orchard / Windows 11 smoked satin acrylic surface shared across all GlassBar menus:
+            // deep rich velvety charcoal in Dark mode and warm satin alabaster in Light mode for crisp legibility.
             GradientStop[] frostStops =
             [
-                new GradientStop(0.00f, _theme.IsDark ? new Color4(0.07f, 0.08f, 0.11f, 0.56f) : new Color4(1f, 1f, 1f, 0.56f)),
-                new GradientStop(0.45f, _theme.IsDark ? new Color4(0.05f, 0.06f, 0.09f, 0.46f) : new Color4(0.97f, 0.98f, 1f, 0.46f)),
-                new GradientStop(1.00f, _theme.IsDark ? new Color4(0.06f, 0.07f, 0.10f, 0.52f) : new Color4(0.98f, 0.99f, 1f, 0.52f))
+                new GradientStop(0.00f, _theme.IsDark ? new Color4(0.088f, 0.094f, 0.118f, 0.84f) : new Color4(0.960f, 0.957f, 0.946f, 0.91f)),
+                new GradientStop(0.50f, _theme.IsDark ? new Color4(0.072f, 0.078f, 0.100f, 0.82f) : new Color4(0.948f, 0.945f, 0.934f, 0.89f)),
+                new GradientStop(1.00f, _theme.IsDark ? new Color4(0.064f, 0.070f, 0.090f, 0.86f) : new Color4(0.938f, 0.935f, 0.922f, 0.92f))
             ];
             using var fCol = dc.CreateGradientStopCollection(frostStops);
             using var fBrush = dc.CreateLinearGradientBrush(
-                new LinearGradientBrushProperties(new Vector2(0, 0), new Vector2(w * 0.3f, h)), fCol);
+                new LinearGradientBrushProperties(new Vector2(0, 0), new Vector2(w * 0.25f, h)), fCol);
             dc.FillRoundedRectangle(new RoundedRectangle(new Rect(0.5f, 0.5f, w - 1f, h - 1f), r, r), fBrush);
             return;
         }
@@ -362,13 +362,12 @@ public sealed class LiquidGlassCapsule : IDisposable
     {
         if (UseFrostedStyle)
         {
-            // Crisp luminous frosted edge matching the Frosted Concept reference (Image 1)
+            // Refined understated hairline border matching the harmonized Orchard / Windows 11 menus
             GradientStop[] frostRim =
             [
-                new GradientStop(0.00f, new Color4(1f, 1f, 1f, _theme.IsDark ? 0.46f : 0.72f)),
-                new GradientStop(0.35f, new Color4(1f, 1f, 1f, _theme.IsDark ? 0.22f : 0.42f)),
-                new GradientStop(0.75f, new Color4(1f, 1f, 1f, _theme.IsDark ? 0.18f : 0.34f)),
-                new GradientStop(1.00f, new Color4(1f, 1f, 1f, _theme.IsDark ? 0.34f : 0.58f))
+                new GradientStop(0.00f, _theme.IsDark ? new Color4(1f, 1f, 1f, 0.17f) : new Color4(0f, 0f, 0f, 0.10f)),
+                new GradientStop(0.40f, _theme.IsDark ? new Color4(1f, 1f, 1f, 0.10f) : new Color4(0f, 0f, 0f, 0.08f)),
+                new GradientStop(1.00f, _theme.IsDark ? new Color4(1f, 1f, 1f, 0.08f) : new Color4(0f, 0f, 0f, 0.11f))
             ];
             float fInset = 0.6f;
             using var frCol = dc.CreateGradientStopCollection(frostRim);

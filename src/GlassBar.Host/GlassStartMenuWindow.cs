@@ -10,51 +10,49 @@ using GlassBar.Shell;
 using Vortice.Direct2D1;
 using Vortice.DirectWrite;
 using Vortice.Mathematics;
-using Windows.Graphics.DirectX;
 using Windows.UI.Composition;
 using Windows.UI.Composition.Desktop;
-using WinSize = Windows.Foundation.Size;
 
 namespace GlassBar.Host;
 
 /// <summary>
-/// Compact opaque matte Start Menu modeled on the Lucent design language:
-/// - Compact 468x448 matte card with independent Dark &amp; Light themes configurable in GlassBar Settings (zero translucent glass)
-/// - Full-width search pill with live Spotlight filtering (apps + 60+ Windows Settings) and 144Hz gliding caret
-/// - 6-column Pinned / All Apps grid with GPU-cached high-res icons and right-click context menu
-/// - Clean 2x3 quick-options grid (Wi-Fi, Luminosité, Bluetooth, Son, Paramètres Windows, Réglages GlassBar) without toggle clutter
-/// - Tinted bottom profile &amp; action bar (user profile, settings sliders, all-apps grid toggle, inline power menu)
+/// Harmonized Windows 11-inspired Start Menu featuring:
+/// - Unified smoked-acrylic / satin-alabaster surface matching Control Center &amp; all GlassBar popups
+/// - Top Spotlight search bar with live app + 60+ Windows Settings search and 144Hz gliding caret
+/// - Windows 11 25H2-style App Category Folder Cards (3 direct-launch icons + 2x2 mini-cluster to expand each group)
+/// - Clean harmonized Settings &amp; Quick Controls strip below the app groups
+/// - Bottom profile &amp; action bar (user avatar, settings, all-apps toggle, inline power popover)
 /// </summary>
 internal sealed class GlassStartMenuWindow : IDisposable
 {
     private const float PadDip = 26f;
-    private const float CardW = 556f;
-    private const float CardH = 520f;
+    private const float CardW = 584f;
+    private const float CardH = 564f;
     private const float OuterRadius = 20f;
 
-    private const float SearchX = 16f;
-    private const float SearchY = 16f;
-    private const float SearchW = CardW - 32f;
+    private const float SearchX = 18f;
+    private const float SearchY = 18f;
+    private const float SearchW = CardW - 36f;
     private const float SearchH = 40f;
     private const float SearchRadius = 13f;
 
-    private const float SectionHeaderY = 68f;
-    private const float AppsGridTop = 94f;
-    private const float HomeAppsGridBottom = 256f;
-    private const float DividerY = 266f;
-    private const float QuickGridTop = 278f;
+    private const float HeaderY = 70f;
+    private const float GroupsTop = 98f;
+    private const float SettingsHeaderY = 404f;
+    private const float SettingsRowY = 428f;
     private const float FooterH = 54f;
-    private const float FooterY = CardH - FooterH; // 466
-    private const float FullAppsBottom = FooterY - 10f; // 456
+    private const float FooterY = CardH - FooterH; // 510
+    private const float FullAppsBottom = FooterY - 10f; // 500
 
-    private const int Cols = 6;
-    private const float GridPadX = 16f;
-    private const float CellW = (CardW - GridPadX * 2f) / Cols; // 87.33
-    private const float CellH = 80f;
+    private const int AllAppsCols = 6;
+    private const float GridPadX = 18f;
+    private const float AllAppsCellW = (CardW - GridPadX * 2f) / AllAppsCols;
+    private const float AllAppsCellH = 76f;
 
     private readonly Compositor _compositor;
     private readonly Direct2DContext _d2d;
     private readonly GlassBarSettings _settings;
+    private GlassTheme _theme;
     private readonly float _dpiScale;
 
     private readonly PinnedAppsStore _pinnedStore;
@@ -64,6 +62,7 @@ internal sealed class GlassStartMenuWindow : IDisposable
     private readonly string _audioStatus;
     private readonly string _brightnessStatus;
     private readonly Action _onOpenSettings;
+    private readonly Action _onOpenControls;
     private readonly Action _onOpenNetwork;
     private readonly Action _onOpenBrightness;
     private readonly Action _onOpenAudio;
@@ -72,23 +71,22 @@ internal sealed class GlassStartMenuWindow : IDisposable
 
     private readonly DesktopWindowTarget _target;
     private readonly ContainerVisual _rootVisual;
-    private readonly SpriteVisual _shadowVisual;
-    private readonly DropShadow _dropShadow;
-    private readonly SpriteVisual _cardVisual;
-    private readonly CompositionDrawingSurface _surface;
-    private readonly CompositionSurfaceBrush _surfaceBrush;
+    private readonly LiquidGlassCapsule _card;
 
     private sealed record DisplayedEntry(StartMenuAppItem? App, WindowsSettingSearchItem? Setting)
     {
         public string DisplayName => App?.Name ?? Setting!.Title;
-        public string? Subtitle => Setting?.Category;
         public bool IsSetting => Setting is not null;
     }
 
+    private sealed record AppCategoryGroup(string Name, List<StartMenuAppItem> Apps);
+
     private readonly IReadOnlyList<StartMenuAppItem> _allApps;
+    private List<AppCategoryGroup> _categoryGroups = [];
     private List<DisplayedEntry> _displayedItems = [];
 
     private bool _showAllApps;
+    private AppCategoryGroup? _expandedGroup;
     private bool _powerMenuOpen;
     private string _searchQuery = string.Empty;
     private float _scrollOffset;
@@ -102,30 +100,24 @@ internal sealed class GlassStartMenuWindow : IDisposable
     private long _lastAnimTicks;
 
     private float _contentTransitionElapsed;
-    private bool _isSoftTransition;
     private float _scrollBarAlpha = 0.35f;
     private bool _caretVisible = true;
     private float _caretAlpha = 0.92f;
     private float _caretOffsetDip;
     private float _targetCaretOffsetDip;
-    private readonly Dictionary<int, float> _tileHover = [];
     private readonly Dictionary<string, float> _btnHover = new(StringComparer.Ordinal);
-    private int _pressedAppIndex = -1;
-    private string? _pressedBtnId;
-    private float _pressSquish;
-
     private string? _hoveredId;
-    private int _hoveredAppIndex = -1;
+    private string? _pressedId;
+    private float _pressSquish;
     private bool _trackingLeave;
     private bool _disposed;
 
-    private readonly List<(RectangleF Rect, int Index)> _appHits = [];
-    private readonly List<(string Id, RectangleF Rect, Action OnClick)> _btnHits = [];
+    private readonly List<(string Id, RectangleF Rect, Action OnClick, StartMenuAppItem? App, WindowsSettingSearchItem? Setting)> _hits = [];
 
     private readonly IDWriteTextFormat _searchFont;
     private readonly IDWriteTextFormat _sectionFont;
+    private readonly IDWriteTextFormat _groupLabelFont;
     private readonly IDWriteTextFormat _itemNameFont;
-    private readonly IDWriteTextFormat _itemSubFont;
     private readonly IDWriteTextFormat _optionTitleFont;
     private readonly IDWriteTextFormat _optionSubFont;
     private readonly IDWriteTextFormat _footerUserFont;
@@ -134,7 +126,7 @@ internal sealed class GlassStartMenuWindow : IDisposable
     public nint Hwnd { get; }
     public bool SuppressAutoClose { get; set; }
 
-    private bool IsDark => string.Equals(_settings.StartMenuTheme, "dark", StringComparison.OrdinalIgnoreCase);
+    private bool IsDark => _theme.IsDark;
 
     public GlassStartMenuWindow(
         string windowClassName,
@@ -143,6 +135,7 @@ internal sealed class GlassStartMenuWindow : IDisposable
         int dockTopY,
         Compositor compositor,
         Direct2DContext d2d,
+        CompositionBrush glassBrush,
         GlassTheme theme,
         GlassBarSettings settings,
         PinnedAppsStore pinnedStore,
@@ -152,6 +145,7 @@ internal sealed class GlassStartMenuWindow : IDisposable
         string audioStatus,
         string brightnessStatus,
         Action onOpenSettings,
+        Action onOpenControls,
         Action onOpenNetwork,
         Action onOpenBrightness,
         Action onOpenAudio,
@@ -160,6 +154,7 @@ internal sealed class GlassStartMenuWindow : IDisposable
     {
         _compositor = compositor;
         _d2d = d2d;
+        _theme = theme;
         _settings = settings;
         _dpiScale = monitor.ScaleFactor;
         _pinnedStore = pinnedStore;
@@ -169,6 +164,7 @@ internal sealed class GlassStartMenuWindow : IDisposable
         _audioStatus = audioStatus;
         _brightnessStatus = brightnessStatus;
         _onOpenSettings = onOpenSettings;
+        _onOpenControls = onOpenControls;
         _onOpenNetwork = onOpenNetwork;
         _onOpenBrightness = onOpenBrightness;
         _onOpenAudio = onOpenAudio;
@@ -176,25 +172,23 @@ internal sealed class GlassStartMenuWindow : IDisposable
         _onClosed = onClosed;
 
         _allApps = StartMenuAppsScanner.GetInstalledApps();
-        SeedFavoritesIfNeeded();
+        BuildCategoryGroups();
         RebuildDisplayedApps();
 
         string font = theme.Typography.FontFamily;
-        var dw = _d2d;
-        _searchFont = MakeFmt(dw, font, FontWeight.Normal, 14.2f);
-        _sectionFont = MakeFmt(dw, font, FontWeight.SemiBold, 13.0f);
-        _itemNameFont = MakeFmt(dw, font, FontWeight.Normal, 11.3f);
-        _itemSubFont = MakeFmt(dw, font, FontWeight.Normal, 10.2f);
-        _optionTitleFont = MakeFmt(dw, font, FontWeight.Medium, 12.6f);
-        _optionSubFont = MakeFmt(dw, font, FontWeight.Normal, 10.8f);
-        _footerUserFont = MakeFmt(dw, font, FontWeight.Medium, 13.0f);
-        _badgeFont = MakeFmt(dw, font, FontWeight.SemiBold, 11.2f);
+        _searchFont = MakeFmt(_d2d, font, FontWeight.Normal, 13.8f);
+        _sectionFont = MakeFmt(_d2d, font, FontWeight.SemiBold, 12.8f);
+        _groupLabelFont = MakeFmt(_d2d, font, FontWeight.Medium, 11.4f);
+        _itemNameFont = MakeFmt(_d2d, font, FontWeight.Normal, 10.8f);
+        _optionTitleFont = MakeFmt(_d2d, font, FontWeight.Medium, 11.6f);
+        _optionSubFont = MakeFmt(_d2d, font, FontWeight.Normal, 10.0f);
+        _footerUserFont = MakeFmt(_d2d, font, FontWeight.Medium, 12.4f);
+        _badgeFont = MakeFmt(_d2d, font, FontWeight.SemiBold, 11.0f);
 
         int winW = (int)MathF.Ceiling((CardW + PadDip * 2f) * _dpiScale);
         int winH = (int)MathF.Ceiling((CardH + PadDip * 2f) * _dpiScale);
         int padPx = (int)MathF.Round((PadDip - 8f) * _dpiScale);
 
-        // Anchor left edge cleanly above the Start button / left side of the dock (matching reference!)
         int idealX = anchorScreenX - (int)MathF.Round((PadDip + 22f) * _dpiScale);
         int idealY = dockTopY - winH + padPx;
 
@@ -220,46 +214,32 @@ internal sealed class GlassStartMenuWindow : IDisposable
         _rootVisual.Size = new Vector2(winW, winH);
         _target.Root = _rootVisual;
 
-        int cardWPx = (int)MathF.Ceiling(CardW * _dpiScale);
-        int cardHPx = (int)MathF.Ceiling(CardH * _dpiScale);
-        float cardXPx = MathF.Round(PadDip * _dpiScale);
-        float cardYPx = MathF.Round(PadDip * _dpiScale);
-
-        // Soft diffused shadow behind the compact matte card
-        _shadowVisual = _compositor.CreateSpriteVisual();
-        _shadowVisual.Size = new Vector2(cardWPx, cardHPx);
-        _shadowVisual.Offset = new Vector3(cardXPx, cardYPx, 0f);
-        _dropShadow = _compositor.CreateDropShadow();
-        _dropShadow.BlurRadius = 26f * _dpiScale;
-        _dropShadow.Offset = new Vector3(0f, 8f * _dpiScale, 0f);
-        _dropShadow.Color = Windows.UI.Color.FromArgb(95, 0, 0, 0);
-        _shadowVisual.Shadow = _dropShadow;
-
-        // Opaque matte Direct2D card surface (zero translucent HostBackdropBrush)
-        _surface = _d2d.GraphicsDevice.CreateDrawingSurface(
-            new WinSize(cardWPx, cardHPx),
-            DirectXPixelFormat.B8G8R8A8UIntNormalized,
-            DirectXAlphaMode.Premultiplied);
-        _surfaceBrush = _compositor.CreateSurfaceBrush(_surface);
-        _surfaceBrush.Stretch = CompositionStretch.None;
-        _surfaceBrush.HorizontalAlignmentRatio = 0f;
-        _surfaceBrush.VerticalAlignmentRatio = 0f;
-
-        _cardVisual = _compositor.CreateSpriteVisual();
-        _cardVisual.Size = new Vector2(cardWPx, cardHPx);
-        _cardVisual.Offset = new Vector3(cardXPx, cardYPx, 0f);
-        _cardVisual.Brush = _surfaceBrush;
-
-        _rootVisual.Children.InsertAtBottom(_shadowVisual);
-        _rootVisual.Children.InsertAtTop(_cardVisual);
+        // Unified harmonized smoked-acrylic / satin surface matching Control Center & all popups!
+        _card = new LiquidGlassCapsule(_compositor, _d2d, glassBrush, theme)
+        {
+            TintOpacityMultiplier = 0.14f,
+            UseFrostedStyle = true
+        };
+        _card.ApplyTheme(theme);
+        _rootVisual.Children.InsertAtTop(_card.RootVisual);
+        _card.SetBounds(PadDip, PadDip, CardW, CardH, OuterRadius, _dpiScale, animatePosition: false);
 
         _framePacer = new HighResFramePacer(Hwnd, HostWin32.WM_APP_VSYNC_TICK, monitor.RefreshRateHz, $"GlassStartMenu-{monitor.RefreshRateHz}Hz");
         HostWin32.SetTimer(Hwnd, CaretTimerId, 520, 0);
 
-        TriggerContentTransition(soft: false);
+        TriggerContentTransition();
         Redraw();
-        PlayEntranceAnimation(cardXPx, cardYPx, cardWPx, cardHPx);
+        _card.PlayEntranceAnimation();
         HostWin32.SetForegroundWindow(Hwnd);
+    }
+
+    public void UpdateTheme(GlassTheme theme, CompositionBrush glassBrush)
+    {
+        if (_disposed) return;
+        _theme = theme;
+        _card.UpdateGlassBrush(glassBrush);
+        _card.ApplyTheme(theme);
+        Redraw();
     }
 
     public void RefreshThemeLive()
@@ -268,237 +248,87 @@ internal sealed class GlassStartMenuWindow : IDisposable
         Redraw();
     }
 
-    private void PlayEntranceAnimation(float xPx, float yPx, float wPx, float hPx)
+    private static IDWriteTextFormat MakeFmt(Direct2DContext d2d, string font, FontWeight w, float size)
     {
-        var targets = new Visual[] { _shadowVisual, _cardVisual };
-        foreach (var v in targets)
-        {
-            v.CenterPoint = new Vector3(wPx * 0.25f, hPx * 0.92f, 0f);
-            v.Scale = new Vector3(0.94f, 0.94f, 1f);
-            v.Offset = new Vector3(xPx, yPx + 14f * _dpiScale, 0f);
-            v.Opacity = 0f;
-
-            var scaleSpring = _compositor.CreateSpringVector3Animation();
-            scaleSpring.FinalValue = Vector3.One;
-            scaleSpring.DampingRatio = 0.78f;
-            scaleSpring.Period = TimeSpan.FromMilliseconds(52);
-            v.StartAnimation(nameof(Visual.Scale), scaleSpring);
-
-            var offsetSpring = _compositor.CreateSpringVector3Animation();
-            offsetSpring.FinalValue = new Vector3(xPx, yPx, 0f);
-            offsetSpring.DampingRatio = 0.80f;
-            offsetSpring.Period = TimeSpan.FromMilliseconds(54);
-            v.StartAnimation(nameof(Visual.Offset), offsetSpring);
-
-            var fade = _compositor.CreateScalarKeyFrameAnimation();
-            fade.InsertKeyFrame(1f, 1f);
-            fade.Duration = TimeSpan.FromMilliseconds(170);
-            v.StartAnimation(nameof(Visual.Opacity), fade);
-        }
-    }
-
-    private void TriggerContentTransition(bool soft = false)
-    {
-        _contentTransitionElapsed = 0f;
-        _isSoftTransition = soft;
-        EnsureAnimRunning();
-    }
-
-    private void ResetCaretBlink()
-    {
-        _caretVisible = true;
-        _caretAlpha = 0.92f;
-        if (Hwnd != 0 && !_disposed)
-            HostWin32.SetTimer(Hwnd, CaretTimerId, 520, 0);
-    }
-
-    private void EnsureAnimRunning()
-    {
-        if (_disposed || _animActive) return;
-        _lastAnimTicks = Stopwatch.GetTimestamp();
-        _animActive = true;
-        _framePacer.Start();
-    }
-
-    private void StepAnimations()
-    {
-        if (_disposed) return;
-
-        long now = Stopwatch.GetTimestamp();
-        float dt = (float)((now - _lastAnimTicks) / (double)Stopwatch.Frequency);
-        _lastAnimTicks = now;
-        dt = Math.Clamp(dt, 0.001f, 0.05f);
-
-        bool stillMoving = false;
-
-        if (_contentTransitionElapsed < 0.42f)
-        {
-            _contentTransitionElapsed = MathF.Min(0.42f, _contentTransitionElapsed + dt);
-            if (_contentTransitionElapsed < 0.42f)
-                stillMoving = true;
-        }
-
-        // Smooth inertia scroll
-        float scrollDelta = _targetScrollOffset - _scrollOffset;
-        if (MathF.Abs(scrollDelta) > 0.12f)
-        {
-            _scrollOffset += scrollDelta * (1f - MathF.Exp(-16f * dt));
-            _scrollBarAlpha += (1f - _scrollBarAlpha) * (1f - MathF.Exp(-14f * dt));
-            stillMoving = true;
-        }
-        else
-        {
-            _scrollOffset = _targetScrollOffset;
-            float targetSb = 0.35f;
-            if (MathF.Abs(targetSb - _scrollBarAlpha) > 0.01f)
-            {
-                _scrollBarAlpha += (targetSb - _scrollBarAlpha) * (1f - MathF.Exp(-7f * dt));
-                stillMoving = true;
-            }
-            else
-            {
-                _scrollBarAlpha = targetSb;
-            }
-        }
-
-        float hoverFactor = 1f - MathF.Exp(-22f * dt);
-        if (_hoveredAppIndex >= 0 && !_tileHover.ContainsKey(_hoveredAppIndex))
-            _tileHover[_hoveredAppIndex] = 0f;
-
-        if (_tileHover.Count > 0)
-        {
-            List<int>? toRemove = null;
-            foreach (int key in _tileHover.Keys.ToList())
-            {
-                float target = key == _hoveredAppIndex ? 1f : 0f;
-                float val = _tileHover[key];
-                val += (target - val) * hoverFactor;
-                if (MathF.Abs(target - val) > 0.005f)
-                {
-                    _tileHover[key] = val;
-                    stillMoving = true;
-                }
-                else if (target == 0f)
-                {
-                    (toRemove ??= []).Add(key);
-                }
-                else
-                {
-                    _tileHover[key] = 1f;
-                }
-            }
-            if (toRemove is not null)
-            {
-                foreach (int k in toRemove) _tileHover.Remove(k);
-            }
-        }
-
-        if (_hoveredId is not null && !_btnHover.ContainsKey(_hoveredId))
-            _btnHover[_hoveredId] = 0f;
-
-        if (_btnHover.Count > 0)
-        {
-            List<string>? toRemove = null;
-            foreach (string key in _btnHover.Keys.ToList())
-            {
-                float target = key == _hoveredId ? 1f : 0f;
-                float val = _btnHover[key];
-                val += (target - val) * hoverFactor;
-                if (MathF.Abs(target - val) > 0.005f)
-                {
-                    _btnHover[key] = val;
-                    stillMoving = true;
-                }
-                else if (target == 0f)
-                {
-                    (toRemove ??= []).Add(key);
-                }
-                else
-                {
-                    _btnHover[key] = 1f;
-                }
-            }
-            if (toRemove is not null)
-            {
-                foreach (string k in toRemove) _btnHover.Remove(k);
-            }
-        }
-
-        float targetPress = (_pressedAppIndex >= 0 || _pressedBtnId is not null) ? 1f : 0f;
-        if (MathF.Abs(targetPress - _pressSquish) > 0.008f)
-        {
-            _pressSquish += (targetPress - _pressSquish) * (1f - MathF.Exp(-26f * dt));
-            stillMoving = true;
-        }
-        else
-        {
-            _pressSquish = targetPress;
-        }
-
-        float targetCaret = _caretVisible ? 0.92f : 0.14f;
-        if (MathF.Abs(targetCaret - _caretAlpha) > 0.01f)
-        {
-            _caretAlpha += (targetCaret - _caretAlpha) * (1f - MathF.Exp(-14f * dt));
-            stillMoving = true;
-        }
-        else
-        {
-            _caretAlpha = targetCaret;
-        }
-
-        if (MathF.Abs(_targetCaretOffsetDip - _caretOffsetDip) > 0.12f)
-        {
-            _caretOffsetDip += (_targetCaretOffsetDip - _caretOffsetDip) * (1f - MathF.Exp(-28f * dt));
-            stillMoving = true;
-        }
-        else
-        {
-            _caretOffsetDip = _targetCaretOffsetDip;
-        }
-
-        if (!stillMoving)
-        {
-            _animActive = false;
-            _framePacer.Stop();
-        }
-
-        Redraw();
-    }
-
-    private float GetTileHover(int idx) => _tileHover.TryGetValue(idx, out float v) ? v : (idx == _hoveredAppIndex ? 1f : 0f);
-    private float GetBtnHover(string id) => _btnHover.TryGetValue(id, out float v) ? v : (id == _hoveredId ? 1f : 0f);
-
-    private static float EaseOutCubic(float t)
-    {
-        float inv = 1f - t;
-        return 1f - inv * inv * inv;
-    }
-
-    private static Color4 WithAlpha(Color4 c, float mult) => new(c.R, c.G, c.B, c.A * mult);
-
-    private void SeedFavoritesIfNeeded()
-    {
-        var seeds = new List<StartFavoriteEntry>();
-        foreach (var pin in _pinnedStore.Items)
-            seeds.Add(new StartFavoriteEntry(pin.Name, pin.ExecutablePath));
-
-        string[] popularHints = ["Spotify", "Visual Studio Code", "Figma", "Notion", "OBS", "VLC", "Calculatrice", "Bloc-notes"];
-        foreach (string hint in popularHints)
-        {
-            var match = _allApps.FirstOrDefault(a => a.Name.Contains(hint, StringComparison.OrdinalIgnoreCase));
-            if (match is not null && seeds.Count < Cols * 2)
-                seeds.Add(new StartFavoriteEntry(match.Name, match.LaunchPath));
-        }
-
-        _favoritesStore.SeedDefaultsIfEmpty(seeds);
-    }
-
-    private static IDWriteTextFormat MakeFmt(Direct2DContext dw, string font, FontWeight w, float size)
-    {
-        var f = dw.CreateTextFormat(font, w, FontStyle.Normal, FontStretch.Normal, size);
+        var f = d2d.CreateTextFormat(font, w, FontStyle.Normal, FontStretch.Normal, size);
         f.ParagraphAlignment = ParagraphAlignment.Center;
         f.WordWrapping = WordWrapping.NoWrap;
         return f;
+    }
+
+    private void BuildCategoryGroups()
+    {
+        // Combine pinned apps first (so user's key apps appear prominently as direct-launch icons!), then all installed apps
+        var unified = new List<StartMenuAppItem>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var pin in _pinnedStore.Items)
+        {
+            if (pin.ExecutablePath.Equals("glassbar://settings", StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (seen.Add(pin.Name))
+                unified.Add(new StartMenuAppItem(pin.Name, pin.ExecutablePath));
+        }
+        foreach (var app in _allApps)
+        {
+            if (seen.Add(app.Name))
+                unified.Add(app);
+        }
+
+        var buckets = new Dictionary<string, List<StartMenuAppItem>>(StringComparer.Ordinal)
+        {
+            ["Navigateurs & IA"] = [],
+            ["Création & Design"] = [],
+            ["Jeux & Social"] = [],
+            ["Média & Audio"] = [],
+            ["Dev & Bureau"] = [],
+            ["Utilitaires"] = []
+        };
+
+        foreach (var app in unified)
+        {
+            string cat = ClassifyApp(app.Name, app.LaunchPath);
+            buckets[cat].Add(app);
+        }
+
+        // Keep up to 6 non-empty groups in balanced order
+        _categoryGroups = buckets
+            .Where(kv => kv.Value.Count > 0)
+            .Select(kv => new AppCategoryGroup(kv.Key, kv.Value))
+            .Take(6)
+            .ToList();
+    }
+
+    private static string ClassifyApp(string name, string path)
+    {
+        string n = $"{name} {path}".ToLowerInvariant();
+
+        if (ContainsAny(n, "brave", "chrome", "edge", "firefox", "opera", "vivaldi", "arc", "comet", "chatgpt", "openai", "claude", "perplexity", "gemini"))
+            return "Navigateurs & IA";
+
+        if (ContainsAny(n, "figma", "photoshop", "illustrator", "premiere", "after effects", "indesign", "lightroom", "adobe", "davinci", "blender", "canva", "gimp", "inkscape", "krita", "obs", "affinity", "framer", "capcut", "sketch", "paint"))
+            return "Création & Design";
+
+        if (ContainsAny(n, "discord", "steam", "curseforge", "epic games", "riot", "valorant", "league", "battle.net", "ubisoft", "ea app", "xbox", "minecraft", "slack", "whatsapp", "telegram", "teams", "signal", "zoom", "messenger", "twitch"))
+            return "Jeux & Social";
+
+        if (ContainsAny(n, "spotify", "vlc", "music", "audio", "audacity", "peace", "voicemeeter", "itunes", "deezer", "tidal", "soundcloud", "plex", "mpv", "lecteur multimédia", "films"))
+            return "Média & Audio";
+
+        if (ContainsAny(n, "visual studio", "code", "antigravity", "cursor", "rider", "webstorm", "pycharm", "intellij", "github", "git", "terminal", "notion", "obsidian", "word", "excel", "powerpoint", "onenote", "outlook", "libreoffice", "acrobat", "postman", "docker", "wsl", "powershell"))
+            return "Dev & Bureau";
+
+        return "Utilitaires";
+    }
+
+    private static bool ContainsAny(string haystack, params string[] needles)
+    {
+        for (int i = 0; i < needles.Length; i++)
+        {
+            if (haystack.Contains(needles[i], StringComparison.Ordinal))
+                return true;
+        }
+        return false;
     }
 
     private void RebuildDisplayedApps()
@@ -536,6 +366,12 @@ internal sealed class GlassStartMenuWindow : IDisposable
                 .Select(r => r.Entry)
                 .ToList();
         }
+        else if (_expandedGroup is not null)
+        {
+            _displayedItems = _expandedGroup.Apps
+                .Select(a => new DisplayedEntry(a, null))
+                .ToList();
+        }
         else if (_showAllApps)
         {
             _displayedItems = _allApps
@@ -544,502 +380,669 @@ internal sealed class GlassStartMenuWindow : IDisposable
         }
         else
         {
-            // Home view: show pinned dock apps + saved favorites (deduplicated)
-            var items = new List<DisplayedEntry>();
-            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-            foreach (var pin in _pinnedStore.Items)
-            {
-                if (pin.ExecutablePath.Equals("glassbar://settings", StringComparison.OrdinalIgnoreCase))
-                    continue;
-                if (seen.Add(pin.Name))
-                    items.Add(new DisplayedEntry(new StartMenuAppItem(pin.Name, pin.ExecutablePath), null));
-            }
-
-            foreach (var fav in _favoritesStore.Items)
-            {
-                if (fav.LaunchPath.Equals("glassbar://settings", StringComparison.OrdinalIgnoreCase))
-                    continue;
-                if (seen.Add(fav.Name))
-                    items.Add(new DisplayedEntry(new StartMenuAppItem(fav.Name, fav.LaunchPath), null));
-            }
-
-            _displayedItems = items;
+            _displayedItems = [];
         }
 
-        float viewH = (searching || _showAllApps) ? (FullAppsBottom - AppsGridTop) : (HomeAppsGridBottom - AppsGridTop);
-        int rows = (int)Math.Ceiling(_displayedItems.Count / (float)Cols);
-        float contentH = rows * CellH + 4f;
-        _maxScroll = MathF.Max(0f, contentH - viewH);
+        float viewH = FullAppsBottom - GroupsTop;
+        int rows = (int)Math.Ceiling(_displayedItems.Count / (float)AllAppsCols);
+        float contentH = rows * AllAppsCellH + 8f;
+        _maxScroll = (searching || _showAllApps || _expandedGroup is not null) ? MathF.Max(0f, contentH - viewH) : 0f;
         _targetScrollOffset = Math.Clamp(_targetScrollOffset, 0f, _maxScroll);
         _scrollOffset = Math.Clamp(_scrollOffset, 0f, _maxScroll);
     }
 
-    private void Redraw()
+    private void TriggerContentTransition()
+    {
+        _contentTransitionElapsed = 0f;
+        EnsureAnimRunning();
+    }
+
+    private void ResetCaretBlink()
+    {
+        _caretVisible = true;
+        _caretAlpha = 0.92f;
+        if (Hwnd != 0 && !_disposed)
+            HostWin32.SetTimer(Hwnd, CaretTimerId, 520, 0);
+    }
+
+    private void EnsureAnimRunning()
+    {
+        if (_disposed || _animActive) return;
+        _lastAnimTicks = Stopwatch.GetTimestamp();
+        _animActive = true;
+        _framePacer.Start();
+    }
+
+    private void StepAnimations()
     {
         if (_disposed) return;
 
-        _appHits.Clear();
-        _btnHits.Clear();
+        long now = Stopwatch.GetTimestamp();
+        float dt = (float)((now - _lastAnimTicks) / (double)Stopwatch.Frequency);
+        _lastAnimTicks = now;
+        dt = Math.Clamp(dt, 0.001f, 0.05f);
+
+        bool stillMoving = false;
+
+        if (_contentTransitionElapsed < 0.35f)
+        {
+            _contentTransitionElapsed = MathF.Min(0.35f, _contentTransitionElapsed + dt);
+            if (_contentTransitionElapsed < 0.35f)
+                stillMoving = true;
+        }
+
+        float scrollDelta = _targetScrollOffset - _scrollOffset;
+        if (MathF.Abs(scrollDelta) > 0.12f)
+        {
+            _scrollOffset += scrollDelta * (1f - MathF.Exp(-16f * dt));
+            _scrollBarAlpha += (1f - _scrollBarAlpha) * (1f - MathF.Exp(-14f * dt));
+            stillMoving = true;
+        }
+        else
+        {
+            _scrollOffset = _targetScrollOffset;
+            float targetSb = 0.35f;
+            if (MathF.Abs(targetSb - _scrollBarAlpha) > 0.01f)
+            {
+                _scrollBarAlpha += (targetSb - _scrollBarAlpha) * (1f - MathF.Exp(-7f * dt));
+                stillMoving = true;
+            }
+            else _scrollBarAlpha = targetSb;
+        }
+
+        float hoverFactor = 1f - MathF.Exp(-22f * dt);
+        if (_hoveredId is not null && !_btnHover.ContainsKey(_hoveredId))
+            _btnHover[_hoveredId] = 0f;
+
+        if (_btnHover.Count > 0)
+        {
+            List<string>? toRemove = null;
+            foreach (string key in _btnHover.Keys.ToList())
+            {
+                float target = key == _hoveredId ? 1f : 0f;
+                float val = _btnHover[key];
+                val += (target - val) * hoverFactor;
+                if (MathF.Abs(target - val) > 0.005f)
+                {
+                    _btnHover[key] = val;
+                    stillMoving = true;
+                }
+                else if (target == 0f) (toRemove ??= []).Add(key);
+                else _btnHover[key] = 1f;
+            }
+            if (toRemove is not null)
+                foreach (string k in toRemove) _btnHover.Remove(k);
+        }
+
+        float targetPress = _pressedId is not null ? 1f : 0f;
+        if (MathF.Abs(targetPress - _pressSquish) > 0.008f)
+        {
+            _pressSquish += (targetPress - _pressSquish) * (1f - MathF.Exp(-26f * dt));
+            stillMoving = true;
+        }
+        else _pressSquish = targetPress;
+
+        float targetCaret = _caretVisible ? 0.92f : 0.14f;
+        if (MathF.Abs(targetCaret - _caretAlpha) > 0.01f)
+        {
+            _caretAlpha += (targetCaret - _caretAlpha) * (1f - MathF.Exp(-14f * dt));
+            stillMoving = true;
+        }
+        else _caretAlpha = targetCaret;
+
+        if (MathF.Abs(_targetCaretOffsetDip - _caretOffsetDip) > 0.12f)
+        {
+            _caretOffsetDip += (_targetCaretOffsetDip - _caretOffsetDip) * (1f - MathF.Exp(-28f * dt));
+            stillMoving = true;
+        }
+        else _caretOffsetDip = _targetCaretOffsetDip;
+
+        if (!stillMoving)
+        {
+            _animActive = false;
+            _framePacer.Stop();
+        }
+
+        Redraw();
+    }
+
+    private float GetHover(string id) => _btnHover.TryGetValue(id, out float v) ? v : (id == _hoveredId ? 1f : 0f);
+    private static Color4 WithAlpha(Color4 c, float mult) => new(c.R, c.G, c.B, c.A * mult);
+
+    private void Redraw()
+    {
+        if (_disposed) return;
+        _hits.Clear();
 
         bool dark = IsDark;
         bool searching = !string.IsNullOrWhiteSpace(_searchQuery);
 
-        // Refined opaque matte palette (matching Lucent warm cream Light & velvety charcoal Dark)
-        Color4 cardBg = dark
-            ? new Color4(0.106f, 0.114f, 0.137f, 1.0f)   // #1B1D23
-            : new Color4(0.957f, 0.953f, 0.937f, 1.0f);  // #F4F3EF
-        Color4 footerBg = dark
-            ? new Color4(0.082f, 0.090f, 0.110f, 1.0f)   // #15171C
-            : new Color4(0.918f, 0.914f, 0.894f, 1.0f);  // #EAE9E4
-        Color4 searchBg = dark
-            ? new Color4(0.153f, 0.165f, 0.200f, 1.0f)   // #272A33
-            : new Color4(0.863f, 0.859f, 0.839f, 1.0f);  // #DCDCD6
-        Color4 outerRim = dark
-            ? new Color4(1f, 1f, 1f, 0.11f)
-            : new Color4(0f, 0f, 0f, 0.10f);
-        Color4 dividerCol = dark
-            ? new Color4(1f, 1f, 1f, 0.08f)
-            : new Color4(0f, 0f, 0f, 0.08f);
-        Color4 primary = dark
-            ? new Color4(0.95f, 0.96f, 0.98f, 0.98f)
-            : new Color4(0.09f, 0.10f, 0.13f, 0.96f);
-        Color4 secondary = dark
-            ? new Color4(0.60f, 0.63f, 0.70f, 0.92f)
-            : new Color4(0.41f, 0.43f, 0.48f, 0.92f);
-        Color4 accent = dark
-            ? new Color4(0.31f, 0.61f, 1.00f, 1.0f)
-            : new Color4(0.17f, 0.45f, 0.85f, 1.0f);
+        Color4 primary = dark ? new Color4(0.96f, 0.97f, 0.99f, 0.98f) : new Color4(0.08f, 0.09f, 0.12f, 0.96f);
+        Color4 secondary = dark ? new Color4(0.70f, 0.74f, 0.81f, 0.78f) : new Color4(0.32f, 0.35f, 0.42f, 0.78f);
+        Color4 accentBlue = new(0.23f, 0.56f, 1.00f, 1.0f);
+        Color4 softBlue = new(0.45f, 0.71f, 0.98f, 1.0f);
+        Color4 dividerCol = dark ? new Color4(1f, 1f, 1f, 0.08f) : new Color4(0f, 0f, 0f, 0.08f);
 
-        nint dcPtr = CompositionInterop.BeginDraw(_surface, out var offset);
-        try
+        _card.Redraw((dc, w, h) =>
         {
-            using var dc = new ID2D1DeviceContext(dcPtr);
-            dc.AntialiasMode = AntialiasMode.PerPrimitive;
-            dc.TextAntialiasMode = Vortice.Direct2D1.TextAntialiasMode.Grayscale;
-            dc.Transform = Matrix3x2.CreateScale(_dpiScale, _dpiScale) * Matrix3x2.CreateTranslation(offset.X, offset.Y);
-            dc.Clear(new Color4(0f, 0f, 0f, 0f));
+            // 1. Top Search Pill
+            DrawSearchBar(dc, dark, primary, secondary, accentBlue, searching);
 
-            // Clip everything cleanly to the rounded matte card silhouette
-            var cardRect = new RectangleF(0f, 0f, CardW, CardH);
-            var cardRr = new RoundedRectangle(cardRect, OuterRadius, OuterRadius);
-            using var cardGeo = _d2d.D2DFactory.CreateRoundedRectangleGeometry(cardRr);
-            var layerParams = new LayerParameters1
+            // 2. Section Header (Groupes / Catégorie / Toutes / Résultats)
+            DrawSectionHeader(dc, dark, primary, secondary, accentBlue, searching);
+
+            // 3. Body: Either Windows 11 Category Folder Cards + Settings Strip, OR Scrollable Apps/Search Grid
+            if (!searching && !_showAllApps && _expandedGroup is null)
             {
-                ContentBounds = new Vortice.RawRectF(0f, 0f, CardW, CardH),
-                GeometricMask = cardGeo,
-                MaskAntialiasMode = AntialiasMode.PerPrimitive,
-                MaskTransform = Matrix3x2.Identity,
-                Opacity = 1f,
-                LayerOptions = LayerOptions1.None
-            };
-            dc.PushLayer(layerParams, null!);
-
-            try
-            {
-                using (var bgBrush = dc.CreateSolidColorBrush(cardBg))
-                    dc.FillRectangle(new Vortice.RawRectF(0f, 0f, CardW, CardH), bgBrush);
-
-                // 1. Top Search Pill
-                DrawSearchBar(dc, dark, searchBg, primary, secondary, accent, searching);
-
-                // 2. Section header + App grid
-                float gridBottom = (searching || _showAllApps) ? FullAppsBottom : HomeAppsGridBottom;
-                DrawAppsSection(dc, dark, primary, secondary, accent, searching, gridBottom);
-
-                // 3. Lower Quick Options (Home view only — clean action shortcuts, NO toggle switches)
-                if (!searching && !_showAllApps)
-                {
-                    using (var divBrush = dc.CreateSolidColorBrush(dividerCol))
-                        dc.DrawLine(new Vector2(18f, DividerY), new Vector2(CardW - 18f, DividerY), divBrush, 1.0f);
-
-                    DrawQuickOptionsGrid(dc, dark, primary, secondary, accent);
-                }
-
-                // 4. Subtle tinted bottom footer strip (profile + settings + all apps + power)
-                DrawFooterBar(dc, dark, footerBg, dividerCol, primary, secondary, accent);
-
-                // 5. Inline matte Power popover (drawn on top when Power button is clicked)
-                if (_powerMenuOpen)
-                    DrawInlinePowerPopover(dc, dark, cardBg, outerRim, primary, secondary);
+                DrawCategoryFolderCards(dc, dark, primary, secondary, accentBlue);
+                DrawSettingsQuickStrip(dc, dark, primary, secondary, accentBlue, softBlue, dividerCol);
             }
-            finally
+            else
             {
-                dc.PopLayer();
+                DrawExpandedAppsGrid(dc, dark, primary, secondary, accentBlue, searching);
             }
 
-            // Crisp 1px outer matte edge border
-            using var rimBrush = dc.CreateSolidColorBrush(outerRim);
-            dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(0.5f, 0.5f, CardW - 1f, CardH - 1f), OuterRadius - 0.5f, OuterRadius - 0.5f), rimBrush, 1.0f);
-        }
-        finally
-        {
-            CompositionInterop.EndDraw(_surface);
-        }
+            // 4. Bottom Profile & Action Footer Bar
+            DrawFooterBar(dc, dark, dividerCol, primary, secondary, accentBlue);
+
+            // 5. Inline Power Popover
+            if (_powerMenuOpen)
+                DrawInlinePowerPopover(dc, dark, primary);
+        });
     }
 
-    private void DrawSearchBar(ID2D1DeviceContext dc, bool dark, Color4 searchBg, Color4 primary, Color4 secondary, Color4 accent, bool searching)
+    private void DrawSearchBar(ID2D1DeviceContext dc, bool dark, Color4 primary, Color4 secondary, Color4 accent, bool searching)
     {
         var rect = new RectangleF(SearchX, SearchY, SearchW, SearchH);
         var rr = new RoundedRectangle(rect, SearchRadius, SearchRadius);
 
-        using (var fill = dc.CreateSolidColorBrush(searchBg))
-            dc.FillRoundedRectangle(rr, fill);
+        Color4 fill = dark ? new Color4(1f, 1f, 1f, 0.08f) : new Color4(0f, 0f, 0f, 0.065f);
+        Color4 rim = dark ? new Color4(1f, 1f, 1f, 0.12f) : new Color4(0f, 0f, 0f, 0.08f);
+        using (var fb = dc.CreateSolidColorBrush(fill)) dc.FillRoundedRectangle(rr, fb);
+        using (var rb = dc.CreateSolidColorBrush(rim)) dc.DrawRoundedRectangle(rr, rb, 0.9f);
 
-        using (var rim = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.06f) : new Color4(0f, 0f, 0f, 0.05f)))
-            dc.DrawRoundedRectangle(rr, rim, 0.8f);
-
-        // Crisp accent-blue magnifying glass
-        float iconCx = SearchX + 18f;
+        float iconCx = SearchX + 20f;
         float iconCy = SearchY + SearchH * 0.5f;
-        using (var magBrush = dc.CreateSolidColorBrush(accent))
+        using (var mag = dc.CreateSolidColorBrush(accent))
         {
-            dc.DrawEllipse(new Ellipse(new Vector2(iconCx - 1.2f, iconCy - 1.2f), 4.8f, 4.8f), magBrush, 1.65f);
-            dc.DrawLine(new Vector2(iconCx + 2.3f, iconCy + 2.3f), new Vector2(iconCx + 5.4f, iconCy + 5.4f), magBrush, 1.75f);
+            dc.DrawEllipse(new Ellipse(new Vector2(iconCx - 1.2f, iconCy - 1.2f), 5.0f, 5.0f), mag, 1.65f);
+            dc.DrawLine(new Vector2(iconCx + 2.5f, iconCy + 2.5f), new Vector2(iconCx + 5.8f, iconCy + 5.8f), mag, 1.75f);
         }
 
-        float textX = SearchX + 34f;
-        float textW = SearchW - (searching ? 64f : 44f);
+        float textX = SearchX + 38f;
+        float textW = SearchW - (searching ? 68f : 48f);
         _searchFont.TextAlignment = TextAlignment.Leading;
 
         if (string.IsNullOrEmpty(_searchQuery))
         {
             _targetCaretOffsetDip = 0f;
-            using var phBrush = dc.CreateSolidColorBrush(secondary);
-            dc.DrawText("Rechercher des applications ou paramètres…", _searchFont,
-                new Vortice.Mathematics.Rect(textX + 2f, SearchY, textW, SearchH), phBrush);
+            using var ph = dc.CreateSolidColorBrush(secondary);
+            dc.DrawText("Rechercher des applications, fichiers et paramètres…", _searchFont,
+                new Vortice.Mathematics.Rect(textX + 2f, SearchY, textW, SearchH), ph);
         }
         else
         {
-            using var txtBrush = dc.CreateSolidColorBrush(primary);
+            using var tb = dc.CreateSolidColorBrush(primary);
             using var layout = _d2d.DWriteFactory.CreateTextLayout(_searchQuery, _searchFont, textW, SearchH);
-            var metrics = layout.Metrics;
-            _targetCaretOffsetDip = Math.Clamp(metrics.WidthIncludingTrailingWhitespace + 2f, 0f, textW - 2f);
-            dc.DrawTextLayout(new Vector2(textX, SearchY), layout, txtBrush);
+            _targetCaretOffsetDip = Math.Clamp(layout.Metrics.WidthIncludingTrailingWhitespace + 2f, 0f, textW - 2f);
+            dc.DrawTextLayout(new Vector2(textX, SearchY), layout, tb);
 
-            // Clear '×' button
-            var clearRect = new RectangleF(SearchX + SearchW - 28f, SearchY + (SearchH - 20f) * 0.5f, 20f, 20f);
-            _btnHits.Add(("clear_search", clearRect, () =>
+            var clearRect = new RectangleF(SearchX + SearchW - 30f, SearchY + (SearchH - 22f) * 0.5f, 22f, 22f);
+            _hits.Add(("clear_search", clearRect, () =>
             {
                 _searchQuery = string.Empty;
                 _scrollOffset = 0f;
                 _targetScrollOffset = 0f;
                 ResetCaretBlink();
                 RebuildDisplayedApps();
-                TriggerContentTransition(soft: true);
                 Redraw();
-            }));
+            }, null, null));
 
-            float chov = GetBtnHover("clear_search");
-            float ccx = clearRect.X + clearRect.Width * 0.5f;
-            float ccy = clearRect.Y + clearRect.Height * 0.5f;
-            using (var cb = dc.CreateSolidColorBrush(dark
-                ? new Color4(1f, 1f, 1f, 0.10f + 0.12f * chov)
-                : new Color4(0f, 0f, 0f, 0.08f + 0.08f * chov)))
-                dc.FillEllipse(new Ellipse(new Vector2(ccx, ccy), 8.5f, 8.5f), cb);
-
-            using var xBrush = dc.CreateSolidColorBrush(secondary);
-            dc.DrawLine(new Vector2(ccx - 2.8f, ccy - 2.8f), new Vector2(ccx + 2.8f, ccy + 2.8f), xBrush, 1.35f);
-            dc.DrawLine(new Vector2(ccx + 2.8f, ccy - 2.8f), new Vector2(ccx - 2.8f, ccy + 2.8f), xBrush, 1.35f);
+            float chov = GetHover("clear_search");
+            float ccx = clearRect.X + 11f, ccy = clearRect.Y + 11f;
+            using (var cb = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.10f + 0.12f * chov) : new Color4(0f, 0f, 0f, 0.08f + 0.08f * chov)))
+                dc.FillEllipse(new Ellipse(new Vector2(ccx, ccy), 9f, 9f), cb);
+            using var xb = dc.CreateSolidColorBrush(secondary);
+            dc.DrawLine(new Vector2(ccx - 3f, ccy - 3f), new Vector2(ccx + 3f, ccy + 3f), xb, 1.35f);
+            dc.DrawLine(new Vector2(ccx + 3f, ccy - 3f), new Vector2(ccx - 3f, ccy + 3f), xb, 1.35f);
         }
 
-        // Smooth 144Hz gliding caret tracking text width
         float caretX = textX + _caretOffsetDip;
         using var caretBrush = dc.CreateSolidColorBrush(new Color4(accent.R, accent.G, accent.B, _caretAlpha));
-        dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(caretX, SearchY + 8.5f, 1.7f, SearchH - 17f), 0.85f, 0.85f), caretBrush);
+        dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(caretX, SearchY + 9.5f, 1.8f, SearchH - 19f), 0.9f, 0.9f), caretBrush);
     }
 
-    private void DrawAppsSection(
-        ID2D1DeviceContext dc, bool dark, Color4 primary, Color4 secondary, Color4 accent,
-        bool searching, float gridBottom)
+    private void DrawSectionHeader(ID2D1DeviceContext dc, bool dark, Color4 primary, Color4 secondary, Color4 accent, bool searching)
     {
-        // Header row: "Épinglées" + "Toutes ›" pill (or "Toutes les applications" + "‹ Retour")
-        string heading = searching
-            ? $"Résultats ({_displayedItems.Count})"
-            : (_showAllApps ? "Toutes les applications" : "Épinglées");
-
-        using (var hBrush = dc.CreateSolidColorBrush(primary))
+        if (searching)
         {
+            using var pb = dc.CreateSolidColorBrush(primary);
             _sectionFont.TextAlignment = TextAlignment.Leading;
-            dc.DrawText(heading, _sectionFont, new Vortice.Mathematics.Rect(16f, SectionHeaderY, 240f, 20f), hBrush);
+            dc.DrawText($"Résultats ({_displayedItems.Count})", _sectionFont, new Vortice.Mathematics.Rect(20f, HeaderY, 260f, 22f), pb);
+            return;
         }
 
-        if (!searching)
+        if (_expandedGroup is not null)
         {
-            string toggleLabel = _showAllApps ? "‹ Épinglées" : "Toutes  ›";
-            float pillW = _showAllApps ? 84f : 72f;
-            var pillRect = new RectangleF(CardW - 16f - pillW, SectionHeaderY - 1f, pillW, 22f);
-            _btnHits.Add(("toggle_all_apps", pillRect, () =>
+            var backRect = new RectangleF(16f, HeaderY - 2f, 240f, 26f);
+            _hits.Add(("group_back", backRect, () =>
             {
-                _powerMenuOpen = false;
-                _showAllApps = !_showAllApps;
+                _expandedGroup = null;
                 _scrollOffset = 0f;
                 _targetScrollOffset = 0f;
-                _tileHover.Clear();
                 RebuildDisplayedApps();
-                TriggerContentTransition(soft: true);
+                TriggerContentTransition();
                 Redraw();
-            }));
+            }, null, null));
 
-            float thov = GetBtnHover("toggle_all_apps");
-            Color4 pillBg = dark
-                ? new Color4(1f, 1f, 1f, 0.06f + 0.08f * thov)
-                : new Color4(0f, 0f, 0f, 0.05f + 0.06f * thov);
-            using (var pb = dc.CreateSolidColorBrush(pillBg))
-                dc.FillRoundedRectangle(new RoundedRectangle(pillRect, 7f, 7f), pb);
-
-            using var tb = dc.CreateSolidColorBrush(thov > 0.2f ? primary : secondary);
-            _badgeFont.TextAlignment = TextAlignment.Center;
-            dc.DrawText(toggleLabel, _badgeFont, new Vortice.Mathematics.Rect(pillRect.X, pillRect.Y, pillRect.Width, pillRect.Height), tb);
+            float bhov = GetHover("group_back");
+            if (bhov > 0.01f)
+            {
+                using var hb = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.08f * bhov) : new Color4(0f, 0f, 0f, 0.06f * bhov));
+                dc.FillRoundedRectangle(new RoundedRectangle(backRect, 8f, 8f), hb);
+            }
+            using var pb = dc.CreateSolidColorBrush(primary);
+            _sectionFont.TextAlignment = TextAlignment.Leading;
+            dc.DrawText($"‹  {_expandedGroup.Name}", _sectionFont, new Vortice.Mathematics.Rect(backRect.X + 6f, backRect.Y, backRect.Width - 6f, backRect.Height), pb);
+            return;
         }
 
-        // Scrollable 6-column icon grid
-        dc.PushAxisAlignedClip(new Vortice.RawRectF(0f, AppsGridTop, CardW, gridBottom), AntialiasMode.PerPrimitive);
+        using (var pb = dc.CreateSolidColorBrush(primary))
+        {
+            _sectionFont.TextAlignment = TextAlignment.Leading;
+            dc.DrawText(_showAllApps ? "Toutes les applications" : "Groupes d’applications",
+                _sectionFont, new Vortice.Mathematics.Rect(20f, HeaderY, 260f, 22f), pb);
+        }
+
+        // Right pill toggle: "Toutes ›" / "‹ Groupes"
+        string pillText = _showAllApps ? "‹  Groupes" : "Toutes  ›";
+        float pillW = _showAllApps ? 92f : 78f;
+        var pillRect = new RectangleF(CardW - 18f - pillW, HeaderY - 1f, pillW, 24f);
+        _hits.Add(("toggle_all_apps", pillRect, () =>
+        {
+            _powerMenuOpen = false;
+            _expandedGroup = null;
+            _showAllApps = !_showAllApps;
+            _scrollOffset = 0f;
+            _targetScrollOffset = 0f;
+            RebuildDisplayedApps();
+            TriggerContentTransition();
+            Redraw();
+        }, null, null));
+
+        float thov = GetHover("toggle_all_apps");
+        using (var pb = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.07f + 0.08f * thov) : new Color4(0f, 0f, 0f, 0.055f + 0.06f * thov)))
+            dc.FillRoundedRectangle(new RoundedRectangle(pillRect, 8f, 8f), pb);
+        using (var tb = dc.CreateSolidColorBrush(thov > 0.2f ? primary : secondary))
+        {
+            _badgeFont.TextAlignment = TextAlignment.Center;
+            dc.DrawText(pillText, _badgeFont, new Vortice.Mathematics.Rect(pillRect.X, pillRect.Y, pillRect.Width, pillRect.Height), tb);
+        }
+    }
+
+    /// <summary>
+    /// Windows 11 25H2 Category Folder Cards (Image 1!):
+    /// 3x2 grid of soft rounded category folders, each holding 3 large direct-launch icons + a 2x2 mini-cluster for more apps.
+    /// </summary>
+    private void DrawCategoryFolderCards(ID2D1DeviceContext dc, bool dark, Color4 primary, Color4 secondary, Color4 accent)
+    {
+        const int cols = 3;
+        const float padX = 18f;
+        const float gapX = 14f;
+        const float gapY = 14f;
+        float cardW = (CardW - padX * 2f - gapX * (cols - 1)) / cols; // 173.3
+        const float folderBoxH = 114f;
+        const float labelH = 22f;
+        const float totalRowH = folderBoxH + labelH; // 136
+
+        for (int g = 0; g < _categoryGroups.Count; g++)
+        {
+            var group = _categoryGroups[g];
+            int row = g / cols;
+            int col = g % cols;
+            float gx = padX + col * (cardW + gapX);
+            float gy = GroupsTop + row * (totalRowH + gapY);
+
+            var folderRect = new RectangleF(gx, gy, cardW, folderBoxH);
+            string groupId = $"grp_{g}";
+            float ghov = GetHover(groupId);
+
+            // Soft inset Windows 11 category folder box
+            Color4 boxFill = dark
+                ? new Color4(1f, 1f, 1f, 0.055f + 0.035f * ghov)
+                : new Color4(0f, 0f, 0f, 0.045f + 0.030f * ghov);
+            Color4 boxRim = dark
+                ? new Color4(1f, 1f, 1f, 0.09f + 0.06f * ghov)
+                : new Color4(0f, 0f, 0f, 0.07f + 0.05f * ghov);
+            var folderRr = new RoundedRectangle(folderRect, 16f, 16f);
+            using (var fb = dc.CreateSolidColorBrush(boxFill)) dc.FillRoundedRectangle(folderRr, fb);
+            using (var rb = dc.CreateSolidColorBrush(boxRim)) dc.DrawRoundedRectangle(folderRr, rb, 0.85f);
+
+            // 2x2 inner slots (3 direct-launch large icons + 4th slot either 4th icon or 2x2 mini-cluster!)
+            float slotPadX = 18f;
+            float slotPadY = 10f;
+            float slotW = (cardW - slotPadX * 2f - 14f) * 0.5f;
+            float slotH = (folderBoxH - slotPadY * 2f - 10f) * 0.5f;
+            float iconSize = MathF.Min(slotW, slotH) - 4f; // ~38 DIP crisp icons!
+
+            int directCount = group.Apps.Count > 4 ? 3 : group.Apps.Count;
+            for (int s = 0; s < directCount; s++)
+            {
+                int sr = s / 2;
+                int sc = s % 2;
+                float sx = gx + slotPadX + sc * (slotW + 14f);
+                float sy = gy + slotPadY + sr * (slotH + 10f);
+                var app = group.Apps[s];
+                string appHitId = $"grp_{g}_app_{s}";
+                var slotRect = new RectangleF(sx, sy, slotW, slotH);
+
+                if (!_powerMenuOpen)
+                    _hits.Add((appHitId, slotRect, () => LaunchApp(app), app, null));
+
+                float ahov = GetHover(appHitId);
+                if (ahov > 0.01f)
+                {
+                    using var ahb = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.12f * ahov) : new Color4(0f, 0f, 0f, 0.08f * ahov));
+                    dc.FillRoundedRectangle(new RoundedRectangle(slotRect, 10f, 10f), ahb);
+                }
+
+                float drawSz = iconSize * (1f + 0.07f * ahov);
+                float icx = sx + slotW * 0.5f;
+                float icy = sy + slotH * 0.5f;
+                DrawAppIcon(dc, app, new RectangleF(icx - drawSz * 0.5f, icy - drawSz * 0.5f, drawSz, drawSz), accent, 1f);
+            }
+
+            // 4th slot: 2x2 mini-cluster when category has > 4 apps (EXACT Windows 11 / Image 1 signature!)
+            if (group.Apps.Count > 4)
+            {
+                float sx = gx + slotPadX + (slotW + 14f);
+                float sy = gy + slotPadY + (slotH + 10f);
+                var clusterRect = new RectangleF(sx, sy, slotW, slotH);
+                string clusterId = $"grp_{g}_more";
+                float chov = GetHover(clusterId);
+
+                if (!_powerMenuOpen)
+                {
+                    _hits.Add((clusterId, clusterRect, () =>
+                    {
+                        _expandedGroup = group;
+                        _scrollOffset = 0f;
+                        _targetScrollOffset = 0f;
+                        RebuildDisplayedApps();
+                        TriggerContentTransition();
+                        Redraw();
+                    }, null, null));
+                }
+
+                float boxSz = iconSize + 2f;
+                var miniBgRect = new RectangleF(sx + (slotW - boxSz) * 0.5f, sy + (slotH - boxSz) * 0.5f, boxSz, boxSz);
+                using (var mbg = dc.CreateSolidColorBrush(dark
+                    ? new Color4(1f, 1f, 1f, 0.09f + 0.08f * chov)
+                    : new Color4(0f, 0f, 0f, 0.07f + 0.06f * chov)))
+                    dc.FillRoundedRectangle(new RoundedRectangle(miniBgRect, 9f, 9f), mbg);
+
+                float miniIco = (boxSz - 9f) * 0.5f;
+                for (int m = 0; m < 4 && (3 + m) < group.Apps.Count; m++)
+                {
+                    int mr = m / 2;
+                    int mc = m % 2;
+                    float mx = miniBgRect.X + 3f + mc * (miniIco + 3f);
+                    float my = miniBgRect.Y + 3f + mr * (miniIco + 3f);
+                    DrawAppIcon(dc, group.Apps[3 + m], new RectangleF(mx, my, miniIco, miniIco), accent, 0.96f);
+                }
+            }
+
+            // Clicking the folder title below expands the entire category group
+            var titleRect = new RectangleF(gx, gy + folderBoxH + 2f, cardW, labelH);
+            if (!_powerMenuOpen)
+            {
+                _hits.Add((groupId, titleRect, () =>
+                {
+                    _expandedGroup = group;
+                    _scrollOffset = 0f;
+                    _targetScrollOffset = 0f;
+                    RebuildDisplayedApps();
+                    TriggerContentTransition();
+                    Redraw();
+                }, null, null));
+            }
+
+            using var lb = dc.CreateSolidColorBrush(ghov > 0.15f ? primary : new Color4(primary.R, primary.G, primary.B, 0.88f));
+            _groupLabelFont.TextAlignment = TextAlignment.Center;
+            dc.DrawText(group.Name, _groupLabelFont, new Vortice.Mathematics.Rect(titleRect.X, titleRect.Y, titleRect.Width, titleRect.Height), lb);
+        }
+    }
+
+    private void DrawSettingsQuickStrip(
+        ID2D1DeviceContext dc, bool dark, Color4 primary, Color4 secondary,
+        Color4 accentBlue, Color4 softBlue, Color4 dividerCol)
+    {
+        using (var db = dc.CreateSolidColorBrush(dividerCol))
+            dc.DrawLine(new Vector2(18f, SettingsHeaderY - 8f), new Vector2(CardW - 18f, SettingsHeaderY - 8f), db, 0.9f);
+
+        using (var pb = dc.CreateSolidColorBrush(secondary))
+        {
+            _badgeFont.TextAlignment = TextAlignment.Leading;
+            dc.DrawText("Paramètres & Contrôles rapides", _badgeFont, new Vortice.Mathematics.Rect(20f, SettingsHeaderY, 260f, 18f), pb);
+        }
+
+        (string Id, string Title, string Sub, int Kind, Action OnClick)[] quickCards =
+        [
+            ("q_controls", "Contrôles", $"{_audioStatus} · {_brightnessStatus}", 0, () => { Close(); _onOpenControls(); }),
+            ("q_wifi", "Wi-Fi & Réseau", _networkStatus, 1, () => { Close(); _onOpenNetwork(); }),
+            ("q_winset", "Paramètres", "Windows 11", 2, () => { Close(); ShellActions.OpenSettingsUri("ms-settings:"); }),
+            ("q_glass", "GlassBar", dark ? "Thème sombre" : "Thème clair", 3, () => { Close(); _onOpenSettings(); })
+        ];
+
+        const float padX = 18f;
+        const float gap = 10f;
+        float wCard = (CardW - padX * 2f - gap * 3f) / 4f; // 129.5
+        const float hCard = 66f;
+
+        for (int i = 0; i < quickCards.Length; i++)
+        {
+            var q = quickCards[i];
+            float rx = padX + i * (wCard + gap);
+            var rect = new RectangleF(rx, SettingsRowY, wCard, hCard);
+
+            if (!_powerMenuOpen)
+                _hits.Add((q.Id, rect, q.OnClick, null, null));
+
+            float hov = GetHover(q.Id);
+            Color4 bg = dark
+                ? new Color4(1f, 1f, 1f, 0.055f + 0.055f * hov)
+                : new Color4(0f, 0f, 0f, 0.045f + 0.045f * hov);
+            Color4 rim = dark
+                ? new Color4(1f, 1f, 1f, 0.09f + 0.06f * hov)
+                : new Color4(0f, 0f, 0f, 0.07f + 0.05f * hov);
+            var rr = new RoundedRectangle(rect, 13f, 13f);
+            using (var fb = dc.CreateSolidColorBrush(bg)) dc.FillRoundedRectangle(rr, fb);
+            using (var rb = dc.CreateSolidColorBrush(rim)) dc.DrawRoundedRectangle(rr, rb, 0.8f);
+
+            // Harmonized Orchard sky-blue / tinted circular badge at top-left
+            float cx = rect.X + 20f;
+            float cy = rect.Y + 21f;
+            Color4 circleCol = q.Kind switch
+            {
+                0 => accentBlue,
+                1 => softBlue,
+                _ => dark ? new Color4(1f, 1f, 1f, 0.12f) : new Color4(0f, 0f, 0f, 0.08f)
+            };
+            using (var cb = dc.CreateSolidColorBrush(circleCol))
+                dc.FillEllipse(new Ellipse(new Vector2(cx, cy), 11.5f, 11.5f), cb);
+
+            Color4 glyphCol = q.Kind == 0
+                ? new Color4(1f, 1f, 1f, 0.98f)
+                : (q.Kind == 1 ? new Color4(0.06f, 0.08f, 0.14f, 0.96f) : primary);
+            using (var gb = dc.CreateSolidColorBrush(glyphCol))
+                DrawQuickGlyph(dc, q.Kind, cx, cy, gb);
+
+            using (var pb = dc.CreateSolidColorBrush(primary))
+            using (var sb = dc.CreateSolidColorBrush(secondary))
+            {
+                _optionTitleFont.TextAlignment = TextAlignment.Leading;
+                dc.DrawText(q.Title, _optionTitleFont, new Vortice.Mathematics.Rect(rect.X + 10f, rect.Y + 35f, rect.Width - 16f, 15f), pb);
+                _optionSubFont.TextAlignment = TextAlignment.Leading;
+                dc.DrawText(Truncate(q.Sub, 17), _optionSubFont, new Vortice.Mathematics.Rect(rect.X + 10f, rect.Y + 49f, rect.Width - 16f, 13f), sb);
+            }
+        }
+    }
+
+    private void DrawExpandedAppsGrid(ID2D1DeviceContext dc, bool dark, Color4 primary, Color4 secondary, Color4 accent, bool searching)
+    {
+        dc.PushAxisAlignedClip(new Vortice.RawRectF(0f, GroupsTop, CardW, FullAppsBottom), AntialiasMode.PerPrimitive);
 
         if (_displayedItems.Count == 0)
         {
-            using var sBrush = dc.CreateSolidColorBrush(secondary);
+            using var sb = dc.CreateSolidColorBrush(secondary);
             _optionTitleFont.TextAlignment = TextAlignment.Center;
-            dc.DrawText(searching ? $"Aucun résultat pour « {_searchQuery} »" : "Aucune application épinglée",
-                _optionTitleFont, new Vortice.Mathematics.Rect(20f, AppsGridTop + 34f, CardW - 40f, 28f), sBrush);
+            dc.DrawText(searching ? $"Aucun résultat pour « {_searchQuery} »" : "Aucune application",
+                _optionTitleFont, new Vortice.Mathematics.Rect(20f, GroupsTop + 40f, CardW - 40f, 28f), sb);
         }
         else
         {
             for (int i = 0; i < _displayedItems.Count; i++)
             {
-                int row = i / Cols;
-                int col = i % Cols;
-                float cx = GridPadX + col * CellW;
-                float cy = AppsGridTop + row * CellH - _scrollOffset;
+                int row = i / AllAppsCols;
+                int col = i % AllAppsCols;
+                float cx = GridPadX + col * AllAppsCellW;
+                float cy = GroupsTop + row * AllAppsCellH - _scrollOffset;
 
-                if (cy + CellH < AppsGridTop - 4f || cy > gridBottom + 4f)
+                if (cy + AllAppsCellH < GroupsTop - 4f || cy > FullAppsBottom + 4f)
                     continue;
 
-                var cellRect = new RectangleF(cx + 2f, cy + 2f, CellW - 4f, CellH - 4f);
+                var entry = _displayedItems[i];
+                var cellRect = new RectangleF(cx + 2f, cy + 2f, AllAppsCellW - 4f, AllAppsCellH - 4f);
+                string hitId = $"exp_item_{i}";
                 if (!_powerMenuOpen)
-                    _appHits.Add((cellRect, i));
+                    _hits.Add((hitId, cellRect, () => LaunchEntry(entry), entry.App, entry.Setting));
 
-                float hov = GetTileHover(i);
-                bool pressed = _pressedAppIndex == i;
-
-                float delay = MathF.Min(i, 12) * 0.010f;
-                float ct = Math.Clamp((_contentTransitionElapsed - delay) / (_isSoftTransition ? 0.16f : 0.22f), 0f, 1f);
-                float ease = EaseOutCubic(ct);
-                float itemAlpha = _isSoftTransition ? (0.5f + 0.5f * ease) : ease;
-                float itemDy = (1f - ease) * (_isSoftTransition ? 4f : 8f);
-                float pressScale = pressed ? (1f - 0.06f * _pressSquish) : 1f;
-
-                var drawRect = new RectangleF(cellRect.X, cellRect.Y + itemDy, cellRect.Width, cellRect.Height);
-
+                float hov = GetHover(hitId);
                 if (hov > 0.01f)
                 {
-                    Color4 hovBg = dark
-                        ? new Color4(1f, 1f, 1f, 0.085f * hov * itemAlpha)
-                        : new Color4(0f, 0f, 0f, 0.055f * hov * itemAlpha);
-                    using var hb = dc.CreateSolidColorBrush(hovBg);
-                    dc.FillRoundedRectangle(new RoundedRectangle(drawRect, 10f, 10f), hb);
+                    using var hb = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.09f * hov) : new Color4(0f, 0f, 0f, 0.06f * hov));
+                    dc.FillRoundedRectangle(new RoundedRectangle(cellRect, 11f, 11f), hb);
                 }
 
-                var entry = _displayedItems[i];
-                float baseIcon = 31f;
-                float iconSize = baseIcon * (1f + 0.06f * hov) * pressScale;
-                float iconCx = drawRect.X + drawRect.Width * 0.5f;
-                float iconCy = drawRect.Y + 25f - 1.0f * hov;
-                var iconRect = new RectangleF(iconCx - iconSize * 0.5f, iconCy - iconSize * 0.5f, iconSize, iconSize);
+                float iconSize = 32f * (1f + 0.06f * hov);
+                float icx = cellRect.X + cellRect.Width * 0.5f;
+                float icy = cellRect.Y + 24f - 1f * hov;
+                var iconRect = new RectangleF(icx - iconSize * 0.5f, icy - iconSize * 0.5f, iconSize, iconSize);
 
                 if (entry.App is not null)
-                {
-                    nint hIcon = _iconService.GetIconForPath(entry.App.LaunchPath);
-                    if (hIcon != 0)
-                    {
-                        string cacheKey = $"start_matte|{hIcon}|{entry.App.LaunchPath}";
-                        ID2D1Bitmap1? baked = _d2d.GetOrBakeTileBitmap(cacheKey, 128, (bdc, sz) =>
-                        {
-                            using ID2D1Bitmap? raw = _d2d.CreateBitmapFromHIcon(bdc, hIcon);
-                            if (raw is not null)
-                            {
-                                bdc.DrawBitmap(raw, new Vortice.RawRectF(0f, 0f, sz, sz),
-                                    1f, InterpolationMode.HighQualityCubic, null, null);
-                            }
-                        });
-
-                        if (baked is not null)
-                        {
-                            dc.DrawBitmap(baked, new Vortice.RawRectF(iconRect.X, iconRect.Y, iconRect.Right, iconRect.Bottom),
-                                itemAlpha, InterpolationMode.HighQualityCubic, null, null);
-                        }
-                    }
-                    else
-                    {
-                        DrawFallbackInitialBadge(dc, iconRect, entry.DisplayName, accent, itemAlpha);
-                    }
-                }
+                    DrawAppIcon(dc, entry.App, iconRect, accent, 1f);
                 else if (entry.Setting is not null)
-                {
-                    DrawSettingBadge(dc, iconRect, entry.Setting.IconKind, accent, itemAlpha);
-                }
+                    DrawSettingTile(dc, iconRect, entry.Setting.IconKind, accent);
 
-                // Crisp centered label directly under icon (matching screenshot typography!)
-                string label = Truncate(entry.DisplayName, 13);
-                using var lblBrush = dc.CreateSolidColorBrush(WithAlpha(hov > 0.25f ? primary : new Color4(primary.R, primary.G, primary.B, 0.88f), itemAlpha));
+                using var lb = dc.CreateSolidColorBrush(hov > 0.25f ? primary : new Color4(primary.R, primary.G, primary.B, 0.88f));
                 _itemNameFont.TextAlignment = TextAlignment.Center;
-                dc.DrawText(label, _itemNameFont,
-                    new Vortice.Mathematics.Rect(drawRect.X + 1f, drawRect.Y + 48f, drawRect.Width - 2f, 18f), lblBrush);
+                dc.DrawText(Truncate(entry.DisplayName, 13), _itemNameFont,
+                    new Vortice.Mathematics.Rect(cellRect.X + 2f, cellRect.Y + 46f, cellRect.Width - 4f, 18f), lb);
             }
         }
 
         dc.PopAxisAlignedClip();
 
-        // Sleek minimal scrollbar when scrollable
         if (_maxScroll > 1f)
         {
-            float viewH = gridBottom - AppsGridTop;
+            float viewH = FullAppsBottom - GroupsTop;
             float trackH = viewH - 12f;
-            float thumbH = MathF.Max(26f, trackH * (viewH / (viewH + _maxScroll)));
-            float thumbY = AppsGridTop + 6f + (trackH - thumbH) * (_scrollOffset / _maxScroll);
-            using var sbBrush = dc.CreateSolidColorBrush(dark
+            float thumbH = MathF.Max(28f, trackH * (viewH / (viewH + _maxScroll)));
+            float thumbY = GroupsTop + 6f + (trackH - thumbH) * (_scrollOffset / _maxScroll);
+            using var sb = dc.CreateSolidColorBrush(dark
                 ? new Color4(1f, 1f, 1f, 0.28f * _scrollBarAlpha)
                 : new Color4(0f, 0f, 0f, 0.24f * _scrollBarAlpha));
-            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(CardW - 7f, thumbY, 3.2f, thumbH), 1.6f, 1.6f), sbBrush);
+            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(CardW - 7f, thumbY, 3.2f, thumbH), 1.6f, 1.6f), sb);
         }
     }
 
-    private void DrawQuickOptionsGrid(ID2D1DeviceContext dc, bool dark, Color4 primary, Color4 secondary, Color4 accent)
+    private void DrawAppIcon(ID2D1DeviceContext dc, StartMenuAppItem app, RectangleF rect, Color4 accent, float alpha)
     {
-        bool startDark = IsDark;
-        (string Id, string Title, string Sub, int IconKind, Action OnClick)[] options =
-        [
-            ("opt_wifi", "Wi-Fi & Réseau", _networkStatus, 0, () => { Close(); _onOpenNetwork(); }),
-            ("opt_bright", "Luminosité", _brightnessStatus, 1, () => { Close(); _onOpenBrightness(); }),
-            ("opt_bt", "Bluetooth", "Appareils & audio", 2, () => { Close(); ShellActions.OpenSettingsUri("ms-settings:bluetooth"); }),
-            ("opt_audio", "Son & Volume", _audioStatus, 3, () => { Close(); _onOpenAudio(); }),
-            ("opt_winset", "Paramètres Windows", "Système Windows 11", 4, () => { Close(); ShellActions.OpenSettingsUri("ms-settings:"); }),
-            ("opt_glassset", "Réglages GlassBar", startDark ? "Thème sombre · Changer" : "Thème clair · Changer", 5, () => { Close(); _onOpenSettings(); })
-        ];
-
-        const float padX = 16f;
-        const float gapX = 12f;
-        const float gapY = 6f;
-        float colW = (CardW - padX * 2f - gapX) * 0.5f; // 256
-        const float rowH = 52f;
-
-        for (int i = 0; i < options.Length; i++)
+        nint hIcon = _iconService.GetIconForPath(app.LaunchPath);
+        if (hIcon != 0)
         {
-            var opt = options[i];
-            int r = i / 2;
-            int c = i % 2;
-            float rx = padX + c * (colW + gapX);
-            float ry = QuickGridTop + r * (rowH + gapY);
-            var rect = new RectangleF(rx, ry, colW, rowH);
-
-            if (!_powerMenuOpen)
-                _btnHits.Add((opt.Id, rect, opt.OnClick));
-
-            float hov = GetBtnHover(opt.Id);
-            bool pressed = _pressedBtnId == opt.Id;
-            float shiftY = pressed ? 0.6f * _pressSquish : 0f;
-            var drawRect = new RectangleF(rect.X, rect.Y + shiftY, rect.Width, rect.Height);
-
-            if (hov > 0.01f)
+            string cacheKey = $"start_cat|{hIcon}|{app.LaunchPath}";
+            ID2D1Bitmap1? baked = _d2d.GetOrBakeTileBitmap(cacheKey, 128, (bdc, sz) =>
             {
-                Color4 hBg = dark
-                    ? new Color4(1f, 1f, 1f, 0.075f * hov)
-                    : new Color4(0f, 0f, 0f, 0.052f * hov);
-                using var hb = dc.CreateSolidColorBrush(hBg);
-                dc.FillRoundedRectangle(new RoundedRectangle(drawRect, 10f, 10f), hb);
+                using ID2D1Bitmap? raw = _d2d.CreateBitmapFromHIcon(bdc, hIcon);
+                if (raw is not null)
+                    bdc.DrawBitmap(raw, new Vortice.RawRectF(0f, 0f, sz, sz), 1f, InterpolationMode.HighQualityCubic, null, null);
+            });
+            if (baked is not null)
+            {
+                dc.DrawBitmap(baked, new Vortice.RawRectF(rect.X, rect.Y, rect.Right, rect.Bottom), alpha, InterpolationMode.HighQualityCubic, null, null);
+                return;
             }
-
-            // Soft circular/squircle icon chip on left
-            float chipSize = 32f;
-            float chipX = drawRect.X + 10f;
-            float chipY = drawRect.Y + (drawRect.Height - chipSize) * 0.5f;
-            var chipRect = new RectangleF(chipX, chipY, chipSize, chipSize);
-            Color4 chipBg = dark
-                ? new Color4(1f, 1f, 1f, 0.07f + 0.06f * hov)
-                : new Color4(0f, 0f, 0f, 0.055f + 0.045f * hov);
-            using (var cb = dc.CreateSolidColorBrush(chipBg))
-                dc.FillRoundedRectangle(new RoundedRectangle(chipRect, 8f, 8f), cb);
-
-            Color4 iconCol = opt.IconKind switch
-            {
-                0 => accent,                                          // Wi-Fi blue
-                1 => new Color4(0.95f, 0.62f, 0.14f, 1f),             // Brightness warm amber
-                2 => accent,                                          // Bluetooth blue
-                3 => new Color4(0.20f, 0.74f, 0.48f, 1f),             // Audio emerald
-                4 => secondary,                                       // Windows Settings
-                _ => new Color4(0.56f, 0.42f, 0.96f, 1f)              // GlassBar Settings violet
-            };
-            using (var ib = dc.CreateSolidColorBrush(iconCol))
-                DrawQuickOptionIcon(dc, opt.IconKind, chipX + chipSize * 0.5f, chipY + chipSize * 0.5f, ib);
-
-            // Title + live status subtitle
-            float textX = chipRect.Right + 11f;
-            float textW = drawRect.Right - textX - 20f;
-            using (var pb = dc.CreateSolidColorBrush(primary))
-            {
-                _optionTitleFont.TextAlignment = TextAlignment.Leading;
-                dc.DrawText(opt.Title, _optionTitleFont, new Vortice.Mathematics.Rect(textX, drawRect.Y + 9.0f, textW, 17f), pb);
-            }
-            using (var sb = dc.CreateSolidColorBrush(secondary))
-            {
-                _optionSubFont.TextAlignment = TextAlignment.Leading;
-                dc.DrawText(Truncate(opt.Sub, 28), _optionSubFont, new Vortice.Mathematics.Rect(textX, drawRect.Y + 27.0f, textW, 15f), sb);
-            }
-
-            // Minimal right chevron '>'
-            float chevX = drawRect.Right - 12f + 1.5f * hov;
-            float chevY = drawRect.Y + drawRect.Height * 0.5f;
-            using var chevBrush = dc.CreateSolidColorBrush(WithAlpha(secondary, 0.55f + 0.45f * hov));
-            dc.DrawLine(new Vector2(chevX - 2.2f, chevY - 3.6f), new Vector2(chevX + 1.6f, chevY), chevBrush, 1.35f);
-            dc.DrawLine(new Vector2(chevX + 1.6f, chevY), new Vector2(chevX - 2.2f, chevY + 3.6f), chevBrush, 1.35f);
         }
+
+        using var bg = dc.CreateSolidColorBrush(WithAlpha(accent, 0.85f * alpha));
+        dc.FillRoundedRectangle(new RoundedRectangle(rect, rect.Width * 0.24f, rect.Width * 0.24f), bg);
+        string ch = string.IsNullOrWhiteSpace(app.Name) ? "A" : app.Name.Trim()[0].ToString().ToUpperInvariant();
+        using var wb = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.96f * alpha));
+        _sectionFont.TextAlignment = TextAlignment.Center;
+        dc.DrawText(ch, _sectionFont, new Vortice.Mathematics.Rect(rect.X, rect.Y, rect.Width, rect.Height), wb);
     }
 
-    private void DrawFooterBar(ID2D1DeviceContext dc, bool dark, Color4 footerBg, Color4 dividerCol, Color4 primary, Color4 secondary, Color4 accent)
+    private static void DrawSettingTile(ID2D1DeviceContext dc, RectangleF r, SettingIconKind kind, Color4 accent)
     {
-        using (var fb = dc.CreateSolidColorBrush(footerBg))
+        Color4 col = kind switch
+        {
+            SettingIconKind.Wifi or SettingIconKind.Network or SettingIconKind.Bluetooth or SettingIconKind.Globe => accent,
+            SettingIconKind.Display or SettingIconKind.Palette => new Color4(0.56f, 0.38f, 0.95f, 1f),
+            SettingIconKind.Sound or SettingIconKind.Mic => new Color4(0.95f, 0.34f, 0.42f, 1f),
+            SettingIconKind.Battery or SettingIconKind.Shield => new Color4(0.18f, 0.74f, 0.46f, 1f),
+            _ => new Color4(0.45f, 0.48f, 0.54f, 1f)
+        };
+        using var bg = dc.CreateSolidColorBrush(col);
+        dc.FillRoundedRectangle(new RoundedRectangle(r, 9f, 9f), bg);
+        using var wb = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.96f));
+        DrawQuickGlyph(dc, 2, r.X + r.Width * 0.5f, r.Y + r.Height * 0.5f, wb);
+    }
+
+    private void DrawFooterBar(ID2D1DeviceContext dc, bool dark, Color4 dividerCol, Color4 primary, Color4 secondary, Color4 accent)
+    {
+        using (var fb = dc.CreateSolidColorBrush(dark ? new Color4(0f, 0f, 0f, 0.16f) : new Color4(0f, 0f, 0f, 0.04f)))
             dc.FillRectangle(new Vortice.RawRectF(0f, FooterY, CardW, CardH), fb);
 
         using (var db = dc.CreateSolidColorBrush(dividerCol))
-            dc.DrawLine(new Vector2(0f, FooterY + 0.5f), new Vector2(CardW, FooterY + 0.5f), db, 1.0f);
+            dc.DrawLine(new Vector2(0f, FooterY + 0.5f), new Vector2(CardW, FooterY + 0.5f), db, 0.9f);
 
-        // Left: Outlined user avatar circle + Windows username (exact reference match!)
         float cy = FooterY + FooterH * 0.5f;
-        float avCx = 27f;
-        using (var avRim = dc.CreateSolidColorBrush(WithAlpha(primary, 0.55f)))
+        float avCx = 30f;
+        using (var av = dc.CreateSolidColorBrush(WithAlpha(primary, 0.65f)))
         {
-            dc.DrawEllipse(new Ellipse(new Vector2(avCx, cy), 11f, 11f), avRim, 1.25f);
-            dc.DrawEllipse(new Ellipse(new Vector2(avCx, cy - 2.4f), 3.0f, 3.0f), avRim, 1.25f);
-            dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(avCx - 5.2f, cy + 2.2f, 10.4f, 4.8f), 3.0f, 3.0f), avRim, 1.2f);
+            dc.DrawEllipse(new Ellipse(new Vector2(avCx, cy), 11.5f, 11.5f), av, 1.3f);
+            dc.DrawEllipse(new Ellipse(new Vector2(avCx, cy - 2.4f), 3.0f, 3.0f), av, 1.25f);
+            dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(avCx - 5.2f, cy + 2.2f, 10.4f, 4.8f), 3f, 3f), av, 1.2f);
         }
 
         string userName = string.IsNullOrWhiteSpace(Environment.UserName) ? "Utilisateur" : Environment.UserName;
-        using (var uBrush = dc.CreateSolidColorBrush(primary))
+        using (var ub = dc.CreateSolidColorBrush(primary))
         {
             _footerUserFont.TextAlignment = TextAlignment.Leading;
-            dc.DrawText(Truncate(userName, 24), _footerUserFont, new Vortice.Mathematics.Rect(46f, FooterY, 220f, FooterH), uBrush);
+            dc.DrawText(Truncate(userName, 26), _footerUserFont, new Vortice.Mathematics.Rect(50f, FooterY, 240f, FooterH), ub);
         }
 
-        // Right: 3 sleek icon buttons (Settings Sliders | All Apps 2x2 Grid | Power)
-        const float btnSize = 30f;
+        const float btnSize = 32f;
         const float btnGap = 6f;
-        float powerX = CardW - 14f - btnSize;
+        float powerX = CardW - 18f - btnSize;
         float appsX = powerX - btnGap - btnSize;
         float settingsX = appsX - btnGap - btnSize;
         float btnY = FooterY + (FooterH - btnSize) * 0.5f;
 
-        (string Id, float X, int Kind, bool Active, Action OnClick)[] footerBtns =
+        (string Id, float X, int Kind, bool Active, Action OnClick)[] btns =
         [
             ("foot_settings", settingsX, 0, false, () => { Close(); _onOpenSettings(); }),
             ("foot_allapps", appsX, 1, _showAllApps, () =>
             {
                 _powerMenuOpen = false;
+                _expandedGroup = null;
                 _searchQuery = string.Empty;
                 _showAllApps = !_showAllApps;
                 _scrollOffset = 0f;
                 _targetScrollOffset = 0f;
                 RebuildDisplayedApps();
-                TriggerContentTransition(soft: true);
+                TriggerContentTransition();
                 Redraw();
             }),
             ("foot_power", powerX, 2, _powerMenuOpen, () =>
@@ -1049,49 +1052,46 @@ internal sealed class GlassStartMenuWindow : IDisposable
             })
         ];
 
-        foreach (var b in footerBtns)
+        foreach (var b in btns)
         {
-            var rect = new RectangleF(b.X, btnY, btnSize, btnSize);
-            _btnHits.Add((b.Id, rect, b.OnClick));
+            var r = new RectangleF(b.X, btnY, btnSize, btnSize);
+            _hits.Add((b.Id, r, b.OnClick, null, null));
 
-            float hov = GetBtnHover(b.Id);
+            float hov = GetHover(b.Id);
             if (b.Active || hov > 0.01f)
             {
                 Color4 bg = b.Active
-                    ? new Color4(accent.R, accent.G, accent.B, dark ? 0.24f : 0.16f)
+                    ? new Color4(accent.R, accent.G, accent.B, dark ? 0.26f : 0.16f)
                     : (dark ? new Color4(1f, 1f, 1f, 0.10f * hov) : new Color4(0f, 0f, 0f, 0.07f * hov));
                 using var bb = dc.CreateSolidColorBrush(bg);
-                dc.FillRoundedRectangle(new RoundedRectangle(rect, 8f, 8f), bb);
+                dc.FillRoundedRectangle(new RoundedRectangle(r, 9f, 9f), bb);
             }
 
-            Color4 col = b.Active ? accent : (hov > 0.2f ? primary : WithAlpha(primary, 0.78f));
-            using var ib = dc.CreateSolidColorBrush(col);
-            DrawFooterIcon(dc, b.Kind, rect.X + rect.Width * 0.5f, rect.Y + rect.Height * 0.5f, ib);
+            using var ib = dc.CreateSolidColorBrush(b.Active ? accent : (hov > 0.2f ? primary : WithAlpha(primary, 0.80f)));
+            DrawFooterGlyph(dc, b.Kind, r.X + btnSize * 0.5f, r.Y + btnSize * 0.5f, ib);
         }
     }
 
-    private void DrawInlinePowerPopover(ID2D1DeviceContext dc, bool dark, Color4 cardBg, Color4 rimCol, Color4 primary, Color4 secondary)
+    private void DrawInlinePowerPopover(ID2D1DeviceContext dc, bool dark, Color4 primary)
     {
-        const float popW = 166f;
+        const float popW = 172f;
         const float itemH = 34f;
         const float pad = 6f;
         float popH = pad * 2f + itemH * 4f;
-        float popX = CardW - 14f - popW;
+        float popX = CardW - 18f - popW;
         float popY = FooterY - popH - 6f;
         var popRect = new RectangleF(popX, popY, popW, popH);
-        var popRr = new RoundedRectangle(popRect, 12f, 12f);
+        var popRr = new RoundedRectangle(popRect, 13f, 13f);
 
-        // Soft grounding shadow
-        using (var sh = dc.CreateSolidColorBrush(new Color4(0f, 0f, 0f, dark ? 0.42f : 0.18f)))
-            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(popX, popY + 3f, popW, popH), 12f, 12f), sh);
+        using (var sh = dc.CreateSolidColorBrush(new Color4(0f, 0f, 0f, dark ? 0.48f : 0.20f)))
+            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(popX, popY + 3f, popW, popH), 13f, 13f), sh);
 
-        Color4 popFill = dark ? new Color4(0.145f, 0.155f, 0.185f, 1f) : new Color4(0.985f, 0.983f, 0.975f, 1f);
-        using (var fb = dc.CreateSolidColorBrush(popFill))
-            dc.FillRoundedRectangle(popRr, fb);
-        using (var rb = dc.CreateSolidColorBrush(rimCol))
-            dc.DrawRoundedRectangle(popRr, rb, 1.0f);
+        Color4 fill = dark ? new Color4(0.11f, 0.12f, 0.15f, 0.98f) : new Color4(0.98f, 0.98f, 0.97f, 0.98f);
+        Color4 rim = dark ? new Color4(1f, 1f, 1f, 0.14f) : new Color4(0f, 0f, 0f, 0.10f);
+        using (var fb = dc.CreateSolidColorBrush(fill)) dc.FillRoundedRectangle(popRr, fb);
+        using (var rb = dc.CreateSolidColorBrush(rim)) dc.DrawRoundedRectangle(popRr, rb, 0.9f);
 
-        Color4 macRed = new(0.95f, 0.28f, 0.26f, 1f);
+        Color4 macRed = new(0.95f, 0.30f, 0.28f, 1f);
         (string Id, string Label, bool Danger, Action OnClick)[] actions =
         [
             ("pwr_lock", "Verrouiller", false, () => { Close(); ShellActions.LockSession(); }),
@@ -1104,14 +1104,14 @@ internal sealed class GlassStartMenuWindow : IDisposable
         {
             var a = actions[i];
             var r = new RectangleF(popX + pad, popY + pad + i * itemH, popW - pad * 2f, itemH);
-            _btnHits.Add((a.Id, r, a.OnClick));
+            _hits.Add((a.Id, r, a.OnClick, null, null));
 
-            float hov = GetBtnHover(a.Id);
+            float hov = GetHover(a.Id);
             if (hov > 0.01f)
             {
                 Color4 hBg = a.Danger
-                    ? new Color4(macRed.R, macRed.G, macRed.B, 0.15f * hov)
-                    : (dark ? new Color4(1f, 1f, 1f, 0.09f * hov) : new Color4(0f, 0f, 0f, 0.06f * hov));
+                    ? new Color4(macRed.R, macRed.G, macRed.B, 0.16f * hov)
+                    : (dark ? new Color4(1f, 1f, 1f, 0.10f * hov) : new Color4(0f, 0f, 0f, 0.06f * hov));
                 using var hb = dc.CreateSolidColorBrush(hBg);
                 dc.FillRoundedRectangle(new RoundedRectangle(r, 8f, 8f), hb);
             }
@@ -1122,126 +1122,66 @@ internal sealed class GlassStartMenuWindow : IDisposable
         }
     }
 
-    private static void DrawQuickOptionIcon(ID2D1DeviceContext dc, int kind, float cx, float cy, ID2D1Brush b)
+    private static void DrawQuickGlyph(ID2D1DeviceContext dc, int kind, float cx, float cy, ID2D1Brush b)
     {
         switch (kind)
         {
-            case 0: // Wi-Fi
-                dc.FillEllipse(new Ellipse(new Vector2(cx, cy + 4.4f), 1.5f, 1.5f), b);
-                dc.DrawLine(new Vector2(cx - 3.2f, cy + 1.4f), new Vector2(cx, cy - 0.3f), b, 1.45f);
-                dc.DrawLine(new Vector2(cx, cy - 0.3f), new Vector2(cx + 3.2f, cy + 1.4f), b, 1.45f);
-                dc.DrawLine(new Vector2(cx - 5.8f, cy - 1.6f), new Vector2(cx, cy - 4.4f), b, 1.5f);
-                dc.DrawLine(new Vector2(cx, cy - 4.4f), new Vector2(cx + 5.8f, cy - 1.6f), b, 1.5f);
+            case 0: // Control Center dual toggles
+                dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(cx - 5.2f, cy - 4.4f, 10.4f, 3.8f), 1.9f, 1.9f), b, 1.15f);
+                dc.FillEllipse(new Ellipse(new Vector2(cx + 2.8f, cy - 2.5f), 1.4f, 1.4f), b);
+                dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(cx - 5.2f, cy + 0.6f, 10.4f, 3.8f), 1.9f, 1.9f), b, 1.15f);
+                dc.FillEllipse(new Ellipse(new Vector2(cx - 2.8f, cy + 2.5f), 1.4f, 1.4f), b);
                 break;
 
-            case 1: // Brightness sun
-                dc.DrawEllipse(new Ellipse(new Vector2(cx, cy), 3.3f, 3.3f), b, 1.45f);
-                for (int i = 0; i < 8; i++)
-                {
-                    float ang = i * MathF.PI / 4f;
-                    dc.DrawLine(
-                        new Vector2(cx + MathF.Cos(ang) * 5.0f, cy + MathF.Sin(ang) * 5.0f),
-                        new Vector2(cx + MathF.Cos(ang) * 6.8f, cy + MathF.Sin(ang) * 6.8f),
-                        b, 1.3f);
-                }
+            case 1: // Wi-Fi
+                dc.FillEllipse(new Ellipse(new Vector2(cx, cy + 3.6f), 1.3f, 1.3f), b);
+                dc.DrawLine(new Vector2(cx - 2.6f, cy + 1.0f), new Vector2(cx, cy - 0.3f), b, 1.3f);
+                dc.DrawLine(new Vector2(cx, cy - 0.3f), new Vector2(cx + 2.6f, cy + 1.0f), b, 1.3f);
+                dc.DrawLine(new Vector2(cx - 4.8f, cy - 1.4f), new Vector2(cx, cy - 3.6f), b, 1.35f);
+                dc.DrawLine(new Vector2(cx, cy - 3.6f), new Vector2(cx + 4.8f, cy - 1.4f), b, 1.35f);
                 break;
 
-            case 2: // Bluetooth
-                dc.DrawLine(new Vector2(cx, cy - 6.0f), new Vector2(cx, cy + 6.0f), b, 1.45f);
-                dc.DrawLine(new Vector2(cx, cy - 6.0f), new Vector2(cx + 3.8f, cy - 2.6f), b, 1.45f);
-                dc.DrawLine(new Vector2(cx + 3.8f, cy - 2.6f), new Vector2(cx - 3.4f, cy + 2.8f), b, 1.45f);
-                dc.DrawLine(new Vector2(cx, cy + 6.0f), new Vector2(cx + 3.8f, cy + 2.6f), b, 1.45f);
-                dc.DrawLine(new Vector2(cx + 3.8f, cy + 2.6f), new Vector2(cx - 3.4f, cy - 2.8f), b, 1.45f);
-                break;
-
-            case 3: // Audio speaker
-                dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(cx - 5.6f, cy - 2.2f, 3.0f, 4.4f), 0.7f, 0.7f), b);
-                dc.DrawLine(new Vector2(cx - 2.6f, cy - 2.2f), new Vector2(cx + 1.2f, cy - 5.2f), b, 1.45f);
-                dc.DrawLine(new Vector2(cx + 1.2f, cy - 5.2f), new Vector2(cx + 1.2f, cy + 5.2f), b, 1.45f);
-                dc.DrawLine(new Vector2(cx - 2.6f, cy + 2.2f), new Vector2(cx + 1.2f, cy + 5.2f), b, 1.45f);
-                dc.DrawLine(new Vector2(cx + 3.6f, cy - 2.2f), new Vector2(cx + 4.8f, cy), b, 1.35f);
-                dc.DrawLine(new Vector2(cx + 4.8f, cy), new Vector2(cx + 3.6f, cy + 2.2f), b, 1.35f);
-                break;
-
-            case 4: // Gear (Windows Settings)
-                dc.DrawEllipse(new Ellipse(new Vector2(cx, cy), 3.1f, 3.1f), b, 1.45f);
+            case 2: // Gear
+                dc.DrawEllipse(new Ellipse(new Vector2(cx, cy), 2.5f, 2.5f), b, 1.3f);
                 for (int i = 0; i < 6; i++)
                 {
                     float ang = i * MathF.PI / 3f;
-                    dc.DrawLine(
-                        new Vector2(cx + MathF.Cos(ang) * 4.4f, cy + MathF.Sin(ang) * 4.4f),
-                        new Vector2(cx + MathF.Cos(ang) * 6.4f, cy + MathF.Sin(ang) * 6.4f),
-                        b, 1.55f);
+                    dc.DrawLine(new Vector2(cx + MathF.Cos(ang) * 3.6f, cy + MathF.Sin(ang) * 3.6f),
+                                new Vector2(cx + MathF.Cos(ang) * 5.2f, cy + MathF.Sin(ang) * 5.2f), b, 1.35f);
                 }
                 break;
 
-            case 5: // Sliders (GlassBar Settings)
-                DrawFooterIcon(dc, 0, cx, cy, b);
+            case 3: // Sliders
+                DrawFooterGlyph(dc, 0, cx, cy, b);
                 break;
         }
     }
 
-    private static void DrawFooterIcon(ID2D1DeviceContext dc, int kind, float cx, float cy, ID2D1Brush b)
+    private static void DrawFooterGlyph(ID2D1DeviceContext dc, int kind, float cx, float cy, ID2D1Brush b)
     {
         switch (kind)
         {
-            case 0: // 3 horizontal sliders (matching screenshot!)
-                dc.DrawLine(new Vector2(cx - 5.8f, cy - 4.0f), new Vector2(cx + 5.8f, cy - 4.0f), b, 1.35f);
-                dc.FillEllipse(new Ellipse(new Vector2(cx - 2.0f, cy - 4.0f), 1.8f, 1.8f), b);
-                dc.DrawLine(new Vector2(cx - 5.8f, cy), new Vector2(cx + 5.8f, cy), b, 1.35f);
-                dc.FillEllipse(new Ellipse(new Vector2(cx + 2.2f, cy), 1.8f, 1.8f), b);
-                dc.DrawLine(new Vector2(cx - 5.8f, cy + 4.0f), new Vector2(cx + 5.8f, cy + 4.0f), b, 1.35f);
-                dc.FillEllipse(new Ellipse(new Vector2(cx - 0.8f, cy + 4.0f), 1.8f, 1.8f), b);
+            case 0: // Sliders
+                dc.DrawLine(new Vector2(cx - 5.5f, cy - 3.8f), new Vector2(cx + 5.5f, cy - 3.8f), b, 1.35f);
+                dc.FillEllipse(new Ellipse(new Vector2(cx - 1.8f, cy - 3.8f), 1.7f, 1.7f), b);
+                dc.DrawLine(new Vector2(cx - 5.5f, cy), new Vector2(cx + 5.5f, cy), b, 1.35f);
+                dc.FillEllipse(new Ellipse(new Vector2(cx + 2.0f, cy), 1.7f, 1.7f), b);
+                dc.DrawLine(new Vector2(cx - 5.5f, cy + 3.8f), new Vector2(cx + 5.5f, cy + 3.8f), b, 1.35f);
+                dc.FillEllipse(new Ellipse(new Vector2(cx - 0.6f, cy + 3.8f), 1.7f, 1.7f), b);
                 break;
 
-            case 1: // 2x2 outlined rounded squares (All apps, matching screenshot!)
-                dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(cx - 5.4f, cy - 5.4f, 4.5f, 4.5f), 1.2f, 1.2f), b, 1.35f);
-                dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(cx + 0.9f, cy - 5.4f, 4.5f, 4.5f), 1.2f, 1.2f), b, 1.35f);
-                dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(cx - 5.4f, cy + 0.9f, 4.5f, 4.5f), 1.2f, 1.2f), b, 1.35f);
-                dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(cx + 0.9f, cy + 0.9f, 4.5f, 4.5f), 1.2f, 1.2f), b, 1.35f);
+            case 1: // 2x2 Grid
+                dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(cx - 5.2f, cy - 5.2f, 4.3f, 4.3f), 1.1f, 1.1f), b, 1.3f);
+                dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(cx + 0.9f, cy - 5.2f, 4.3f, 4.3f), 1.1f, 1.1f), b, 1.3f);
+                dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(cx - 5.2f, cy + 0.9f, 4.3f, 4.3f), 1.1f, 1.1f), b, 1.3f);
+                dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(cx + 0.9f, cy + 0.9f, 4.3f, 4.3f), 1.1f, 1.1f), b, 1.3f);
                 break;
 
-            case 2: // Power glyph (matching screenshot!)
-                dc.DrawEllipse(new Ellipse(new Vector2(cx, cy + 0.8f), 5.2f, 5.2f), b, 1.45f);
-                dc.DrawLine(new Vector2(cx, cy - 5.8f), new Vector2(cx, cy + 0.4f), b, 1.6f);
+            case 2: // Power
+                dc.DrawEllipse(new Ellipse(new Vector2(cx, cy + 0.8f), 5.0f, 5.0f), b, 1.4f);
+                dc.DrawLine(new Vector2(cx, cy - 5.6f), new Vector2(cx, cy + 0.4f), b, 1.55f);
                 break;
         }
-    }
-
-    private void DrawFallbackInitialBadge(ID2D1DeviceContext dc, RectangleF r, string name, Color4 accent, float alpha)
-    {
-        using var bg = dc.CreateSolidColorBrush(WithAlpha(accent, 0.88f * alpha));
-        dc.FillRoundedRectangle(new RoundedRectangle(r, 9f, 9f), bg);
-
-        string ch = string.IsNullOrWhiteSpace(name) ? "A" : name.Trim()[0].ToString().ToUpperInvariant();
-        using var wb = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.96f * alpha));
-        _sectionFont.TextAlignment = TextAlignment.Center;
-        dc.DrawText(ch, _sectionFont, new Vortice.Mathematics.Rect(r.X, r.Y, r.Width, r.Height), wb);
-    }
-
-    private static void DrawSettingBadge(ID2D1DeviceContext dc, RectangleF r, SettingIconKind kind, Color4 accent, float alpha)
-    {
-        Color4 bgCol = kind switch
-        {
-            SettingIconKind.Wifi or SettingIconKind.Network or SettingIconKind.Bluetooth or SettingIconKind.Globe => accent,
-            SettingIconKind.Display or SettingIconKind.Palette => new Color4(0.56f, 0.38f, 0.95f, 1f),
-            SettingIconKind.Sound or SettingIconKind.Mic => new Color4(0.95f, 0.34f, 0.42f, 1f),
-            SettingIconKind.Battery or SettingIconKind.Shield => new Color4(0.18f, 0.74f, 0.46f, 1f),
-            _ => new Color4(0.45f, 0.48f, 0.54f, 1f)
-        };
-
-        using var bg = dc.CreateSolidColorBrush(WithAlpha(bgCol, 0.92f * alpha));
-        dc.FillRoundedRectangle(new RoundedRectangle(r, 9f, 9f), bg);
-
-        using var wb = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.96f * alpha));
-        DrawQuickOptionIcon(dc, kind switch
-        {
-            SettingIconKind.Wifi => 0,
-            SettingIconKind.Display => 1,
-            SettingIconKind.Bluetooth => 2,
-            SettingIconKind.Sound => 3,
-            _ => 4
-        }, r.X + r.Width * 0.5f, r.Y + r.Height * 0.5f, wb);
     }
 
     private static string Truncate(string s, int max) =>
@@ -1270,20 +1210,22 @@ internal sealed class GlassStartMenuWindow : IDisposable
                 int vk = (int)wParam;
                 if (vk == HostWin32.VK_ESCAPE)
                 {
-                    if (_powerMenuOpen)
-                    {
-                        _powerMenuOpen = false;
-                        Redraw();
-                    }
+                    if (_powerMenuOpen) { _powerMenuOpen = false; Redraw(); }
                     else if (!string.IsNullOrEmpty(_searchQuery))
                     {
                         _searchQuery = string.Empty;
                         _scrollOffset = 0f;
                         _targetScrollOffset = 0f;
-                        _tileHover.Clear();
                         ResetCaretBlink();
                         RebuildDisplayedApps();
-                        TriggerContentTransition(soft: true);
+                        Redraw();
+                    }
+                    else if (_expandedGroup is not null)
+                    {
+                        _expandedGroup = null;
+                        _scrollOffset = 0f;
+                        _targetScrollOffset = 0f;
+                        RebuildDisplayedApps();
                         Redraw();
                     }
                     else if (_showAllApps)
@@ -1292,13 +1234,9 @@ internal sealed class GlassStartMenuWindow : IDisposable
                         _scrollOffset = 0f;
                         _targetScrollOffset = 0f;
                         RebuildDisplayedApps();
-                        TriggerContentTransition(soft: true);
                         Redraw();
                     }
-                    else
-                    {
-                        Close();
-                    }
+                    else Close();
                     return 0;
                 }
                 if (vk == HostWin32.VK_BACK && _searchQuery.Length > 0)
@@ -1307,10 +1245,8 @@ internal sealed class GlassStartMenuWindow : IDisposable
                     _searchQuery = _searchQuery[..^1];
                     _scrollOffset = 0f;
                     _targetScrollOffset = 0f;
-                    _tileHover.Clear();
                     ResetCaretBlink();
                     RebuildDisplayedApps();
-                    TriggerContentTransition(soft: true);
                     Redraw();
                     return 0;
                 }
@@ -1329,10 +1265,8 @@ internal sealed class GlassStartMenuWindow : IDisposable
                     _searchQuery += ch;
                     _scrollOffset = 0f;
                     _targetScrollOffset = 0f;
-                    _tileHover.Clear();
                     ResetCaretBlink();
                     RebuildDisplayedApps();
-                    TriggerContentTransition(soft: true);
                     Redraw();
                 }
                 return 0;
@@ -1363,26 +1297,22 @@ internal sealed class GlassStartMenuWindow : IDisposable
 
             case HostWin32.WM_MOUSELEAVE:
                 _trackingLeave = false;
-                if (_hoveredId is not null || _hoveredAppIndex != -1 || _pressedAppIndex != -1 || _pressedBtnId is not null)
+                if (_hoveredId is not null || _pressedId is not null)
                 {
                     _hoveredId = null;
-                    _hoveredAppIndex = -1;
-                    _pressedAppIndex = -1;
-                    _pressedBtnId = null;
+                    _pressedId = null;
                     EnsureAnimRunning();
                 }
                 return 0;
 
             case HostWin32.WM_LBUTTONDOWN:
                 UpdateHover((short)(lParam & 0xFFFF), (short)((lParam >> 16) & 0xFFFF));
-                _pressedBtnId = _hoveredId;
-                _pressedAppIndex = _hoveredAppIndex;
+                _pressedId = _hoveredId;
                 EnsureAnimRunning();
                 return 0;
 
             case HostWin32.WM_LBUTTONUP:
-                _pressedBtnId = null;
-                _pressedAppIndex = -1;
+                _pressedId = null;
                 EnsureAnimRunning();
                 HandleLeftClick((short)(lParam & 0xFFFF), (short)((lParam >> 16) & 0xFFFF));
                 return 0;
@@ -1400,36 +1330,19 @@ internal sealed class GlassStartMenuWindow : IDisposable
         float lx = clientX / _dpiScale - PadDip;
         float ly = clientY / _dpiScale - PadDip;
 
-        string? nextBtn = null;
-        // Iterate backwards so inline power popover hits take priority over buttons underneath
-        for (int i = _btnHits.Count - 1; i >= 0; i--)
+        string? next = null;
+        for (int i = _hits.Count - 1; i >= 0; i--)
         {
-            if (_btnHits[i].Rect.Contains(lx, ly))
+            if (_hits[i].Rect.Contains(lx, ly))
             {
-                nextBtn = _btnHits[i].Id;
+                next = _hits[i].Id;
                 break;
             }
         }
 
-        int nextApp = -1;
-        bool searching = !string.IsNullOrWhiteSpace(_searchQuery);
-        float gridBottom = (searching || _showAllApps) ? FullAppsBottom : HomeAppsGridBottom;
-        if (nextBtn is null && !_powerMenuOpen && ly >= AppsGridTop && ly <= gridBottom)
+        if (next != _hoveredId)
         {
-            foreach (var (rect, idx) in _appHits)
-            {
-                if (rect.Contains(lx, ly))
-                {
-                    nextApp = idx;
-                    break;
-                }
-            }
-        }
-
-        if (nextBtn != _hoveredId || nextApp != _hoveredAppIndex)
-        {
-            _hoveredId = nextBtn;
-            _hoveredAppIndex = nextApp;
+            _hoveredId = next;
             EnsureAnimRunning();
         }
     }
@@ -1437,14 +1350,13 @@ internal sealed class GlassStartMenuWindow : IDisposable
     private void HandleLeftClick(int clientX, int clientY)
     {
         UpdateHover(clientX, clientY);
-
         if (_hoveredId is not null)
         {
-            for (int i = _btnHits.Count - 1; i >= 0; i--)
+            for (int i = _hits.Count - 1; i >= 0; i--)
             {
-                if (_btnHits[i].Id == _hoveredId)
+                if (_hits[i].Id == _hoveredId)
                 {
-                    _btnHits[i].OnClick?.Invoke();
+                    _hits[i].OnClick?.Invoke();
                     return;
                 }
             }
@@ -1454,11 +1366,29 @@ internal sealed class GlassStartMenuWindow : IDisposable
         {
             _powerMenuOpen = false;
             Redraw();
-            return;
         }
+    }
 
-        if (_hoveredAppIndex >= 0 && _hoveredAppIndex < _displayedItems.Count)
-            LaunchEntry(_displayedItems[_hoveredAppIndex]);
+    private void HandleRightClick(int clientX, int clientY)
+    {
+        UpdateHover(clientX, clientY);
+        if (_hoveredId is null) return;
+
+        for (int i = _hits.Count - 1; i >= 0; i--)
+        {
+            if (_hits[i].Id == _hoveredId && (_hits[i].App is not null || _hits[i].Setting is not null))
+            {
+                if (HostWin32.GetCursorPos(out var pt))
+                    _onShowItemContextMenu(_hits[i].App, _hits[i].Setting, pt.X, pt.Y);
+                return;
+            }
+        }
+    }
+
+    private void LaunchApp(StartMenuAppItem app)
+    {
+        Close();
+        StartMenuAppsScanner.Launch(app);
     }
 
     private void LaunchEntry(DisplayedEntry entry)
@@ -1470,21 +1400,10 @@ internal sealed class GlassStartMenuWindow : IDisposable
             WindowsSettingsCatalog.Launch(entry.Setting, _onOpenSettings);
     }
 
-    private void HandleRightClick(int clientX, int clientY)
-    {
-        UpdateHover(clientX, clientY);
-        if (_hoveredAppIndex < 0 || _hoveredAppIndex >= _displayedItems.Count) return;
-
-        var entry = _displayedItems[_hoveredAppIndex];
-        if (!HostWin32.GetCursorPos(out var pt))
-            return;
-
-        _onShowItemContextMenu(entry.App, entry.Setting, pt.X, pt.Y);
-    }
-
     public void RefreshAfterContextAction()
     {
         if (_disposed) return;
+        BuildCategoryGroups();
         RebuildDisplayedApps();
         Redraw();
     }
@@ -1504,19 +1423,13 @@ internal sealed class GlassStartMenuWindow : IDisposable
         _framePacer.Dispose();
 
         HostWin32.KillTimer(Hwnd, CaretTimerId);
-        _cardVisual.Brush = null;
-        _surfaceBrush.Dispose();
-        _surface.Dispose();
-        _cardVisual.Dispose();
-        _shadowVisual.Shadow = null;
-        _dropShadow.Dispose();
-        _shadowVisual.Dispose();
+        _card.Dispose();
         _rootVisual.Dispose();
         _target.Dispose();
         _searchFont.Dispose();
         _sectionFont.Dispose();
+        _groupLabelFont.Dispose();
         _itemNameFont.Dispose();
-        _itemSubFont.Dispose();
         _optionTitleFont.Dispose();
         _optionSubFont.Dispose();
         _footerUserFont.Dispose();

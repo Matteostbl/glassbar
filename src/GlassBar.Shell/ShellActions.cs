@@ -6,6 +6,8 @@ namespace GlassBar.Shell;
 public static class ShellActions
 {
     private const ushort VK_A = 0x41;
+    private const ushort VK_N = 0x4E;
+    private const ushort VK_LSHIFT = 0xA0;
 
     public static void OpenStartMenu()
     {
@@ -32,6 +34,28 @@ public static class ShellActions
         inputs[1] = CreateKeyInput(VK_A, keyUp: false);
         inputs[2] = CreateKeyInput(VK_A, keyUp: true);
         inputs[3] = CreateKeyInput(NativeWin32.VK_LWIN, keyUp: true);
+        NativeWin32.SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<NativeWin32.INPUT>());
+    }
+
+    public static void OpenNotificationCenter()
+    {
+        var inputs = new NativeWin32.INPUT[4];
+        inputs[0] = CreateKeyInput(NativeWin32.VK_LWIN, keyUp: false);
+        inputs[1] = CreateKeyInput(VK_N, keyUp: false);
+        inputs[2] = CreateKeyInput(VK_N, keyUp: true);
+        inputs[3] = CreateKeyInput(NativeWin32.VK_LWIN, keyUp: true);
+        NativeWin32.SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<NativeWin32.INPUT>());
+    }
+
+    public static void OpenScreenSnip()
+    {
+        var inputs = new NativeWin32.INPUT[6];
+        inputs[0] = CreateKeyInput(NativeWin32.VK_LWIN, keyUp: false);
+        inputs[1] = CreateKeyInput(VK_LSHIFT, keyUp: false);
+        inputs[2] = CreateKeyInput(NativeWin32.VK_S, keyUp: false);
+        inputs[3] = CreateKeyInput(NativeWin32.VK_S, keyUp: true);
+        inputs[4] = CreateKeyInput(VK_LSHIFT, keyUp: true);
+        inputs[5] = CreateKeyInput(NativeWin32.VK_LWIN, keyUp: true);
         NativeWin32.SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<NativeWin32.INPUT>());
     }
 

@@ -123,6 +123,8 @@ internal sealed class GlassBarWindow : IDisposable
     public Action<nint>? OnActivateOrToggleWindow { get; set; }
     public Action<GlassBarWindow, int, int>? OnShowStartContextMenu { get; set; }
     public Action<float, bool>? OnStartButtonWidthChanged { get; set; }
+    public Action<GlassBarWindow, int, int>? OnShowControlCenter { get; set; }
+    public Action? OnShowNotifications { get; set; }
 
     /// <summary>
     /// Returns the exact physical screen coordinates (center X, dock top entry Y, tile width px)
@@ -198,8 +200,12 @@ internal sealed class GlassBarWindow : IDisposable
     private RectangleF _bgAppsRect;
     private bool _bgAppsOpen;
     private RectangleF _networkRect;
+    private RectangleF _controlsPillRect;
+    private RectangleF _controlsBtnRect;
     private RectangleF _brightnessRect;
     private RectangleF _volumeRect;
+    private RectangleF _notifRect;
+    private int _brightnessPercent = 80;
     private bool _showSystem;
     private RectangleF _clockRect;
     private bool _showClock;
@@ -595,8 +601,10 @@ internal sealed class GlassBarWindow : IDisposable
         }
     }
 
-    public void UpdateWidgets(MediaSnapshot media, CalendarSnapshot calendar, AudioSnapshot audio, NetworkSnapshot network, WeatherSnapshot weather)
+    public void UpdateWidgets(MediaSnapshot media, CalendarSnapshot calendar, AudioSnapshot audio, NetworkSnapshot network, WeatherSnapshot weather, int brightnessPercent = -1)
     {
+        if (brightnessPercent >= 0)
+            _brightnessPercent = Math.Clamp(brightnessPercent, 0, 100);
         bool hadActiveMusic = _showMusic;
         _media = media;
         if (media.HasSession)
@@ -666,9 +674,9 @@ internal sealed class GlassBarWindow : IDisposable
     }
 
     public (int x, int y) StartButtonScreenAnchor() => DockTopAnchorForZone(_startRect);
-    public (int x, int y) NetworkButtonScreenAnchor() => DockTopAnchorForZone(_networkRect.Width > 0 ? _networkRect : _startRect);
-    public (int x, int y) BrightnessButtonScreenAnchor() => DockTopAnchorForZone(_brightnessRect.Width > 0 ? _brightnessRect : _startRect);
-    public (int x, int y) VolumeButtonScreenAnchor() => DockTopAnchorForZone(_volumeRect.Width > 0 ? _volumeRect : _startRect);
+    public (int x, int y) NetworkButtonScreenAnchor() => DockTopAnchorForZone(_controlsPillRect.Width > 0 ? _controlsPillRect : _startRect);
+    public (int x, int y) BrightnessButtonScreenAnchor() => DockTopAnchorForZone(_controlsPillRect.Width > 0 ? _controlsPillRect : _startRect);
+    public (int x, int y) VolumeButtonScreenAnchor() => DockTopAnchorForZone(_controlsPillRect.Width > 0 ? _controlsPillRect : _startRect);
 
     public void LayoutAndRender(bool animateDock, bool isLiveFrame = false)
     {
@@ -707,8 +715,10 @@ internal sealed class GlassBarWindow : IDisposable
         bool anyRightItem = _showMusic || _showCalendar || _showSystem || _showClock;
         float fixedWidth = padX * 2f + startW + gap + circleBtnSize + circleGap;
         if (_showMusic) fixedWidth += curMusicW + gap * musicEase;
+        float controlsPillW = (MathF.Min(tileH - 6f, 36f) + 6f) * 3f + 8f;
+        float notifBtnW = MathF.Min(tileH - 4f, 38f);
         if (_showCalendar) fixedWidth += calendarW + gap;
-        if (_showSystem) fixedWidth += (circleBtnSize + circleGap);
+        if (_showSystem) fixedWidth += controlsPillW + circleGap + notifBtnW + circleGap;
         if (_showClock) fixedWidth += clockW;
         if (anyRightItem) fixedWidth += dividerSpace;
 
@@ -735,7 +745,11 @@ internal sealed class GlassBarWindow : IDisposable
         _appSlots.Clear();
         _sectionBounds.Clear();
         _networkRect = RectangleF.Empty;
+        _controlsPillRect = RectangleF.Empty;
+        _controlsBtnRect = RectangleF.Empty;
         _brightnessRect = RectangleF.Empty;
+        _volumeRect = RectangleF.Empty;
+        _notifRect = RectangleF.Empty;
         _hasDivider = false;
         _hasPinnedOpenDivider = false;
         _pinnedOpenDividerPresence = 0f;
@@ -892,11 +906,32 @@ internal sealed class GlassBarWindow : IDisposable
                     break;
 
                 case "volume":
-                    _volumeRect = new RectangleF(cursor, circlePadY, circleBtnSize, circleBtnSize);
+                {
+                    // Unified Orchard circular control pill: [🎛️  (☀️ ring)  (🔊 ring)] + [🔔 bell]
+                    float ringSize = MathF.Min(tileH - 6f, 36f);
+                    float innerGap = 5f;
+                    float padPill = 5f;
+                    float pillW = padPill * 2f + ringSize * 3f + innerGap * 2f;
+                    float ringY = tilePadY + (tileH - ringSize) * 0.5f;
+
+                    _controlsPillRect = new RectangleF(cursor, tilePadY, pillW, tileH);
+                    _controlsBtnRect = new RectangleF(cursor + padPill, ringY, ringSize, ringSize);
+                    _brightnessRect = new RectangleF(_controlsBtnRect.Right + innerGap, ringY, ringSize, ringSize);
+                    _volumeRect = new RectangleF(_brightnessRect.Right + innerGap, ringY, ringSize, ringSize);
+
+                    _zones.Add(new HitZone("controls", _controlsBtnRect.X, _controlsBtnRect.Y, _controlsBtnRect.Width, _controlsBtnRect.Height));
+                    _zones.Add(new HitZone("brightness", _brightnessRect.X, _brightnessRect.Y, _brightnessRect.Width, _brightnessRect.Height));
                     _zones.Add(new HitZone("volume", _volumeRect.X, _volumeRect.Y, _volumeRect.Width, _volumeRect.Height));
-                    _sectionBounds.Add(("volume", _volumeRect));
-                    cursor += circleBtnSize + nextGap;
+
+                    float notifX = _controlsPillRect.Right + circleGap;
+                    _notifRect = new RectangleF(notifX, circlePadY, notifBtnW, circleBtnSize);
+                    _zones.Add(new HitZone("notif", _notifRect.X, _notifRect.Y, _notifRect.Width, _notifRect.Height));
+
+                    var totalSysRect = new RectangleF(cursor, tilePadY, (_notifRect.Right - cursor), tileH);
+                    _sectionBounds.Add(("volume", totalSysRect));
+                    cursor = _notifRect.Right + nextGap;
                     break;
+                }
 
                 case "clock":
                     _clockRect = new RectangleF(cursor, tilePadY, clockW, tileH);
@@ -1003,12 +1038,10 @@ internal sealed class GlassBarWindow : IDisposable
 
         if (_showSystem)
         {
-            if (_networkRect.Width > 0 && _networkRect.X >= minX && _networkRect.X <= maxX)
-                DrawNetworkCircleButton(dc, _networkRect, tileRadius, dark, primary, accent);
-            if (_brightnessRect.Width > 0 && _brightnessRect.X >= minX && _brightnessRect.X <= maxX)
-                DrawBrightnessCircleButton(dc, _brightnessRect, tileRadius, dark, primary, accent);
-            if (_volumeRect.Width > 0 && _volumeRect.X >= minX && _volumeRect.X <= maxX)
-                DrawVolumeCircleButton(dc, _volumeRect, tileRadius, dark, primary, accent);
+            if (_controlsPillRect.Width > 0 && _controlsPillRect.X >= minX && _controlsPillRect.X <= maxX)
+                DrawOrchardControlsPill(dc, tileRadius, dark, primary, accent);
+            if (_notifRect.Width > 0 && _notifRect.X >= minX && _notifRect.X <= maxX)
+                DrawNotificationBellButton(dc, _notifRect, tileRadius, dark, primary, accent);
         }
 
         if (_showClock && _clockRect.X >= minX && _clockRect.X <= maxX)
@@ -1104,11 +1137,10 @@ internal sealed class GlassBarWindow : IDisposable
 
             if (_showSystem)
             {
-                if (_networkRect.Width > 0)
-                    DrawNetworkCircleButton(dc, _networkRect, tileRadius, dark, primary, accent);
-                if (_brightnessRect.Width > 0)
-                    DrawBrightnessCircleButton(dc, _brightnessRect, tileRadius, dark, primary, accent);
-                DrawVolumeCircleButton(dc, _volumeRect, tileRadius, dark, primary, accent);
+                if (_controlsPillRect.Width > 0)
+                    DrawOrchardControlsPill(dc, tileRadius, dark, primary, accent);
+                if (_notifRect.Width > 0)
+                    DrawNotificationBellButton(dc, _notifRect, tileRadius, dark, primary, accent);
             }
 
             if (_showClock)
@@ -2210,6 +2242,154 @@ internal sealed class GlassBarWindow : IDisposable
         }
     }
 
+    /// <summary>
+    /// Orchard-inspired unified Control Pill: [🎛️ Controls] [☀️ Brightness Circular Arc Ring] [🔊 Volume Circular Arc Ring]
+    /// </summary>
+    private void DrawOrchardControlsPill(ID2D1DeviceContext dc, float tileRadius, bool dark, Color4 primary, Color4 accent)
+    {
+        float pillRadius = MathF.Min(_controlsPillRect.Height * 0.5f, tileRadius + 4f);
+        bool pillHovered = _hoveredZoneId is "controls" or "brightness" or "volume";
+        DrawGlassTile(dc, _controlsPillRect, pillRadius, dark, hovered: pillHovered, emphasize: true);
+
+        // 1. Control Center toggles icon (🎛️)
+        {
+            var r = _controlsBtnRect;
+            bool hov = _hoveredZoneId == "controls";
+            float cx = r.X + r.Width * 0.5f;
+            float cy = r.Y + r.Height * 0.5f;
+            float rad = r.Width * 0.5f;
+            if (hov)
+            {
+                using var hb = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.14f) : new Color4(0f, 0f, 0f, 0.09f));
+                dc.FillEllipse(new Ellipse(new Vector2(cx, cy), rad, rad), hb);
+            }
+            using var b = dc.CreateSolidColorBrush(hov ? accent : primary);
+            // Two minimalist macOS Control Center pill toggles stacked
+            dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(cx - 6.2f, cy - 5.2f, 12.4f, 4.4f), 2.2f, 2.2f), b, 1.25f);
+            dc.FillEllipse(new Ellipse(new Vector2(cx + 3.4f, cy - 3.0f), 1.7f, 1.7f), b);
+            dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(cx - 6.2f, cy + 0.8f, 12.4f, 4.4f), 2.2f, 2.2f), b, 1.25f);
+            dc.FillEllipse(new Ellipse(new Vector2(cx - 3.4f, cy + 3.0f), 1.7f, 1.7f), b);
+        }
+
+        // 2. Circular Brightness Progress Ring (☀️)
+        {
+            var r = _brightnessRect;
+            bool hov = _hoveredZoneId == "brightness";
+            float cx = r.X + r.Width * 0.5f;
+            float cy = r.Y + r.Height * 0.5f;
+            float rad = r.Width * 0.5f - 1.5f;
+            DrawCircularProgressRing(dc, cx, cy, rad, _brightnessPercent / 100f, dark, hov,
+                arcColor: dark ? new Color4(0.97f, 0.98f, 1.0f, 0.94f) : new Color4(0.12f, 0.14f, 0.20f, 0.88f));
+
+            using var sunBrush = dc.CreateSolidColorBrush(hov ? accent : primary);
+            dc.DrawEllipse(new Ellipse(new Vector2(cx, cy), 2.8f, 2.8f), sunBrush, 1.35f);
+            for (int a = 0; a < 8; a++)
+            {
+                float ang = a * MathF.PI / 4f;
+                dc.DrawLine(
+                    new Vector2(cx + MathF.Cos(ang) * 4.5f, cy + MathF.Sin(ang) * 4.5f),
+                    new Vector2(cx + MathF.Cos(ang) * 6.0f, cy + MathF.Sin(ang) * 6.0f),
+                    sunBrush, 1.25f);
+            }
+        }
+
+        // 3. Circular Volume Progress Ring (🔊)
+        {
+            var r = _volumeRect;
+            bool hov = _hoveredZoneId == "volume";
+            bool muted = _audio.IsMuted || _audio.VolumePercent == 0;
+            float cx = r.X + r.Width * 0.5f;
+            float cy = r.Y + r.Height * 0.5f;
+            float rad = r.Width * 0.5f - 1.5f;
+            Color4 arcCol = muted
+                ? new Color4(1.00f, 0.38f, 0.36f, 0.90f)
+                : (dark ? new Color4(0.97f, 0.98f, 1.0f, 0.96f) : new Color4(0.12f, 0.14f, 0.20f, 0.88f));
+            DrawCircularProgressRing(dc, cx, cy, rad, muted ? 0f : (_audio.VolumePercent / 100f), dark, hov, arcColor: arcCol, alertRed: muted);
+
+            Color4 volCol = muted ? new Color4(1.00f, 0.42f, 0.40f, 1f) : (hov ? accent : primary);
+            using var vb = dc.CreateSolidColorBrush(volCol);
+            float sx = cx - 1.2f;
+            dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(sx - 4.4f, cy - 2.0f, 2.6f, 4.0f), 0.7f, 0.7f), vb);
+            dc.DrawLine(new Vector2(sx - 1.8f, cy - 2.0f), new Vector2(sx + 1.4f, cy - 4.5f), vb, 1.35f);
+            dc.DrawLine(new Vector2(sx + 1.4f, cy - 4.5f), new Vector2(sx + 1.4f, cy + 4.5f), vb, 1.35f);
+            dc.DrawLine(new Vector2(sx - 1.8f, cy + 2.0f), new Vector2(sx + 1.4f, cy + 4.5f), vb, 1.35f);
+            if (muted)
+            {
+                dc.DrawLine(new Vector2(sx + 3.2f, cy - 2.4f), new Vector2(sx + 6.4f, cy + 2.4f), vb, 1.35f);
+                dc.DrawLine(new Vector2(sx + 6.4f, cy - 2.4f), new Vector2(sx + 3.2f, cy + 2.4f), vb, 1.35f);
+            }
+            else
+            {
+                dc.DrawLine(new Vector2(sx + 3.4f, cy - 2.0f), new Vector2(sx + 4.8f, cy), vb, 1.3f);
+                dc.DrawLine(new Vector2(sx + 4.8f, cy), new Vector2(sx + 3.4f, cy + 2.0f), vb, 1.3f);
+            }
+        }
+    }
+
+    private void DrawCircularProgressRing(
+        ID2D1DeviceContext dc, float cx, float cy, float radius, float fraction,
+        bool dark, bool hovered, Color4 arcColor, bool alertRed = false)
+    {
+        Color4 innerFill = alertRed
+            ? new Color4(0.95f, 0.28f, 0.28f, hovered ? 0.24f : 0.14f)
+            : (dark ? new Color4(1f, 1f, 1f, hovered ? 0.13f : 0.06f) : new Color4(0f, 0f, 0f, hovered ? 0.10f : 0.05f));
+        using (var fb = dc.CreateSolidColorBrush(innerFill))
+            dc.FillEllipse(new Ellipse(new Vector2(cx, cy), radius, radius), fb);
+
+        // Background track ring
+        using (var tb = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.18f) : new Color4(0f, 0f, 0f, 0.15f)))
+            dc.DrawEllipse(new Ellipse(new Vector2(cx, cy), radius, radius), tb, 2.2f);
+
+        // Live clockwise progress arc starting at 12 o'clock (-90 deg)
+        float f = Math.Clamp(fraction, 0f, 1f);
+        if (f <= 0.01f) return;
+
+        using var ab = dc.CreateSolidColorBrush(arcColor);
+        if (f >= 0.992f)
+        {
+            dc.DrawEllipse(new Ellipse(new Vector2(cx, cy), radius, radius), ab, 2.3f);
+            return;
+        }
+
+        float startAngle = -MathF.PI * 0.5f;
+        float sweepAngle = f * MathF.PI * 2f;
+        float endAngle = startAngle + sweepAngle;
+        var startPt = new Vector2(cx + MathF.Cos(startAngle) * radius, cy + MathF.Sin(startAngle) * radius);
+        var endPt = new Vector2(cx + MathF.Cos(endAngle) * radius, cy + MathF.Sin(endAngle) * radius);
+
+        using var arcGeo = _d2d.D2DFactory.CreatePathGeometry();
+        using (var sink = arcGeo.Open())
+        {
+            sink.BeginFigure(startPt, FigureBegin.Hollow);
+            sink.AddArc(new ArcSegment
+            {
+                Point = endPt,
+                Size = new Vortice.Mathematics.Size(radius, radius),
+                RotationAngle = 0f,
+                SweepDirection = SweepDirection.Clockwise,
+                ArcSize = sweepAngle > MathF.PI ? ArcSize.Large : ArcSize.Small
+            });
+            sink.EndFigure(FigureEnd.Open);
+            sink.Close();
+        }
+        dc.DrawGeometry(arcGeo, ab, 2.3f);
+    }
+
+    private void DrawNotificationBellButton(ID2D1DeviceContext dc, RectangleF r, float radius, bool dark, Color4 primary, Color4 accent)
+    {
+        bool hovered = _hoveredZoneId == "notif";
+        DrawCircularQuickToggle(dc, r, radius, dark, hovered);
+
+        float cx = r.X + r.Width * 0.5f;
+        float cy = r.Y + r.Height * 0.5f;
+        using var b = dc.CreateSolidColorBrush(hovered ? accent : primary);
+
+        // Minimalist crisp notification bell outline (matching Images 2, 3, 4!)
+        dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(cx - 4.4f, cy - 5.2f, 8.8f, 7.6f), 4.2f, 4.2f), b, 1.4f);
+        dc.DrawLine(new Vector2(cx - 6.0f, cy + 2.8f), new Vector2(cx + 6.0f, cy + 2.8f), b, 1.45f);
+        dc.FillEllipse(new Ellipse(new Vector2(cx, cy + 5.1f), 1.5f, 1.5f), b);
+    }
+
     private void DrawBrightnessCircleButton(ID2D1DeviceContext dc, RectangleF r, float radius, bool dark, Color4 primary, Color4 accent)
     {
         bool hovered = _hoveredZoneId == "brightness";
@@ -2984,12 +3164,19 @@ internal sealed class GlassBarWindow : IDisposable
                 var (nx, ny) = DockTopAnchorForZone(_networkRect);
                 _onShowNetworkFlyout(this, nx, ny, false);
                 break;
+            case "controls":
+                var (ctlX, ctlY) = DockTopAnchorForZone(_controlsPillRect);
+                OnShowControlCenter?.Invoke(this, ctlX, ctlY);
+                break;
+            case "notif":
+                OnShowNotifications?.Invoke();
+                break;
             case "brightness":
-                var (bx, by) = DockTopAnchorForZone(_brightnessRect);
+                var (bx, by) = DockTopAnchorForZone(_controlsPillRect.Width > 0 ? _controlsPillRect : _brightnessRect);
                 _onShowBrightnessFlyout(this, bx, by, false);
                 break;
             case "volume":
-                var (vx, vy) = DockTopAnchorForZone(_volumeRect);
+                var (vx, vy) = DockTopAnchorForZone(_controlsPillRect.Width > 0 ? _controlsPillRect : _volumeRect);
                 _onShowAudioFlyout(this, vx, vy, false);
                 break;
             default:
