@@ -70,7 +70,7 @@ internal sealed class GlassSettingsWindow : IDisposable
     private readonly HighResFramePacer _framePacer;
     private volatile bool _animActive;
     private long _lastAnimTicks;
-    private float _sidebarPillY = 76f;
+    private float _sidebarPillY = 58f;
     private float _tabTransT = 1f;
 
     private readonly record struct ControlHit(string Id, RectangleF Rect, string Kind, float Min = 0, float Max = 1, Action? OnClick = null, Action<float>? OnSlide = null);
@@ -235,38 +235,53 @@ internal sealed class GlassSettingsWindow : IDisposable
             using (var hl = dc.CreateSolidColorBrush(hairline))
                 dc.DrawLine(new Vector2(SidebarW, 1f), new Vector2(SidebarW, h - 1f), hl, 0.9f);
 
-            DrawTrafficLightsAndSidebar(dc, dark, primary, secondary, accent);
+            DrawTrafficLightsAndSidebar(dc, w, dark, primary, secondary, accent);
             DrawActiveTabContent(dc, w, h, dark, primary, secondary, accent, macGreen, macRed);
         });
     }
 
-    private void DrawTrafficLightsAndSidebar(ID2D1DeviceContext dc, bool dark, Color4 primary, Color4 secondary, Color4 accent)
+    private void DrawTrafficLightsAndSidebar(ID2D1DeviceContext dc, float w, bool dark, Color4 primary, Color4 secondary, Color4 accent)
     {
-        // Authentic macOS Traffic Lights (Close / Min / Zoom)
-        float dotY = 22f;
-        var closeRect = new RectangleF(14f, dotY - 7f, 14f, 14f);
+        // Clean harmonized top-right Windows-style window controls (Minimize '—' & Close '✕')
+        const float btnSize = 28f;
+        const float btnY = 16f;
+        var closeRect = new RectangleF(w - 16f - btnSize, btnY, btnSize, btnSize);
+        var minRect = new RectangleF(closeRect.X - 8f - btnSize, btnY, btnSize, btnSize);
+
+        _hits.Add(new ControlHit("min_win", minRect, "btn", OnClick: () => NativeWin32.ShowWindow(Hwnd, NativeWin32.SW_MINIMIZE)));
         _hits.Add(new ControlHit("close", closeRect, "btn", OnClick: Close));
 
+        bool minHover = _hoveredControlId == "min_win";
+        Color4 minBg = dark
+            ? new Color4(1f, 1f, 1f, minHover ? 0.14f : 0.06f)
+            : new Color4(0f, 0f, 0f, minHover ? 0.10f : 0.05f);
+        using (var mb = dc.CreateSolidColorBrush(minBg))
+            dc.FillEllipse(new Ellipse(new Vector2(minRect.X + btnSize * 0.5f, minRect.Y + btnSize * 0.5f), btnSize * 0.5f, btnSize * 0.5f), mb);
+        using (var mLine = dc.CreateSolidColorBrush(minHover ? primary : secondary))
+            dc.DrawLine(
+                new Vector2(minRect.X + 9f, minRect.Y + btnSize * 0.5f),
+                new Vector2(minRect.Right - 9f, minRect.Y + btnSize * 0.5f),
+                mLine, 1.5f);
+
         bool closeHover = _hoveredControlId == "close";
-        using (var red = dc.CreateSolidColorBrush(new Color4(1.00f, 0.37f, 0.34f, 1f)))
-            dc.FillEllipse(new Ellipse(new Vector2(21f, dotY), 6.0f, 6.0f), red);
-        if (closeHover)
+        Color4 closeBg = closeHover
+            ? new Color4(0.95f, 0.27f, 0.25f, 0.94f)
+            : (dark ? new Color4(1f, 1f, 1f, 0.06f) : new Color4(0f, 0f, 0f, 0.05f));
+        using (var cb = dc.CreateSolidColorBrush(closeBg))
+            dc.FillEllipse(new Ellipse(new Vector2(closeRect.X + btnSize * 0.5f, closeRect.Y + btnSize * 0.5f), btnSize * 0.5f, btnSize * 0.5f), cb);
+        using (var xBrush = dc.CreateSolidColorBrush(closeHover ? new Color4(1f, 1f, 1f, 0.98f) : secondary))
         {
-            using var xBrush = dc.CreateSolidColorBrush(new Color4(0.32f, 0.05f, 0.04f, 0.95f));
-            dc.DrawLine(new Vector2(18.5f, dotY - 2.5f), new Vector2(23.5f, dotY + 2.5f), xBrush, 1.3f);
-            dc.DrawLine(new Vector2(23.5f, dotY - 2.5f), new Vector2(18.5f, dotY + 2.5f), xBrush, 1.3f);
+            float cx = closeRect.X + btnSize * 0.5f;
+            float cy = closeRect.Y + btnSize * 0.5f;
+            dc.DrawLine(new Vector2(cx - 4.2f, cy - 4.2f), new Vector2(cx + 4.2f, cy + 4.2f), xBrush, 1.55f);
+            dc.DrawLine(new Vector2(cx + 4.2f, cy - 4.2f), new Vector2(cx - 4.2f, cy + 4.2f), xBrush, 1.55f);
         }
 
-        using (var amber = dc.CreateSolidColorBrush(new Color4(0.99f, 0.74f, 0.18f, 0.90f)))
-            dc.FillEllipse(new Ellipse(new Vector2(41f, dotY), 6.0f, 6.0f), amber);
-        using (var green = dc.CreateSolidColorBrush(new Color4(0.16f, 0.78f, 0.25f, 0.90f)))
-            dc.FillEllipse(new Ellipse(new Vector2(61f, dotY), 6.0f, 6.0f), green);
-
-        // Sidebar Header
+        // Sidebar Header (cleanly aligned with right-panel section title!)
         using var pBrush = dc.CreateSolidColorBrush(primary);
         using var sBrush = dc.CreateSolidColorBrush(secondary);
         _sectionFont.TextAlignment = TextAlignment.Leading;
-        dc.DrawText("Réglages GlassBar", _sectionFont, new Vortice.Mathematics.Rect(18f, 46f, SidebarW - 28f, 20f), sBrush);
+        dc.DrawText("Réglages GlassBar", _sectionFont, new Vortice.Mathematics.Rect(18f, 22f, SidebarW - 28f, 22f), sBrush);
 
         (string Name, Color4 BadgeCol)[] tabs =
         [
@@ -282,7 +297,7 @@ internal sealed class GlassSettingsWindow : IDisposable
         using (var selBrush = dc.CreateSolidColorBrush(new Color4(accent.R, accent.G, accent.B, dark ? 0.78f : 0.88f)))
             dc.FillRoundedRectangle(new RoundedRectangle(glidePillRect, 10f, 10f), selBrush);
 
-        float y = 76f;
+        float y = 58f;
         for (int i = 0; i < tabs.Length; i++)
         {
             int idx = i;
@@ -1059,7 +1074,7 @@ internal sealed class GlassSettingsWindow : IDisposable
 
         bool stillMoving = false;
 
-        float targetPillY = 76f + _activeTab * 40f;
+        float targetPillY = 58f + _activeTab * 40f;
         float dy = targetPillY - _sidebarPillY;
         if (MathF.Abs(dy) > 0.15f)
         {
