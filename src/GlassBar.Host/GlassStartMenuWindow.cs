@@ -26,8 +26,8 @@ namespace GlassBar.Host;
 internal sealed class GlassStartMenuWindow : IDisposable
 {
     private const float PadDip = 26f;
-    private const float CardW = 676f;
-    private const float CardH = 656f;
+    private const float CardW = 668f;
+    private const float CardH = 670f;
     private const float OuterRadius = 22f;
 
     private const float SearchX = 20f;
@@ -38,11 +38,11 @@ internal sealed class GlassStartMenuWindow : IDisposable
 
     private const float HeaderY = 80f;
     private const float GroupsTop = 112f;
-    private const float SettingsHeaderY = 468f;
-    private const float SettingsRowY = 496f;
+    private const float SettingsHeaderY = 486f;
+    private const float SettingsRowY = 514f;
     private const float FooterH = 62f;
-    private const float FooterY = CardH - FooterH; // 594
-    private const float FullAppsBottom = FooterY - 12f; // 582
+    private const float FooterY = CardH - FooterH; // 608
+    private const float FullAppsBottom = FooterY - 12f; // 596
 
     private const int AllAppsCols = 6;
     private const float GridPadX = 20f;
@@ -281,10 +281,12 @@ internal sealed class GlassStartMenuWindow : IDisposable
         {
             ["Navigateurs & IA"] = [],
             ["Création & Design"] = [],
-            ["Jeux & Social"] = [],
+            ["Développement"] = [],
+            ["Bureautique"] = [],
+            ["Jeux"] = [],
+            ["Communication"] = [],
             ["Média & Audio"] = [],
-            ["Dev & Bureau"] = [],
-            ["Utilitaires"] = []
+            ["Système & Outils"] = []
         };
 
         foreach (var app in unified)
@@ -293,11 +295,11 @@ internal sealed class GlassStartMenuWindow : IDisposable
             buckets[cat].Add(app);
         }
 
-        // Keep up to 6 non-empty groups in balanced order
+        // Keep up to 8 non-empty groups in balanced 4x2 square folder grid
         _categoryGroups = buckets
             .Where(kv => kv.Value.Count > 0)
             .Select(kv => new AppCategoryGroup(kv.Key, kv.Value))
-            .Take(6)
+            .Take(8)
             .ToList();
     }
 
@@ -311,16 +313,22 @@ internal sealed class GlassStartMenuWindow : IDisposable
         if (ContainsAny(n, "figma", "photoshop", "illustrator", "premiere", "after effects", "indesign", "lightroom", "adobe", "davinci", "blender", "canva", "gimp", "inkscape", "krita", "obs", "affinity", "framer", "capcut", "sketch", "paint"))
             return "Création & Design";
 
-        if (ContainsAny(n, "discord", "steam", "curseforge", "epic games", "riot", "valorant", "league", "battle.net", "ubisoft", "ea app", "xbox", "minecraft", "slack", "whatsapp", "telegram", "teams", "signal", "zoom", "messenger", "twitch"))
-            return "Jeux & Social";
+        if (ContainsAny(n, "discord", "slack", "whatsapp", "telegram", "teams", "signal", "zoom", "messenger", "skype", "thunderbird", "mail", "courrier"))
+            return "Communication";
 
-        if (ContainsAny(n, "spotify", "vlc", "music", "audio", "audacity", "peace", "voicemeeter", "itunes", "deezer", "tidal", "soundcloud", "plex", "mpv", "lecteur multimédia", "films"))
+        if (ContainsAny(n, "steam", "curseforge", "epic games", "riot", "valorant", "league", "battle.net", "ubisoft", "ea app", "ea fc", "fc 2", "fc2", "xbox", "minecraft", "twitch", "gog", "launcher", "game"))
+            return "Jeux";
+
+        if (ContainsAny(n, "spotify", "vlc", "music", "audio", "audacity", "peace", "voicemeeter", "itunes", "deezer", "tidal", "soundcloud", "plex", "mpv", "lecteur multimédia", "films", "photos"))
             return "Média & Audio";
 
-        if (ContainsAny(n, "visual studio", "code", "antigravity", "cursor", "rider", "webstorm", "pycharm", "intellij", "github", "git", "terminal", "notion", "obsidian", "word", "excel", "powerpoint", "onenote", "outlook", "libreoffice", "acrobat", "postman", "docker", "wsl", "powershell"))
-            return "Dev & Bureau";
+        if (ContainsAny(n, "visual studio", "code", "antigravity", "cursor", "rider", "webstorm", "pycharm", "intellij", "github", "git", "terminal", "postman", "docker", "wsl", "powershell", "python", "node", "sdk"))
+            return "Développement";
 
-        return "Utilitaires";
+        if (ContainsAny(n, "notion", "obsidian", "word", "excel", "powerpoint", "onenote", "outlook", "libreoffice", "acrobat", "pdf", "bloc-notes", "notepad", "calculatrice", "calendrier", "office", "docs"))
+            return "Bureautique";
+
+        return "Système & Outils";
     }
 
     private static bool ContainsAny(string haystack, params string[] needles)
@@ -742,19 +750,20 @@ internal sealed class GlassStartMenuWindow : IDisposable
     }
 
     /// <summary>
-    /// Windows 11 25H2 Category Folder Cards (Image 1!):
-    /// 3x2 grid of soft rounded category folders, each holding 3 large direct-launch icons + a 2x2 mini-cluster for more apps.
+    /// Windows 11 25H2 Square Category Folder Cards:
+    /// 4x2 grid of true 1:1 square rounded category folders (145x145) aligned directly with the 4 Settings cards below.
+    /// Each holds 3 crisp rounded-square direct-launch icons + a 2x2 mini-cluster with balanced symmetric padding on all 4 sides!
     /// </summary>
     private void DrawCategoryFolderCards(ID2D1DeviceContext dc, bool dark, Color4 primary, Color4 secondary, Color4 accent)
     {
-        const int cols = 3;
+        const int cols = 4;
         const float padX = 20f;
         const float gapX = 16f;
-        const float gapY = 16f;
-        float cardW = (CardW - padX * 2f - gapX * (cols - 1)) / cols; // 201.3
-        const float folderBoxH = 132f;
-        const float labelH = 28f;
-        const float totalRowH = folderBoxH + labelH; // 160
+        const float gapY = 12f;
+        float cardW = (CardW - padX * 2f - gapX * (cols - 1)) / cols; // 145.0 DIP exact square!
+        float folderBoxH = cardW; // True 1:1 square folder card (145 x 145) -> zero awkward empty side space!
+        const float labelH = 26f;
+        float totalRowH = folderBoxH + labelH; // 171
 
         for (int g = 0; g < _categoryGroups.Count; g++)
         {
@@ -768,7 +777,7 @@ internal sealed class GlassStartMenuWindow : IDisposable
             string groupId = $"grp_{g}";
             float ghov = GetHover(groupId);
 
-            // Soft inset Windows 11 category folder box
+            // Soft inset Windows 11 square category folder box
             Color4 boxFill = dark
                 ? new Color4(1f, 1f, 1f, 0.055f + 0.035f * ghov)
                 : new Color4(0f, 0f, 0f, 0.045f + 0.030f * ghov);
@@ -779,21 +788,21 @@ internal sealed class GlassStartMenuWindow : IDisposable
             using (var fb = dc.CreateSolidColorBrush(boxFill)) dc.FillRoundedRectangle(folderRr, fb);
             using (var rb = dc.CreateSolidColorBrush(boxRim)) dc.DrawRoundedRectangle(folderRr, rb, 0.85f);
 
-            // 2x2 centered square slots (3 direct-launch squircle icons + 4th slot either 4th icon or 2x2 mini-cluster!)
-            const float slotSize = 50f;
-            const float innerGapX = 18f;
-            const float innerGapY = 12f;
-            float gridStartX = gx + (cardW - (slotSize * 2f + innerGapX)) * 0.5f;
-            float gridStartY = gy + (folderBoxH - (slotSize * 2f + innerGapY)) * 0.5f;
-            const float iconSize = 42f; // Crisp square squircle icon centered inside 50x50 square slot!
+            // Symmetric 2x2 square slots filling the square folder evenly on all 4 sides (12px outer pad, 9px inner gap!)
+            const float innerPad = 12f;
+            const float innerGap = 9f;
+            float slotSize = (cardW - innerPad * 2f - innerGap) * 0.5f; // 56 x 56 square slot
+            float gridStartX = gx + innerPad;
+            float gridStartY = gy + innerPad;
+            float iconSize = slotSize - 8f; // 48 x 48 crisp rounded-square icon!
 
             int directCount = group.Apps.Count > 4 ? 3 : group.Apps.Count;
             for (int s = 0; s < directCount; s++)
             {
                 int sr = s / 2;
                 int sc = s % 2;
-                float sx = gridStartX + sc * (slotSize + innerGapX);
-                float sy = gridStartY + sr * (slotSize + innerGapY);
+                float sx = gridStartX + sc * (slotSize + innerGap);
+                float sy = gridStartY + sr * (slotSize + innerGap);
                 var app = group.Apps[s];
                 string appHitId = $"grp_{g}_app_{s}";
                 var slotRect = new RectangleF(sx, sy, slotSize, slotSize);
@@ -817,8 +826,8 @@ internal sealed class GlassStartMenuWindow : IDisposable
             // 4th slot: 2x2 mini-cluster when category has > 4 apps (EXACT Windows 11 / Image 1 signature!)
             if (group.Apps.Count > 4)
             {
-                float sx = gridStartX + (slotSize + innerGapX);
-                float sy = gridStartY + (slotSize + innerGapY);
+                float sx = gridStartX + (slotSize + innerGap);
+                float sy = gridStartY + (slotSize + innerGap);
                 var clusterRect = new RectangleF(sx, sy, slotSize, slotSize);
                 string clusterId = $"grp_{g}_more";
                 float chov = GetHover(clusterId);
@@ -836,7 +845,7 @@ internal sealed class GlassStartMenuWindow : IDisposable
                     }, null, null));
                 }
 
-                float boxSz = iconSize + 2f;
+                float boxSz = iconSize;
                 var miniBgRect = new RectangleF(sx + (slotSize - boxSz) * 0.5f, sy + (slotSize - boxSz) * 0.5f, boxSz, boxSz);
                 using (var mbg = dc.CreateSolidColorBrush(dark
                     ? new Color4(1f, 1f, 1f, 0.09f + 0.09f * chov)
@@ -897,8 +906,8 @@ internal sealed class GlassStartMenuWindow : IDisposable
         ];
 
         const float padX = 20f;
-        const float gap = 12f;
-        float wCard = (CardW - padX * 2f - gap * 3f) / 4f; // 150
+        const float gap = 16f;
+        float wCard = (CardW - padX * 2f - gap * 3f) / 4f; // 145 — aligned 1:1 with the 4 square folder columns above!
         const float hCard = 78f;
 
         for (int i = 0; i < quickCards.Length; i++)
