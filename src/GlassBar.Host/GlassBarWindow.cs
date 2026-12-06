@@ -125,6 +125,7 @@ internal sealed class GlassBarWindow : IDisposable
     private float _bgAppsFlipAnim;
     private float _bgAppsHoverAnim;
     private float _notifHoverAnim;
+    private int _unreadNotificationCount;
     private float _controlsHoverAnim;
     private float _brightHoverAnim;
     private float _volHoverAnim;
@@ -137,7 +138,16 @@ internal sealed class GlassBarWindow : IDisposable
     public Action<GlassBarWindow, int, int>? OnShowStartContextMenu { get; set; }
     public Action<float, bool>? OnStartButtonWidthChanged { get; set; }
     public Action<GlassBarWindow, int, int>? OnShowControlCenter { get; set; }
-    public Action? OnShowNotifications { get; set; }
+    public Action<GlassBarWindow>? OnShowNotifications { get; set; }
+
+    public void SetNotificationIndicator(int unreadCount)
+    {
+        if (_disposed) return;
+        int clamped = Math.Max(0, unreadCount);
+        if (clamped == _unreadNotificationCount) return;
+        _unreadNotificationCount = clamped;
+        LayoutAndRender(animateDock: false);
+    }
 
     /// <summary>
     /// Returns the exact physical screen coordinates (center X, dock top entry Y, tile width px)
@@ -2527,11 +2537,13 @@ internal sealed class GlassBarWindow : IDisposable
     private void DrawNotificationBellButton(ID2D1DeviceContext dc, RectangleF r, float radius, bool dark, Color4 primary, Color4 accent)
     {
         float hov = _notifHoverAnim;
+        bool dnd = _settings.DoNotDisturb;
         DrawTrueCircleGlassButton(dc, r, dark, hov);
 
         float cx = r.X + r.Width * 0.5f;
         float cy = r.Y + r.Height * 0.5f;
-        using var b = dc.CreateSolidColorBrush(LerpColor(primary, accent, hov));
+        Color4 iconCol = dnd ? accent : LerpColor(primary, accent, hov);
+        using var b = dc.CreateSolidColorBrush(iconCol);
 
         // Subtle joyful micro-tilt & scale on hover
         float swing = MathF.Sin(hov * MathF.PI) * 0.16f;
@@ -2542,11 +2554,30 @@ internal sealed class GlassBarWindow : IDisposable
                        Matrix3x2.CreateTranslation(cx, cy) *
                        prev;
 
-        // Minimalist crisp notification bell outline inside true circle!
-        dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(-4.5f, -5.4f, 9.0f, 7.8f), 4.3f, 4.3f), b, 1.45f);
-        dc.DrawLine(new Vector2(-6.2f, 2.8f), new Vector2(6.2f, 2.8f), b, 1.5f);
-        dc.FillEllipse(new Ellipse(new Vector2(0f, 5.2f), 1.55f, 1.55f), b);
+        if (dnd)
+        {
+            // Authentic macOS Do Not Disturb crescent moon when DND is active
+            dc.FillEllipse(new Ellipse(new Vector2(-0.6f, 0f), 5.8f, 5.8f), b);
+            using var cut = dc.CreateSolidColorBrush(dark
+                ? new Color4(0.11f, 0.12f, 0.16f, 0.96f)
+                : new Color4(0.92f, 0.94f, 0.97f, 0.96f));
+            dc.FillEllipse(new Ellipse(new Vector2(2.6f, -1.9f), 4.8f, 4.8f), cut);
+        }
+        else
+        {
+            // Minimalist crisp notification bell outline inside true circle!
+            dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(-4.5f, -5.4f, 9.0f, 7.8f), 4.3f, 4.3f), b, 1.45f);
+            dc.DrawLine(new Vector2(-6.2f, 2.8f), new Vector2(6.2f, 2.8f), b, 1.5f);
+            dc.FillEllipse(new Ellipse(new Vector2(0f, 5.2f), 1.55f, 1.55f), b);
+        }
         dc.Transform = prev;
+
+        // Subtle macOS unread dot on the top-right edge of the bell icon when notifications exist
+        if (!dnd && _unreadNotificationCount > 0)
+        {
+            using var dotB = dc.CreateSolidColorBrush(accent);
+            dc.FillEllipse(new Ellipse(new Vector2(cx + 6.4f, cy - 6.0f), 2.8f, 2.8f), dotB);
+        }
         _ = radius;
     }
 
@@ -3392,7 +3423,7 @@ internal sealed class GlassBarWindow : IDisposable
                 OnShowControlCenter?.Invoke(this, ctlX, ctlY);
                 break;
             case "notif":
-                OnShowNotifications?.Invoke();
+                OnShowNotifications?.Invoke(this);
                 break;
             case "brightness":
                 var (bx, by) = DockTopAnchorForZone(_controlsPillRect.Width > 0 ? _controlsPillRect : _brightnessRect);
@@ -3453,6 +3484,11 @@ internal sealed class GlassBarWindow : IDisposable
         {
             var (bx, by) = DockTopAnchorForZone(_brightnessRect);
             _onShowBrightnessFlyout(this, bx, by, true);
+            return;
+        }
+        if (zone is not null && zone.Value.Id == "notif")
+        {
+            ShellActions.OpenNotificationCenter();
             return;
         }
         if (zone is not null && zone.Value.Id == "network")

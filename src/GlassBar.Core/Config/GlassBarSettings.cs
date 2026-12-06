@@ -39,12 +39,16 @@ public sealed class GlassBarSettings
     public string? StartButtonImagePath { get; set; }
     public bool StartButtonImageFill { get; set; } = true; // true = Remplir (cover), false = Image entière (contain)
 
-    // Modular widgets
+    // Modular widgets & macOS Notifications
     public bool ShowClockWidget { get; set; } = true;
     public bool ShowMusicWidget { get; set; } = true;
     public bool ShowCalendarWidget { get; set; } = true;
     public bool ShowSystemClusterWidget { get; set; } = true;
     public bool EnableCalendarNotifications { get; set; } = true;
+    public bool EnableAppUnreadBanners { get; set; } = true;
+    public bool DoNotDisturb { get; set; } = false;
+    public string NotificationSound { get; set; } = "glass"; // "glass", "note", "droplet", "chime", "none"
+    public float NotificationSoundVolume { get; set; } = 0.72f; // 0.0..1.0
 
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
@@ -98,6 +102,9 @@ public sealed class GlassBarSettings
         HoverScale = Math.Clamp(HoverScale, 1.05f, 1.65f);
         if (StartButtonWidth > 0f)
             StartButtonWidth = Math.Clamp(StartButtonWidth, 40f, 180f);
+        NotificationSoundVolume = Math.Clamp(NotificationSoundVolume, 0f, 1f);
+        if (NotificationSound is not ("glass" or "note" or "droplet" or "chime" or "none"))
+            NotificationSound = "glass";
         NormalizeSectionOrder();
     }
 

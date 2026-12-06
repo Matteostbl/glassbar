@@ -52,6 +52,8 @@ internal sealed class GlassControlCenterWindow : IDisposable
     private readonly PinnedAppIconService _iconService;
     private readonly Action _onVolumeOrBrightnessChanged;
     private readonly Action _onToggleDarkMode;
+    private readonly Func<bool> _getDoNotDisturb;
+    private readonly Action _onToggleDoNotDisturb;
     private readonly Action _onOpenGlassBarSettings;
     private readonly Action _onClosed;
 
@@ -114,6 +116,8 @@ internal sealed class GlassControlCenterWindow : IDisposable
         PinnedAppIconService iconService,
         Action onVolumeOrBrightnessChanged,
         Action onToggleDarkMode,
+        Func<bool> getDoNotDisturb,
+        Action onToggleDoNotDisturb,
         Action onOpenGlassBarSettings,
         Action onClosed,
         ControlCenterView initialView = ControlCenterView.Main)
@@ -133,6 +137,8 @@ internal sealed class GlassControlCenterWindow : IDisposable
         _iconService = iconService;
         _onVolumeOrBrightnessChanged = onVolumeOrBrightnessChanged;
         _onToggleDarkMode = onToggleDarkMode;
+        _getDoNotDisturb = getDoNotDisturb;
+        _onToggleDoNotDisturb = onToggleDoNotDisturb;
         _onOpenGlassBarSettings = onOpenGlassBarSettings;
         _onClosed = onClosed;
         _view = initialView;
@@ -461,9 +467,10 @@ internal sealed class GlassControlCenterWindow : IDisposable
             "Bluetooth", "Appareils", iconKind: 1, active: false, dark, primary, secondary, accentBlue,
             () => { Close(); ShellActions.OpenSettingsUri("ms-settings:bluetooth"); });
 
+        bool dndOn = _getDoNotDisturb();
         DrawTogglePill(dc, new RectangleF(pad, y + (pillH + pillGap) * 2f, colW, pillH), "cc_dnd",
-            "Ne pas déranger", "Notifications", iconKind: 2, active: false, dark, primary, secondary, accentBlue,
-            () => { Close(); ShellActions.OpenNotificationCenter(); });
+            "Ne pas déranger", dndOn ? "Activé" : "Désactivé", iconKind: 2, active: dndOn, dark, primary, secondary, accentBlue,
+            () => { _onToggleDoNotDisturb(); Redraw(); });
 
         // Top-Right stack: Mini Now Playing card + 2 quick action tiles underneath (exact Image 4 layout!)
         float rightX = pad + colW + gap;

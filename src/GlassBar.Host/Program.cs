@@ -54,7 +54,12 @@ internal static class Program
     private static GlassBackgroundAppsWindow? _bgAppsWindow;
     private static GlassCalendarWindow? _clockCalendarWindow;
     private static GlassWindowPickerWindow? _windowPicker;
-    private static GlassNotificationToast? _activeToast;
+    private static GlassNotificationCenterWindow? _notificationCenter;
+    private static readonly List<GlassNotificationToast> ActiveToasts = [];
+    private static readonly List<GlassNotificationItem> NotificationHistory = [];
+    private static readonly Dictionary<string, int> LastAppUnreadCounts = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<string, DateTime> LastAppBannerTimes = new(StringComparer.OrdinalIgnoreCase);
+    private static bool _hasBaselineAppUnread;
     private static GlassSettingsWindow? _settingsWindow;
     private static readonly HashSet<string> NotifiedEventKeys = new(StringComparer.OrdinalIgnoreCase);
     private static uint _taskbarCreatedMsg;
@@ -308,6 +313,9 @@ internal static class Program
         _settingsWindow?.UpdateTheme(_activeTheme, _sharedGlassBrush);
         _controlCenter?.UpdateTheme(_activeTheme, _sharedGlassBrush);
         _startMenu?.UpdateTheme(_activeTheme, _sharedGlassBrush);
+        _notificationCenter?.UpdateTheme(_activeTheme, _sharedGlassBrush);
+        foreach (var toast in ActiveToasts)
+            toast.UpdateTheme(_activeTheme, _sharedGlassBrush);
         oldBrush?.Dispose();
     }
 
@@ -501,7 +509,8 @@ internal static class Program
             };
             bar.OnShowStartContextMenu = ShowStartButtonContextMenu;
             bar.OnShowControlCenter = (b, ax, ay) => ShowControlCenter(b, ax, ay, ControlCenterView.Main);
-            bar.OnShowNotifications = ShellActions.OpenNotificationCenter;
+            bar.OnShowNotifications = ShowNotificationCenter;
+            bar.SetNotificationIndicator(NotificationHistory.Count);
             bar.OnStartButtonWidthChanged = (newWidthDip, committed) =>
             {
                 Settings.StartButtonWidth = newWidthDip;
@@ -936,6 +945,7 @@ internal static class Program
         var items = BuildDockItems();
         foreach (var bar in WindowsByHwnd.Values)
             bar.UpdateDockApps(items);
+        CheckAppUnreadNotifications(items);
     }
 
     private static void CloseActivePopup()
@@ -999,6 +1009,12 @@ internal static class Program
             var wp = _windowPicker;
             _windowPicker = null;
             wp.Dispose();
+        }
+        if (_notificationCenter is not null)
+        {
+            var nc = _notificationCenter;
+            _notificationCenter = null;
+            nc.Dispose();
         }
         foreach (var bar in WindowsByHwnd.Values)
             bar.SetBackgroundAppsOpen(false);
@@ -1510,6 +1526,8 @@ internal static class Program
             _audioProvider, _brightnessProvider, _networkProvider, _mediaProvider, _pinnedIcons,
             onVolumeOrBrightnessChanged: PushWidgetSnapshots,
             onToggleDarkMode: ToggleTheme,
+            getDoNotDisturb: () => Settings.DoNotDisturb,
+            onToggleDoNotDisturb: ToggleDoNotDisturb,
             onOpenGlassBarSettings: () => OpenSettingsWindow(sourceBar),
             onClosed: () => _controlCenter = null,
             initialView: initialView);
@@ -1976,6 +1994,7 @@ internal static class Program
         _activePopup is not null ||
         _startMenu is not null ||
         _controlCenter is not null ||
+        _notificationCenter is not null ||
         _agendaWindow is not null ||
         _clockCalendarWindow is not null ||
         _bgAppsWindow is not null ||
@@ -2061,37 +2080,175 @@ internal static class Program
         var sample = _calendarProvider?.GetLiveSnapshot(now).NextEvent ?? new CalendarEventItem(
             Title: "Réunion Design · Aperçu",
             CalendarName: "Google Calendar",
-            AccentColorHex: "#FF0A84FF",
+            AccentColorHex: "#FFFF453A",
             StartLocal: now.AddMinutes(15),
             EndLocal: now.AddMinutes(60),
             IsAllDay: false,
             MeetingUrl: "https://calendar.google.com",
             Location: "Visio");
 
-        ShowCalendarNotification(sample);
+        ShowNotification(GlassNotificationItem.FromCalendarEvent(sample, isPreview: true), forceDisplay: true);
     }
 
     private static void ShowCalendarNotification(CalendarEventItem ev)
     {
-        if (_compositor is null || _d2d is null || _sharedGlassBrush is null)
+        ShowNotification(GlassNotificationItem.FromCalendarEvent(ev), forceDisplay: false);
+    }
+
+    private static void ShowNotification(GlassNotificationItem item, bool forceDisplay = false)
+    {
+        // Always record in Notification Center history (latest on top, cap 25)
+        NotificationHistory.Insert(0, item);
+        if (NotificationHistory.Count > 25)
+            NotificationHistory.RemoveAt(NotificationHistory.Count - 1);
+
+        SyncNotificationIndicators();
+        _notificationCenter?.RefreshData();
+
+        if (Settings.DoNotDisturb && !forceDisplay)
             return;
 
-        if (_activeToast is not null)
-        {
-            var prev = _activeToast;
-            _activeToast = null;
-            prev.Dispose();
-        }
+        if (_compositor is null || _d2d is null || _sharedGlassBrush is null)
+            return;
 
         var primaryMon = WindowsByHwnd.Values.FirstOrDefault(b => b.Monitor.IsPrimary)?.Monitor
                          ?? WindowsByHwnd.Values.FirstOrDefault()?.Monitor;
         if (primaryMon is null) return;
 
-        _activeToast = new GlassNotificationToast(
+        // Keep at most 3 simultaneous banners stacked gracefully at top-right (macOS style)
+        while (ActiveToasts.Count >= 3)
+        {
+            var oldest = ActiveToasts[^1];
+            ActiveToasts.RemoveAt(ActiveToasts.Count - 1);
+            oldest.Dispose();
+        }
+
+        // Shift existing banners down so the newest arrives cleanly at top (index 0)
+        for (int i = 0; i < ActiveToasts.Count; i++)
+            ActiveToasts[i].UpdateStackIndex(i + 1);
+
+        bool playSound = forceDisplay || !Settings.DoNotDisturb;
+        var toast = new GlassNotificationToast(
             WindowClassName, primaryMon,
+            stackIndex: 0,
             _compositor, _d2d, _sharedGlassBrush, _activeTheme,
-            ev,
-            onClosed: () => _activeToast = null);
+            item,
+            Settings.NotificationSound,
+            Settings.NotificationSoundVolume,
+            playSound,
+            onClosed: closedToast =>
+            {
+                ActiveToasts.Remove(closedToast);
+                for (int i = 0; i < ActiveToasts.Count; i++)
+                    ActiveToasts[i].UpdateStackIndex(i);
+            });
+
+        ActiveToasts.Insert(0, toast);
+    }
+
+    private static void CheckAppUnreadNotifications(IReadOnlyList<DockAppItem> items)
+    {
+        var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        DateTime now = DateTime.Now;
+
+        foreach (var app in items)
+        {
+            if (!app.IsRunning) continue;
+            string key = !string.IsNullOrWhiteSpace(app.ExecutablePath) ? app.ExecutablePath : app.Name;
+            if (!seenKeys.Add(key)) continue;
+
+            int currentUnread = app.UnreadCount > 0 ? app.UnreadCount : (app.HasUnreadBadge ? 1 : 0);
+            int previousUnread = LastAppUnreadCounts.TryGetValue(key, out int prev) ? prev : 0;
+            LastAppUnreadCounts[key] = currentUnread;
+
+            if (!_hasBaselineAppUnread || !Settings.EnableAppUnreadBanners)
+                continue;
+
+            if (currentUnread > previousUnread && !app.IsActive)
+            {
+                if (LastAppBannerTimes.TryGetValue(key, out DateTime lastAt) && (now - lastAt).TotalSeconds < 12.0)
+                    continue;
+                LastAppBannerTimes[key] = now;
+
+                int delta = currentUnread - previousUnread;
+                string body = currentUnread == 1
+                    ? "1 nouveau message non lu"
+                    : (delta > 1 ? $"{delta} nouveaux messages ({currentUnread} non lus)" : $"{currentUnread} messages non lus");
+
+                ShowNotification(new GlassNotificationItem
+                {
+                    Kind = GlassNotificationKind.AppUnread,
+                    AppName = app.Name,
+                    Title = app.Name,
+                    Subtitle = "Nouveau message",
+                    Body = body,
+                    AccentColorHex = Settings.AccentColorHex,
+                    TimestampLocal = now,
+                    AppIconHandle = app.IconHandle,
+                    ExecutablePath = app.ExecutablePath,
+                    TargetHwnd = app.RunningHwnd,
+                    ActionLabel = "Ouvrir"
+                });
+            }
+        }
+
+        _hasBaselineAppUnread = true;
+    }
+
+    private static void ShowNotificationCenter(GlassBarWindow sourceBar)
+    {
+        if (_compositor is null || _d2d is null || _sharedGlassBrush is null)
+            return;
+
+        if (_notificationCenter is not null)
+        {
+            CloseActivePopup();
+            return;
+        }
+
+        CloseActivePopup();
+
+        _notificationCenter = new GlassNotificationCenterWindow(
+            WindowClassName,
+            sourceBar.Monitor,
+            _compositor,
+            _d2d,
+            _sharedGlassBrush,
+            _activeTheme,
+            Settings,
+            getHistory: () => NotificationHistory,
+            getCalendar: () => _calendarProvider?.GetLiveSnapshot(DateTime.Now)
+                               ?? new CalendarSnapshot(false, 0, null, [], null),
+            onDismissOne: id =>
+            {
+                NotificationHistory.RemoveAll(n => n.Id == id);
+                SyncNotificationIndicators();
+            },
+            onClearAll: () =>
+            {
+                NotificationHistory.Clear();
+                SyncNotificationIndicators();
+            },
+            onToggleDnd: ToggleDoNotDisturb,
+            onTestNotification: ShowTestCalendarNotification,
+            onClosed: () => _notificationCenter = null);
+    }
+
+    private static void ToggleDoNotDisturb()
+    {
+        Settings.DoNotDisturb = !Settings.DoNotDisturb;
+        Settings.Save();
+        foreach (var bar in WindowsByHwnd.Values)
+            bar.LayoutAndRender(animateDock: false);
+        _notificationCenter?.RefreshData();
+        _settingsWindow?.RefreshUi();
+    }
+
+    private static void SyncNotificationIndicators()
+    {
+        int count = NotificationHistory.Count;
+        foreach (var bar in WindowsByHwnd.Values)
+            bar.SetNotificationIndicator(count);
     }
 
     private static void ToggleTheme()
@@ -2175,8 +2332,14 @@ internal static class Program
         if (_windowPicker is not null && hwnd == _windowPicker.Hwnd)
             return _windowPicker.HandleMessage(msg, wParam, lParam);
 
-        if (_activeToast is not null && hwnd == _activeToast.Hwnd)
-            return _activeToast.HandleMessage(msg, wParam, lParam);
+        if (_notificationCenter is not null && hwnd == _notificationCenter.Hwnd)
+            return _notificationCenter.HandleMessage(msg, wParam, lParam);
+
+        for (int i = 0; i < ActiveToasts.Count; i++)
+        {
+            if (hwnd == ActiveToasts[i].Hwnd)
+                return ActiveToasts[i].HandleMessage(msg, wParam, lParam);
+        }
 
         if (_settingsWindow is not null && hwnd == _settingsWindow.Hwnd)
             return _settingsWindow.HandleMessage(msg, wParam, lParam);
@@ -2279,8 +2442,10 @@ internal static class Program
     private static void Shutdown()
     {
         CloseActivePopup();
-        _activeToast?.Dispose();
-        _activeToast = null;
+        MacNotificationSound.Stop();
+        foreach (var toast in ActiveToasts.ToList())
+            toast.Dispose();
+        ActiveToasts.Clear();
         _settingsWindow?.Dispose();
         _settingsWindow = null;
         Settings.Save();

@@ -259,6 +259,55 @@ public sealed class LiquidGlassCapsule : IDisposable
         RootVisual.StartAnimation(nameof(Visual.Opacity), fade);
     }
 
+    public void PlaySlideFromRightEntranceAnimation(float shiftDip = 44f)
+    {
+        float wPx = _widthDip * _dpiScale;
+        float hPx = _heightDip * _dpiScale;
+        float xPx = MathF.Round(X * _dpiScale);
+        float yPx = MathF.Round(Y * _dpiScale);
+        float shiftPx = shiftDip * _dpiScale;
+
+        RootVisual.CenterPoint = new Vector3(wPx * 0.85f, hPx * 0.5f, 0f);
+        RootVisual.Scale = new Vector3(0.965f, 0.965f, 1f);
+        RootVisual.Offset = new Vector3(xPx + shiftPx, yPx, 0f);
+        RootVisual.Opacity = 0f;
+
+        var scaleSpring = _compositor.CreateSpringVector3Animation();
+        scaleSpring.FinalValue = Vector3.One;
+        scaleSpring.DampingRatio = 0.84f;
+        scaleSpring.Period = TimeSpan.FromMilliseconds(48);
+        RootVisual.StartAnimation(nameof(Visual.Scale), scaleSpring);
+
+        var offsetXSpring = _compositor.CreateSpringScalarAnimation();
+        offsetXSpring.FinalValue = xPx;
+        offsetXSpring.DampingRatio = 0.85f;
+        offsetXSpring.Period = TimeSpan.FromMilliseconds(50);
+        RootVisual.StartAnimation("Offset.X", offsetXSpring);
+
+        var ease = _compositor.CreateCubicBezierEasingFunction(new Vector2(0.16f, 1f), new Vector2(0.30f, 1f));
+        var fade = _compositor.CreateScalarKeyFrameAnimation();
+        fade.InsertKeyFrame(1f, 1f, ease);
+        fade.Duration = TimeSpan.FromMilliseconds(170);
+        RootVisual.StartAnimation(nameof(Visual.Opacity), fade);
+    }
+
+    public void PlaySlideToRightExitAnimation(float shiftDip = 36f, int durationMs = 155)
+    {
+        float xPx = MathF.Round(X * _dpiScale);
+        float shiftPx = shiftDip * _dpiScale;
+        var ease = _compositor.CreateCubicBezierEasingFunction(new Vector2(0.40f, 0f), new Vector2(1f, 1f));
+
+        var slide = _compositor.CreateScalarKeyFrameAnimation();
+        slide.InsertKeyFrame(1f, xPx + shiftPx, ease);
+        slide.Duration = TimeSpan.FromMilliseconds(durationMs);
+        RootVisual.StartAnimation("Offset.X", slide);
+
+        var fade = _compositor.CreateScalarKeyFrameAnimation();
+        fade.InsertKeyFrame(1f, 0f, ease);
+        fade.Duration = TimeSpan.FromMilliseconds(durationMs);
+        RootVisual.StartAnimation(nameof(Visual.Opacity), fade);
+    }
+
     public void PlaySoftMorphPulse()
     {
         float wPx = _widthDip * _dpiScale;

@@ -761,8 +761,9 @@ internal sealed class GlassSettingsWindow : IDisposable
 
     private void DrawWidgetsTab(ID2D1DeviceContext dc, float x, float y, float w, bool dark, Color4 primary, Color4 secondary, Color4 accent, Color4 macGreen)
     {
-        const float rH = 42f;
-        DrawGroupedCardBackground(dc, x, y, w, rH * 5, dark);
+        // Card 1: Dock Widgets (4 toggles)
+        const float rH = 38f;
+        DrawGroupedCardBackground(dc, x, y, w, rH * 4, dark);
         DrawToggleRow(dc, x, y, w, rH, "w_music", "Widget : Lecteur Musique (Now Playing)", _settings.ShowMusicWidget, dark, primary, macGreen,
             () => { _settings.ShowMusicWidget = !_settings.ShowMusicWidget; _settings.Save(); _onAppearanceChanged(); });
         DrawRowDivider(dc, x, y + rH, w, dark);
@@ -771,34 +772,110 @@ internal sealed class GlassSettingsWindow : IDisposable
             () => { _settings.ShowCalendarWidget = !_settings.ShowCalendarWidget; _settings.Save(); _onAppearanceChanged(); });
         DrawRowDivider(dc, x, y + rH * 2, w, dark);
 
-        DrawToggleRow(dc, x, y + rH * 2, w, rH, "w_calnotif", "Notification pop-up 15 min avant un événement", _settings.EnableCalendarNotifications, dark, primary, macGreen,
-            () => { _settings.EnableCalendarNotifications = !_settings.EnableCalendarNotifications; _settings.Save(); Redraw(); });
+        DrawToggleRow(dc, x, y + rH * 2, w, rH, "w_sys", "Boutons rapides (Réseau · Luminosité · Son)", _settings.ShowSystemClusterWidget, dark, primary, macGreen,
+            () => { _settings.ShowSystemClusterWidget = !_settings.ShowSystemClusterWidget; _settings.Save(); _onAppearanceChanged(); });
         DrawRowDivider(dc, x, y + rH * 3, w, dark);
 
-        DrawToggleRow(dc, x, y + rH * 3, w, rH, "w_sys", "Boutons rapides (Réseau · Luminosité · Son)", _settings.ShowSystemClusterWidget, dark, primary, macGreen,
-            () => { _settings.ShowSystemClusterWidget = !_settings.ShowSystemClusterWidget; _settings.Save(); _onAppearanceChanged(); });
-        DrawRowDivider(dc, x, y + rH * 4, w, dark);
-
-        DrawToggleRow(dc, x, y + rH * 4, w, rH, "w_clock", "Widget : Date & Heure", _settings.ShowClockWidget, dark, primary, macGreen,
+        DrawToggleRow(dc, x, y + rH * 3, w, rH, "w_clock", "Widget : Date & Heure", _settings.ShowClockWidget, dark, primary, macGreen,
             () => { _settings.ShowClockWidget = !_settings.ShowClockWidget; _settings.Save(); _onAppearanceChanged(); });
 
-        y += rH * 5 + 14f;
+        y += rH * 4 + 12f;
 
-        // Google Calendar quick sync card
+        // Card 2: macOS Notifications & Sound
+        const float soundRowH = 44f;
+        const float volRowH = 38f;
+        float notifCardH = rH * 3 + soundRowH + volRowH;
+        DrawGroupedCardBackground(dc, x, y, w, notifCardH, dark);
+
+        DrawToggleRow(dc, x, y, w, rH, "w_calnotif", "Rappels Agenda macOS (15 min avant)", _settings.EnableCalendarNotifications, dark, primary, macGreen,
+            () => { _settings.EnableCalendarNotifications = !_settings.EnableCalendarNotifications; _settings.Save(); Redraw(); });
+        DrawRowDivider(dc, x, y + rH, w, dark);
+
+        DrawToggleRow(dc, x, y + rH, w, rH, "w_appnotif", "Bannières macOS pour nouveaux messages (Discord…)", _settings.EnableAppUnreadBanners, dark, primary, macGreen,
+            () => { _settings.EnableAppUnreadBanners = !_settings.EnableAppUnreadBanners; _settings.Save(); Redraw(); });
+        DrawRowDivider(dc, x, y + rH * 2, w, dark);
+
+        DrawToggleRow(dc, x, y + rH * 2, w, rH, "w_dnd", "Ne pas déranger (silencieux)", _settings.DoNotDisturb, dark, primary, macGreen,
+            () => { _settings.DoNotDisturb = !_settings.DoNotDisturb; _settings.Save(); _onAppearanceChanged(); });
+        DrawRowDivider(dc, x, y + rH * 3, w, dark);
+
+        // Sound preset selector row (5 macOS chimes — clicking selects AND previews instantly!)
+        float soundY = y + rH * 3;
+        DrawRowLabel(dc, x + 14f, soundY, 150f, soundRowH, "Son des notifs", primary);
+
+        var presets = MacNotificationSound.Presets;
+        float pillsRight = x + w - 14f;
+        float pillGap = 5f;
+        float pillsTotalW = w - 172f;
+        float pillW = (pillsTotalW - pillGap * (presets.Length - 1)) / presets.Length;
+        float pillH = 26f;
+        float pillY = soundY + (soundRowH - pillH) * 0.5f;
+        var onAccent = (0.299f * accent.R + 0.587f * accent.G + 0.114f * accent.B) > 0.62f
+            ? new Color4(0.08f, 0.09f, 0.12f, 0.96f)
+            : new Color4(1f, 1f, 1f, 0.98f);
+
+        for (int i = 0; i < presets.Length; i++)
+        {
+            var preset = presets[i];
+            float px = pillsRight - pillsTotalW + i * (pillW + pillGap);
+            var pr = new RectangleF(px, pillY, pillW, pillH);
+            string hitId = $"nsound_{preset.Id}";
+            bool isSel = _settings.NotificationSound.Equals(preset.Id, StringComparison.OrdinalIgnoreCase);
+            bool isHov = _hoveredControlId == hitId;
+
+            _hits.Add(new ControlHit(hitId, pr, "btn", OnClick: () =>
+            {
+                _settings.NotificationSound = preset.Id;
+                _settings.Save();
+                if (!preset.Id.Equals("none", StringComparison.OrdinalIgnoreCase))
+                    MacNotificationSound.Play(preset.Id, _settings.NotificationSoundVolume, ignoreMuteSetting: true);
+                Redraw();
+            }));
+
+            Color4 pBg = isSel
+                ? accent
+                : (dark
+                    ? new Color4(1f, 1f, 1f, isHov ? 0.16f : 0.085f)
+                    : new Color4(0f, 0f, 0f, isHov ? 0.11f : 0.06f));
+            Color4 pFg = isSel ? onAccent : primary;
+
+            using var bBg = dc.CreateSolidColorBrush(pBg);
+            using var bFg = dc.CreateSolidColorBrush(pFg);
+            dc.FillRoundedRectangle(new RoundedRectangle(pr, 8f, 8f), bBg);
+            _btnFont.TextAlignment = TextAlignment.Center;
+            dc.DrawText(preset.Label, _btnFont, new Vortice.Mathematics.Rect(pr.X, pr.Y, pr.Width, pr.Height), bFg);
+        }
+
+        DrawRowDivider(dc, x, soundY + soundRowH, w, dark);
+
+        // Sound volume slider
+        float volY = soundY + soundRowH;
+        int volPct = (int)MathF.Round(_settings.NotificationSoundVolume * 100f);
+        DrawSliderRow(dc, x, volY, w, volRowH, "nsound_vol", "Volume du son", $"{volPct} %",
+            _settings.NotificationSoundVolume, 0f, 1f, dark, primary, secondary, accent, v =>
+            {
+                _settings.NotificationSoundVolume = Math.Clamp(v, 0f, 1f);
+                _settings.Save();
+                Redraw();
+            });
+
+        y += notifCardH + 12f;
+
+        // Card 3: Google Calendar quick sync & Notification test
         int calCount = _calendarProvider.Current.CalendarCount;
-        DrawGroupedCardBackground(dc, x, y, w, 92f, dark);
-        DrawRowLabel(dc, x + 14f, y + 4f, w - 148f, 32f,
+        DrawGroupedCardBackground(dc, x, y, w, 84f, dark);
+        DrawRowLabel(dc, x + 14f, y + 4f, w - 154f, 30f,
             calCount > 0 ? $"Google Calendar · {calCount} agenda(s) connecté(s)" : "Google Calendar · Aucun agenda lié",
             primary);
-        DrawPillButton(dc, x + w - 134f, y + 7f, 120f, 26f, "test_notif", "Tester la notif", dark, primary, false,
+        DrawPillButton(dc, x + w - 138f, y + 6f, 124f, 26f, "test_notif", "Tester la notif", dark, primary, true,
             () => _onTestCalendarToast());
 
-        DrawPillButton(dc, x + 14f, y + 46f, 224f, 32f, "cal_paste", "Coller un lien iCal (.ics)", dark, primary, true, () =>
+        DrawPillButton(dc, x + 14f, y + 42f, 224f, 32f, "cal_paste", "Coller un lien iCal (.ics)", dark, primary, false, () =>
         {
             _onPasteCalendarIcs();
             Redraw();
         });
-        DrawPillButton(dc, x + 248f, y + 46f, 196f, 32f, "cal_open", "Ouvrir Google Calendar", dark, primary, false,
+        DrawPillButton(dc, x + 248f, y + 42f, 196f, 32f, "cal_open", "Ouvrir Google Calendar", dark, primary, false,
             () => ShellActions.OpenSettingsUri("https://calendar.google.com/calendar/u/0/r/settings"));
     }
 
