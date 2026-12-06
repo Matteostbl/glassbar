@@ -439,7 +439,7 @@ internal sealed class GlassPopupWindow : IDisposable
         bool dark = _theme.IsDark;
         var primary = dark ? new Color4(0.96f, 0.97f, 0.99f, 0.95f) : new Color4(0.08f, 0.09f, 0.12f, 0.92f);
         var secondary = dark ? new Color4(0.76f, 0.80f, 0.87f, 0.62f) : new Color4(0.22f, 0.25f, 0.30f, 0.58f);
-        var macBlue = new Color4(0.04f, 0.52f, 1.00f, 1f);  // macOS #0A84FF
+        var macBlue = Direct2DContext.ToColor4(RgbaColor.ParseHex(_theme.Typography.AccentColor));
         var macRed = new Color4(1.00f, 0.37f, 0.34f, 1f);   // macOS #FF5F57
 
         float radius = _mode switch

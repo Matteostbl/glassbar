@@ -309,4 +309,61 @@ internal static class HostWin32
 
     public const int HSHELL_REDRAW = 6;
     public const int HSHELL_FLASH = 0x8006;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CHOOSECOLORW
+    {
+        public uint lStructSize;
+        public nint hwndOwner;
+        public nint hInstance;
+        public uint rgbResult;
+        public nint lpCustColors;
+        public uint Flags;
+        public nint lCustData;
+        public nint lpfnHook;
+        public nint lpTemplateName;
+    }
+
+    [DllImport("comdlg32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool ChooseColorW(ref CHOOSECOLORW lpcc);
+
+    private static readonly uint[] CustomColorPalette =
+    [
+        0x00FF8E3A, 0x00F16663, 0x00F755A8, 0x009948EC,
+        0x005757FF, 0x001F8AFF, 0x005EC522, 0x00CBD5E1,
+        0x00F8BD38, 0x00D4B606, 0x001673F9, 0x00552DF4,
+        0x00A6B814, 0x00B6F472, 0x00999999, 0x00FFFFFF
+    ];
+
+    public static string? BrowseForAccentColor(nint ownerHwnd, string currentHex)
+    {
+        var cur = GlassBar.Core.DesignSystem.RgbaColor.ParseHex(currentHex);
+        uint initialColorRef = (uint)(cur.R | (cur.G << 8) | (cur.B << 16));
+
+        var handle = GCHandle.Alloc(CustomColorPalette, GCHandleType.Pinned);
+        try
+        {
+            var cc = new CHOOSECOLORW
+            {
+                lStructSize = (uint)Marshal.SizeOf<CHOOSECOLORW>(),
+                hwndOwner = ownerHwnd,
+                rgbResult = initialColorRef,
+                lpCustColors = handle.AddrOfPinnedObject(),
+                Flags = 0x00000001u | 0x00000002u // CC_RGBINIT | CC_FULLOPEN
+            };
+
+            if (ChooseColorW(ref cc))
+            {
+                byte r = (byte)(cc.rgbResult & 0xFF);
+                byte g = (byte)((cc.rgbResult >> 8) & 0xFF);
+                byte b = (byte)((cc.rgbResult >> 16) & 0xFF);
+                return $"#FF{r:X2}{g:X2}{b:X2}";
+            }
+            return null;
+        }
+        finally
+        {
+            handle.Free();
+        }
+    }
 }

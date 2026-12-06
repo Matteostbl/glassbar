@@ -266,7 +266,7 @@ internal static class Program
                 FontFamily = string.IsNullOrWhiteSpace(Settings.FontFamily) ? "Outfit" : Settings.FontFamily,
                 PrimaryTextColor = baseTheme.Typography.PrimaryTextColor,
                 SecondaryTextColor = baseTheme.Typography.SecondaryTextColor,
-                AccentColor = baseTheme.Typography.AccentColor
+                AccentColor = string.IsNullOrWhiteSpace(Settings.AccentColorHex) ? baseTheme.Typography.AccentColor : Settings.AccentColorHex
             },
             Layout = new LayoutTokens
             {

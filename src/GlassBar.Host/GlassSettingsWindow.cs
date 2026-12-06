@@ -25,7 +25,7 @@ internal sealed class GlassSettingsWindow : IDisposable
 {
     private const float PadDip = 26f;
     private const float CardW = 812f;
-    private const float CardH = 560f;
+    private const float CardH = 604f;
     private const float SidebarW = 224f;
 
     private readonly Compositor _compositor;
@@ -199,7 +199,7 @@ internal sealed class GlassSettingsWindow : IDisposable
         bool dark = _theme.IsDark;
         var primary = Direct2DContext.ToColor4(RgbaColor.ParseHex(_theme.Typography.PrimaryTextColor));
         var secondary = Direct2DContext.ToColor4(RgbaColor.ParseHex(_theme.Typography.SecondaryTextColor));
-        var accent = new Color4(0.04f, 0.52f, 1.00f, 1f); // macOS #0A84FF
+        var accent = Direct2DContext.ToColor4(RgbaColor.ParseHex(_theme.Typography.AccentColor));
         var macGreen = new Color4(0.19f, 0.82f, 0.35f, 1f); // macOS #30D158
         var macRed = new Color4(1.00f, 0.37f, 0.34f, 1f);   // macOS #FF5F57
 
@@ -329,12 +329,14 @@ internal sealed class GlassSettingsWindow : IDisposable
                 dc.FillRoundedRectangle(new RoundedRectangle(iconRect, 6f, 6f), badge);
 
             using var whiteBrush = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.98f));
-            DrawSidebarBadgeIcon(dc, i, iconRect.X + iconRect.Width * 0.5f, iconRect.Y + iconRect.Height * 0.5f, whiteBrush);
+            float accLuma = 0.299f * accent.R + 0.587f * accent.G + 0.114f * accent.B;
+            using var activeLabelBrush = dc.CreateSolidColorBrush(accLuma > 0.72f ? new Color4(0.08f, 0.09f, 0.12f, 0.96f) : new Color4(1f, 1f, 1f, 0.98f));
+            DrawSidebarBadgeIcon(dc, i, iconRect.X + iconRect.Width * 0.5f, iconRect.Y + iconRect.Height * 0.5f, selected ? activeLabelBrush : whiteBrush);
 
             _sidebarFont.TextAlignment = TextAlignment.Leading;
             dc.DrawText(tabs[i].Name, _sidebarFont,
                 new Vortice.Mathematics.Rect(iconRect.Right + 10f, rowRect.Y, rowRect.Width - 44f, rowRect.Height),
-                selected ? whiteBrush : pBrush);
+                selected ? activeLabelBrush : pBrush);
 
             y += 40f;
         }
@@ -445,9 +447,9 @@ internal sealed class GlassSettingsWindow : IDisposable
 
     private void DrawAppearanceTab(ID2D1DeviceContext dc, float x, float y, float w, bool dark, Color4 primary, Color4 secondary, Color4 accent)
     {
-        // Group 1: Global Theme + 1-click Designer Material Presets (2 rows)
+        // Group 1: Global Theme + UI Accent Color Swatches + 1-click Designer Material Presets (3 rows)
         const float topRowH = 44f;
-        DrawGroupedCardBackground(dc, x, y, w, topRowH * 2, dark);
+        DrawGroupedCardBackground(dc, x, y, w, topRowH * 3, dark);
         DrawRowLabel(dc, x + 14f, y, 220f, topRowH, "Thème (Dock & Menus)", primary);
         DrawSegmentedControl(dc, x + w - 186f, y + 8f, 172f, 28f, "Sombre", "Clair", _theme.IsDark, dark, primary, accent,
             onLeft: () =>
@@ -466,7 +468,104 @@ internal sealed class GlassSettingsWindow : IDisposable
             });
         DrawRowDivider(dc, x, y + topRowH, w, dark);
 
-        DrawRowLabel(dc, x + 14f, y + topRowH, 175f, topRowH, "Style de verre", primary);
+        // Row 2: Live UI Accent Color Swatches + Custom Windows Color Wheel '+'
+        float accRowY = y + topRowH;
+        DrawRowLabel(dc, x + 14f, accRowY, 175f, topRowH, "Couleur d’accent", primary);
+        (string Id, string Hex)[] swatches =
+        [
+            ("acc_blue",    "#FF3A8EFF"),
+            ("acc_indigo",  "#FF6366F1"),
+            ("acc_violet",  "#FFA855F7"),
+            ("acc_pink",    "#FFEC4899"),
+            ("acc_coral",   "#FFFF5757"),
+            ("acc_orange",  "#FFFF8A1F"),
+            ("acc_emerald", "#FF22C55E"),
+            ("acc_silver",  "#FFCBD5E1")
+        ];
+
+        const float dotSize = 22f;
+        const float dotGap = 9f;
+        int totalDots = swatches.Length + 1; // +1 for custom '+' color picker
+        float dotsW = totalDots * dotSize + (totalDots - 1) * dotGap;
+        float dotStartX = x + w - 14f - dotsW;
+        float dotCy = accRowY + topRowH * 0.5f;
+        bool matchedPresetSwatch = false;
+
+        for (int i = 0; i < swatches.Length; i++)
+        {
+            var sw = swatches[i];
+            float cx = dotStartX + i * (dotSize + dotGap) + dotSize * 0.5f;
+            var hitR = new RectangleF(cx - 13f, dotCy - 13f, 26f, 26f);
+            bool isSelected = string.Equals(_settings.AccentColorHex, sw.Hex, StringComparison.OrdinalIgnoreCase);
+            if (isSelected) matchedPresetSwatch = true;
+            bool isHov = _hoveredControlId == sw.Id;
+
+            _hits.Add(new ControlHit(sw.Id, hitR, "btn", OnClick: () =>
+            {
+                _settings.AccentColorHex = sw.Hex;
+                _settings.Save();
+                _onAppearanceChanged();
+            }));
+
+            float rad = isSelected ? 9.5f : (isHov ? 10.2f : 9.0f);
+            Color4 swCol = Direct2DContext.ToColor4(RgbaColor.ParseHex(sw.Hex));
+            using (var sb = dc.CreateSolidColorBrush(swCol))
+                dc.FillEllipse(new Ellipse(new Vector2(cx, dotCy), rad, rad), sb);
+
+            if (isSelected)
+            {
+                using var ring = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.95f) : new Color4(0.12f, 0.14f, 0.18f, 0.92f));
+                dc.DrawEllipse(new Ellipse(new Vector2(cx, dotCy), 12.2f, 12.2f), ring, 1.8f);
+            }
+            else if (isHov)
+            {
+                using var ring = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.45f) : new Color4(0f, 0f, 0f, 0.35f));
+                dc.DrawEllipse(new Ellipse(new Vector2(cx, dotCy), 11.8f, 11.8f), ring, 1.3f);
+            }
+        }
+
+        // Custom color picker '+' button
+        {
+            float cx = dotStartX + swatches.Length * (dotSize + dotGap) + dotSize * 0.5f;
+            var hitR = new RectangleF(cx - 13f, dotCy - 13f, 26f, 26f);
+            bool isCustomActive = !matchedPresetSwatch;
+            bool isHov = _hoveredControlId == "acc_custom";
+
+            _hits.Add(new ControlHit("acc_custom", hitR, "btn", OnClick: () =>
+            {
+                string? picked = HostWin32.BrowseForAccentColor(Hwnd, _settings.AccentColorHex);
+                if (!string.IsNullOrWhiteSpace(picked))
+                {
+                    _settings.AccentColorHex = picked;
+                    _settings.Save();
+                    _onAppearanceChanged();
+                }
+            }));
+
+            Color4 customFill = isCustomActive
+                ? accent
+                : (dark ? new Color4(1f, 1f, 1f, isHov ? 0.20f : 0.12f) : new Color4(0f, 0f, 0f, isHov ? 0.15f : 0.09f));
+            using (var cb = dc.CreateSolidColorBrush(customFill))
+                dc.FillEllipse(new Ellipse(new Vector2(cx, dotCy), isHov ? 10.2f : 9.2f, isHov ? 10.2f : 9.2f), cb);
+
+            using (var pb = dc.CreateSolidColorBrush(isCustomActive ? new Color4(1f, 1f, 1f, 0.96f) : primary))
+            {
+                dc.DrawLine(new Vector2(cx - 4.0f, dotCy), new Vector2(cx + 4.0f, dotCy), pb, 1.55f);
+                dc.DrawLine(new Vector2(cx, dotCy - 4.0f), new Vector2(cx, dotCy + 4.0f), pb, 1.55f);
+            }
+
+            if (isCustomActive)
+            {
+                using var ring = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.95f) : new Color4(0.12f, 0.14f, 0.18f, 0.92f));
+                dc.DrawEllipse(new Ellipse(new Vector2(cx, dotCy), 12.2f, 12.2f), ring, 1.8f);
+            }
+        }
+
+        DrawRowDivider(dc, x, y + topRowH * 2, w, dark);
+
+        // Row 3: 1-click glass presets
+        float preRowY = y + topRowH * 2;
+        DrawRowLabel(dc, x + 14f, preRowY, 175f, topRowH, "Style de verre", primary);
         (string Id, string Label, float Blur, float Frost, float DockOp, float MenuOp)[] presets =
         [
             ("pre_cristal", "Cristal", 16f, 22f, 14f, 52f),
@@ -478,7 +577,7 @@ internal sealed class GlassSettingsWindow : IDisposable
         float pillGap = 6f;
         float totalPillsW = presets.Length * pillW + (presets.Length - 1) * pillGap;
         float px = x + w - 14f - totalPillsW;
-        float py = y + topRowH + 8f;
+        float py = preRowY + 8f;
         for (int i = 0; i < presets.Length; i++)
         {
             var p = presets[i];
@@ -498,7 +597,7 @@ internal sealed class GlassSettingsWindow : IDisposable
             });
         }
 
-        y += topRowH * 2 + 12f;
+        y += topRowH * 3 + 12f;
 
         // Group 2: Live Material Sliders — Blur, Frost, Black Background Opacity (Dock & Menus), Vibrance (5 rows)
         const float rH = 42f;
@@ -860,7 +959,8 @@ internal sealed class GlassSettingsWindow : IDisposable
             dc.FillRoundedRectangle(new RoundedRectangle(activeRect, 6.5f, 6.5f), sel);
 
         using var pBrush = dc.CreateSolidColorBrush(primary);
-        using var wBrush = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.98f));
+        float segLuma = 0.299f * accent.R + 0.587f * accent.G + 0.114f * accent.B;
+        using var wBrush = dc.CreateSolidColorBrush(segLuma > 0.72f ? new Color4(0.08f, 0.09f, 0.12f, 0.96f) : new Color4(1f, 1f, 1f, 0.98f));
 
         _btnFont.TextAlignment = TextAlignment.Center;
         dc.DrawText(leftLabel, _btnFont, new Vortice.Mathematics.Rect(leftRect.X, leftRect.Y, leftRect.Width, leftRect.Height), leftActive ? wBrush : pBrush);
@@ -875,11 +975,12 @@ internal sealed class GlassSettingsWindow : IDisposable
         _hits.Add(new ControlHit(id, rect, "btn", OnClick: onClick));
 
         bool hovered = _hoveredControlId == id;
+        Color4 acc = Direct2DContext.ToColor4(RgbaColor.ParseHex(_theme.Typography.AccentColor));
         Color4 bgCol = primaryAccent
-            ? new Color4(0.04f, 0.52f, 1.00f, hovered ? 0.92f : 0.78f)
+            ? new Color4(acc.R, acc.G, acc.B, hovered ? 0.94f : 0.80f)
             : (dark ? new Color4(1f, 1f, 1f, hovered ? 0.14f : 0.08f) : new Color4(1f, 1f, 1f, hovered ? 0.65f : 0.42f));
         Color4 rimCol = primaryAccent
-            ? new Color4(0.30f, 0.70f, 1.00f, 0.55f)
+            ? new Color4(MathF.Min(1f, acc.R + 0.18f), MathF.Min(1f, acc.G + 0.18f), MathF.Min(1f, acc.B + 0.18f), 0.58f)
             : (dark ? new Color4(1f, 1f, 1f, 0.14f) : new Color4(0f, 0f, 0f, 0.10f));
 
         using var bg = dc.CreateSolidColorBrush(bgCol);
@@ -888,7 +989,10 @@ internal sealed class GlassSettingsWindow : IDisposable
         dc.FillRoundedRectangle(rr, bg);
         dc.DrawRoundedRectangle(rr, rim, 0.8f);
 
-        using var txt = dc.CreateSolidColorBrush(primaryAccent ? new Color4(1f, 1f, 1f, 0.98f) : textColor);
+        // Keep dark text on very bright accent colors (like Silver/White) for crisp contrast!
+        float accLuma = 0.299f * acc.R + 0.587f * acc.G + 0.114f * acc.B;
+        Color4 activeTxtCol = accLuma > 0.72f ? new Color4(0.08f, 0.09f, 0.12f, 0.96f) : new Color4(1f, 1f, 1f, 0.98f);
+        using var txt = dc.CreateSolidColorBrush(primaryAccent ? activeTxtCol : textColor);
         _btnFont.TextAlignment = TextAlignment.Center;
         dc.DrawText(label, _btnFont, new Vortice.Mathematics.Rect(x, y, w, h), txt);
     }

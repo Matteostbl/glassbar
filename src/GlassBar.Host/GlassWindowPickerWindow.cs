@@ -180,7 +180,7 @@ internal sealed class GlassWindowPickerWindow : IDisposable
         bool dark = _theme.IsDark;
         Color4 primary = dark ? new Color4(0.98f, 0.99f, 1.00f, 0.98f) : new Color4(0.07f, 0.08f, 0.11f, 0.96f);
         Color4 secondary = dark ? new Color4(0.86f, 0.89f, 0.94f, 0.78f) : new Color4(0.20f, 0.23f, 0.28f, 0.72f);
-        Color4 macBlue = new Color4(0.04f, 0.52f, 1.00f, 1f);
+        Color4 macBlue = Direct2DContext.ToColor4(RgbaColor.ParseHex(_theme.Typography.AccentColor));
         Color4 macRed = new Color4(1.00f, 0.37f, 0.34f, 1f);
 
         _card.Redraw((dc, w, h) =>

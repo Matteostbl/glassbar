@@ -315,7 +315,7 @@ internal sealed class GlassCalendarWindow : IDisposable
         Color4 secondary = dark ? new Color4(0.84f, 0.87f, 0.92f, 0.64f) : new Color4(0.22f, 0.25f, 0.30f, 0.58f);
         Color4 mutedOutMonth = dark ? new Color4(0.82f, 0.85f, 0.90f, 0.30f) : new Color4(0.20f, 0.23f, 0.28f, 0.30f);
         Color4 weekendCol = dark ? new Color4(0.84f, 0.87f, 0.92f, 0.48f) : new Color4(0.22f, 0.25f, 0.30f, 0.44f);
-        Color4 macBlue = new Color4(0.04f, 0.52f, 1.00f, 1f);
+        Color4 macBlue = Direct2DContext.ToColor4(RgbaColor.ParseHex(_theme.Typography.AccentColor));
         Color4 sepCol = dark ? new Color4(1f, 1f, 1f, 0.12f) : new Color4(0f, 0f, 0f, 0.10f);
 
         var dotMap = BuildEventDotMap();

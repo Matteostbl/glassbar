@@ -539,8 +539,12 @@ internal sealed class GlassStartMenuWindow : IDisposable
 
         Color4 primary = dark ? new Color4(0.96f, 0.97f, 0.99f, 0.98f) : new Color4(0.08f, 0.09f, 0.12f, 0.96f);
         Color4 secondary = dark ? new Color4(0.70f, 0.74f, 0.81f, 0.78f) : new Color4(0.32f, 0.35f, 0.42f, 0.78f);
-        Color4 accentBlue = new(0.23f, 0.56f, 1.00f, 1.0f);
-        Color4 softBlue = new(0.45f, 0.71f, 0.98f, 1.0f);
+        Color4 accentBlue = Direct2DContext.ToColor4(RgbaColor.ParseHex(_theme.Typography.AccentColor));
+        Color4 softBlue = new(
+            accentBlue.R + (1f - accentBlue.R) * 0.28f,
+            accentBlue.G + (1f - accentBlue.G) * 0.28f,
+            accentBlue.B + (1f - accentBlue.B) * 0.28f,
+            1.0f);
         Color4 dividerCol = dark ? new Color4(1f, 1f, 1f, 0.08f) : new Color4(0f, 0f, 0f, 0.08f);
 
         _card.Redraw((dc, w, h) =>

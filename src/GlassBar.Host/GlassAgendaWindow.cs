@@ -157,7 +157,7 @@ internal sealed class GlassAgendaWindow : IDisposable
         bool dark = _theme.IsDark;
         var primary = dark ? new Color4(0.96f, 0.97f, 0.99f, 0.96f) : new Color4(0.08f, 0.09f, 0.12f, 0.92f);
         var secondary = dark ? new Color4(0.76f, 0.80f, 0.88f, 0.64f) : new Color4(0.22f, 0.25f, 0.30f, 0.60f);
-        var macBlue = new Color4(0.04f, 0.52f, 1.00f, 1f);
+        var macBlue = Direct2DContext.ToColor4(RgbaColor.ParseHex(_theme.Typography.AccentColor));
         var macGreen = new Color4(0.19f, 0.84f, 0.45f, 1f);
         var macRed = new Color4(1.00f, 0.37f, 0.34f, 1f);
         var hairline = dark ? new Color4(1f, 1f, 1f, 0.11f) : new Color4(0f, 0f, 0f, 0.09f);

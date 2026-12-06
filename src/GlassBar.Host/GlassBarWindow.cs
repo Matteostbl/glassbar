@@ -2052,9 +2052,10 @@ internal sealed class GlassBarWindow : IDisposable
             using (var playShadow = dc.CreateSolidColorBrush(new Color4(0f, 0f, 0f, 0.32f)))
                 dc.FillEllipse(new Ellipse(new Vector2(pcx, pcy + 1.0f), pr, pr), playShadow);
 
+            Color4 acc = Direct2DContext.ToColor4(RgbaColor.ParseHex(_theme.Typography.AccentColor));
             Color4 blueFill = playHov
-                ? new Color4(0.14f, 0.58f, 1.00f, 1.0f)
-                : new Color4(0.04f, 0.52f, 1.00f, 1.0f);
+                ? new Color4(MathF.Min(1f, acc.R + 0.10f), MathF.Min(1f, acc.G + 0.08f), MathF.Min(1f, acc.B + 0.08f), 1.0f)
+                : acc;
             using (var pb = dc.CreateSolidColorBrush(blueFill))
                 dc.FillEllipse(new Ellipse(new Vector2(pcx, pcy), pr, pr), pb);
 
@@ -2302,7 +2303,7 @@ internal sealed class GlassBarWindow : IDisposable
     {
         float hov = Math.Clamp(MathF.Max(_bgAppsHoverAnim, _bgAppsOpen ? 0.65f : 0f), 0f, 1f);
         float circleRad = MathF.Min(r.Width, r.Height) * 0.5f;
-        DrawTrueCircleGlassButton(dc, r, dark, hov, activeAccent: _bgAppsOpen);
+        DrawTrueCircleGlassButton(dc, r, dark, hov, activeAccent: _bgAppsOpen, accent: accent);
 
         float cx = r.X + r.Width * 0.5f;
         float cy = r.Y + r.Height * 0.5f;
@@ -2325,19 +2326,20 @@ internal sealed class GlassBarWindow : IDisposable
         _ = (radius, circleRad);
     }
 
-    private static void DrawTrueCircleGlassButton(ID2D1DeviceContext dc, RectangleF r, bool dark, float hoverT, bool activeAccent = false)
+    private static void DrawTrueCircleGlassButton(ID2D1DeviceContext dc, RectangleF r, bool dark, float hoverT, bool activeAccent = false, Color4 accent = default)
     {
         float cx = r.X + r.Width * 0.5f;
         float cy = r.Y + r.Height * 0.5f;
         float rad = MathF.Min(r.Width, r.Height) * 0.5f - 0.5f;
 
+        Color4 acc = accent.A > 0.01f ? accent : new Color4(0.23f, 0.56f, 1.00f, 1f);
         Color4 fill = activeAccent
-            ? new Color4(0.14f, 0.52f, 1.00f, 0.22f + 0.08f * hoverT)
+            ? new Color4(acc.R, acc.G, acc.B, 0.22f + 0.08f * hoverT)
             : (dark
                 ? new Color4(1f, 1f, 1f, 0.065f + 0.095f * hoverT)
                 : new Color4(1f, 1f, 1f, 0.32f + 0.24f * hoverT));
         Color4 rim = activeAccent
-            ? new Color4(0.32f, 0.68f, 1.00f, 0.55f + 0.25f * hoverT)
+            ? new Color4(MathF.Min(1f, acc.R + 0.16f), MathF.Min(1f, acc.G + 0.16f), MathF.Min(1f, acc.B + 0.16f), 0.55f + 0.25f * hoverT)
             : (dark
                 ? new Color4(1f, 1f, 1f, 0.16f + 0.18f * hoverT)
                 : new Color4(1f, 1f, 1f, 0.48f + 0.26f * hoverT));

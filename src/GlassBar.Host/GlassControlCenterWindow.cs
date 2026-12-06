@@ -381,8 +381,12 @@ internal sealed class GlassControlCenterWindow : IDisposable
         bool dark = _theme.IsDark;
         Color4 primary = dark ? new Color4(0.96f, 0.97f, 0.99f, 0.98f) : new Color4(0.08f, 0.09f, 0.12f, 0.96f);
         Color4 secondary = dark ? new Color4(0.72f, 0.75f, 0.82f, 0.72f) : new Color4(0.28f, 0.31f, 0.37f, 0.72f);
-        Color4 accentBlue = new(0.23f, 0.56f, 1.00f, 1.0f);     // Orchard / macOS cobalt-sky blue
-        Color4 softBlue = new(0.45f, 0.71f, 0.98f, 1.0f);       // Soft pale sky-blue circle badges (Image 2 & 3!)
+        Color4 accentBlue = Direct2DContext.ToColor4(RgbaColor.ParseHex(_theme.Typography.AccentColor));
+        Color4 softBlue = new(
+            accentBlue.R + (1f - accentBlue.R) * 0.28f,
+            accentBlue.G + (1f - accentBlue.G) * 0.28f,
+            accentBlue.B + (1f - accentBlue.B) * 0.28f,
+            1.0f);
         Color4 macRed = new(1.00f, 0.36f, 0.34f, 1.0f);
 
         _card.Redraw((dc, w, h) =>

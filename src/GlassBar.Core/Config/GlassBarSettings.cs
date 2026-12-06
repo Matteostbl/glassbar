@@ -6,6 +6,7 @@ public sealed class GlassBarSettings
 {
     public string ActiveThemeId { get; set; } = "liquid-glass-dark";
     public string StartMenuTheme { get; set; } = "light"; // "light" or "dark" matte Start Menu finish
+    public string AccentColorHex { get; set; } = "#FF3A8EFF"; // Live UI accent color (Control Center, Start Menu, Settings, Dock, Calendar)
     public string FontFamily { get; set; } = "Outfit";    // Bundled geometric sans ("Outfit", "Plus Jakarta Sans", or system font)
     public bool IsCompactMode { get; set; } = false;
     public bool ShowOnAllMonitors { get; set; } = true;
@@ -84,6 +85,8 @@ public sealed class GlassBarSettings
 
     public void ClampRanges()
     {
+        if (string.IsNullOrWhiteSpace(AccentColorHex) || !AccentColorHex.StartsWith('#') || (AccentColorHex.Length != 7 && AccentColorHex.Length != 9))
+            AccentColorHex = "#FF3A8EFF";
         BlurRadius = Math.Clamp(BlurRadius, 0f, 60f);
         FrostIntensityPercent = Math.Clamp(FrostIntensityPercent, 0f, 100f);
         Saturation = Math.Clamp(Saturation, 1.0f, 2.0f);
