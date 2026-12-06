@@ -430,53 +430,103 @@ internal sealed class GlassSettingsWindow : IDisposable
 
     private void DrawAppearanceTab(ID2D1DeviceContext dc, float x, float y, float w, bool dark, Color4 primary, Color4 secondary, Color4 accent)
     {
-        // Group 1: Dock & Start Menu theme selectors (2 rows)
-        DrawGroupedCardBackground(dc, x, y, w, 46f * 2, dark);
-        DrawRowLabel(dc, x + 14f, y, 220f, 46f, "Thème du Dock", primary);
-        DrawSegmentedControl(dc, x + w - 186f, y + 9f, 172f, 28f, "Sombre", "Clair", _theme.IsDark, dark, primary, accent,
-            onLeft: () => { if (!_theme.IsDark) { _settings.ActiveThemeId = "liquid-glass-dark"; _settings.Save(); _onAppearanceChanged(); } },
-            onRight: () => { if (_theme.IsDark) { _settings.ActiveThemeId = "liquid-glass-light"; _settings.Save(); _onAppearanceChanged(); } });
-        DrawRowDivider(dc, x, y + 46f, w, dark);
+        // Group 1: Global Theme + 1-click Designer Material Presets (2 rows)
+        const float topRowH = 44f;
+        DrawGroupedCardBackground(dc, x, y, w, topRowH * 2, dark);
+        DrawRowLabel(dc, x + 14f, y, 220f, topRowH, "Thème (Dock & Menus)", primary);
+        DrawSegmentedControl(dc, x + w - 186f, y + 8f, 172f, 28f, "Sombre", "Clair", _theme.IsDark, dark, primary, accent,
+            onLeft: () =>
+            {
+                _settings.ActiveThemeId = "liquid-glass-dark";
+                _settings.StartMenuTheme = "dark";
+                _settings.Save();
+                _onAppearanceChanged();
+            },
+            onRight: () =>
+            {
+                _settings.ActiveThemeId = "liquid-glass-light";
+                _settings.StartMenuTheme = "light";
+                _settings.Save();
+                _onAppearanceChanged();
+            });
+        DrawRowDivider(dc, x, y + topRowH, w, dark);
 
-        bool startDark = string.Equals(_settings.StartMenuTheme, "dark", StringComparison.OrdinalIgnoreCase);
-        DrawRowLabel(dc, x + 14f, y + 46f, 220f, 46f, "Menu Démarrer (mat)", primary);
-        DrawSegmentedControl(dc, x + w - 186f, y + 46f + 9f, 172f, 28f, "Sombre", "Clair", startDark, dark, primary, accent,
-            onLeft: () => { if (!startDark) { _settings.StartMenuTheme = "dark"; _settings.Save(); _onAppearanceChanged(); Redraw(); } },
-            onRight: () => { if (startDark) { _settings.StartMenuTheme = "light"; _settings.Save(); _onAppearanceChanged(); Redraw(); } });
+        DrawRowLabel(dc, x + 14f, y + topRowH, 175f, topRowH, "Style de verre", primary);
+        (string Id, string Label, float Blur, float Frost, float DockOp, float MenuOp)[] presets =
+        [
+            ("pre_cristal", "Cristal", 16f, 22f, 14f, 52f),
+            ("pre_givre",   "Givré",   34f, 68f, 24f, 74f),
+            ("pre_fume",    "Fumé",    26f, 34f, 38f, 84f),
+            ("pre_onyx",    "Onyx",    18f, 12f, 74f, 94f)
+        ];
+        float pillW = 74f;
+        float pillGap = 6f;
+        float totalPillsW = presets.Length * pillW + (presets.Length - 1) * pillGap;
+        float px = x + w - 14f - totalPillsW;
+        float py = y + topRowH + 8f;
+        for (int i = 0; i < presets.Length; i++)
+        {
+            var p = presets[i];
+            bool activePreset =
+                MathF.Abs(_settings.BlurRadius - p.Blur) <= 2f &&
+                MathF.Abs(_settings.FrostIntensityPercent - p.Frost) <= 5f &&
+                MathF.Abs(_settings.TintOpacityPercent - p.DockOp) <= 5f &&
+                MathF.Abs(_settings.MenuBackgroundOpacityPercent - p.MenuOp) <= 5f;
+            DrawPillButton(dc, px + i * (pillW + pillGap), py, pillW, 28f, p.Id, p.Label, dark, primary, activePreset, () =>
+            {
+                _settings.BlurRadius = p.Blur;
+                _settings.FrostIntensityPercent = p.Frost;
+                _settings.TintOpacityPercent = p.DockOp;
+                _settings.MenuBackgroundOpacityPercent = p.MenuOp;
+                _settings.Save();
+                _onAppearanceChanged();
+            });
+        }
 
-        y += 46f * 2 + 12f;
+        y += topRowH * 2 + 12f;
 
-        // Group 2: Liquid Glass material sliders (3 rows)
-        DrawGroupedCardBackground(dc, x, y, w, 46f * 3, dark);
-        DrawSliderRow(dc, x, y, w, 46f, "blur", "Intensité du flou", $"{_settings.BlurRadius:0} px",
-            _settings.BlurRadius, 2f, 44f, dark, primary, secondary, accent,
+        // Group 2: Live Material Sliders — Blur, Frost, Black Background Opacity (Dock & Menus), Vibrance (5 rows)
+        const float rH = 42f;
+        DrawGroupedCardBackground(dc, x, y, w, rH * 5, dark);
+        DrawSliderRow(dc, x, y, w, rH, "blur", "Intensité du flou", $"{_settings.BlurRadius:0} px",
+            _settings.BlurRadius, 0f, 60f, dark, primary, secondary, accent,
             v => { float r = MathF.Round(v); if (MathF.Abs(r - _settings.BlurRadius) >= 0.5f) { _settings.BlurRadius = r; _onAppearanceChanged(); } });
-        DrawRowDivider(dc, x, y + 46f, w, dark);
+        DrawRowDivider(dc, x, y + rH, w, dark);
 
-        DrawSliderRow(dc, x, y + 46f, w, 46f, "tint", "Opacité de la teinte", $"{_settings.TintOpacityPercent:0} %",
-            _settings.TintOpacityPercent, 0f, 60f, dark, primary, secondary, accent,
+        DrawSliderRow(dc, x, y + rH, w, rH, "frost", "Intensité du frost", $"{_settings.FrostIntensityPercent:0} %",
+            _settings.FrostIntensityPercent, 0f, 100f, dark, primary, secondary, accent,
+            v => { float r = MathF.Round(v); if (MathF.Abs(r - _settings.FrostIntensityPercent) >= 0.5f) { _settings.FrostIntensityPercent = r; _onAppearanceChanged(); } });
+        DrawRowDivider(dc, x, y + rH * 2, w, dark);
+
+        DrawSliderRow(dc, x, y + rH * 2, w, rH, "tint", "Opacité fond noir (Dock)", $"{_settings.TintOpacityPercent:0} %",
+            _settings.TintOpacityPercent, 0f, 95f, dark, primary, secondary, accent,
             v => { float r = MathF.Round(v); if (MathF.Abs(r - _settings.TintOpacityPercent) >= 0.5f) { _settings.TintOpacityPercent = r; _onAppearanceChanged(); } });
-        DrawRowDivider(dc, x, y + 92f, w, dark);
+        DrawRowDivider(dc, x, y + rH * 3, w, dark);
 
-        DrawSliderRow(dc, x, y + 92f, w, 46f, "sat", "Vibrance des couleurs", $"{_settings.Saturation:0.00}×",
+        DrawSliderRow(dc, x, y + rH * 3, w, rH, "menuop", "Opacité fond noir (Menus)", $"{_settings.MenuBackgroundOpacityPercent:0} %",
+            _settings.MenuBackgroundOpacityPercent, 10f, 98f, dark, primary, secondary, accent,
+            v => { float r = MathF.Round(v); if (MathF.Abs(r - _settings.MenuBackgroundOpacityPercent) >= 0.5f) { _settings.MenuBackgroundOpacityPercent = r; _onAppearanceChanged(); } });
+        DrawRowDivider(dc, x, y + rH * 4, w, dark);
+
+        DrawSliderRow(dc, x, y + rH * 4, w, rH, "sat", "Vibrance des couleurs", $"{_settings.Saturation:0.00}×",
             _settings.Saturation, 1.0f, 2.0f, dark, primary, secondary, accent,
             v => { float r = MathF.Round(v * 20f) / 20f; if (MathF.Abs(r - _settings.Saturation) >= 0.01f) { _settings.Saturation = r; _onAppearanceChanged(); } });
 
-        y += 46f * 3 + 14f;
+        y += rH * 5 + 12f;
 
         // Group 3: Geometry sliders (3 rows)
-        DrawGroupedCardBackground(dc, x, y, w, 46f * 3, dark);
-        DrawSliderRow(dc, x, y, w, 46f, "height", "Hauteur de la barre", $"{_settings.CapsuleHeight:0} px",
+        DrawGroupedCardBackground(dc, x, y, w, rH * 3, dark);
+        DrawSliderRow(dc, x, y, w, rH, "height", "Hauteur de la barre", $"{_settings.CapsuleHeight:0} px",
             _settings.CapsuleHeight, 44f, 78f, dark, primary, secondary, accent,
             v => { float r = MathF.Round(v); if (MathF.Abs(r - _settings.CapsuleHeight) >= 0.5f) { _settings.CapsuleHeight = r; _onAppearanceChanged(); } });
-        DrawRowDivider(dc, x, y + 46f, w, dark);
+        DrawRowDivider(dc, x, y + rH, w, dark);
 
-        DrawSliderRow(dc, x, y + 46f, w, 46f, "radius", "Arrondi des coins", $"{_settings.CornerRadius:0} px",
+        DrawSliderRow(dc, x, y + rH, w, rH, "radius", "Arrondi des coins", $"{_settings.CornerRadius:0} px",
             _settings.CornerRadius, 10f, 34f, dark, primary, secondary, accent,
             v => { float r = MathF.Round(v); if (MathF.Abs(r - _settings.CornerRadius) >= 0.5f) { _settings.CornerRadius = r; _onAppearanceChanged(); } });
-        DrawRowDivider(dc, x, y + 92f, w, dark);
+        DrawRowDivider(dc, x, y + rH * 2, w, dark);
 
-        DrawSliderRow(dc, x, y + 92f, w, 46f, "iconsize", "Taille des icônes", $"{_settings.IconSize:0} px",
+        DrawSliderRow(dc, x, y + rH * 2, w, rH, "iconsize", "Taille des icônes", $"{_settings.IconSize:0} px",
             _settings.IconSize, 22f, 42f, dark, primary, secondary, accent,
             v => { float r = MathF.Round(v); if (MathF.Abs(r - _settings.IconSize) >= 0.5f) { _settings.IconSize = r; _onAppearanceChanged(); } });
     }
@@ -741,12 +791,12 @@ internal sealed class GlassSettingsWindow : IDisposable
         string id, string label, string valueText, float val, float min, float max,
         bool dark, Color4 primary, Color4 secondary, Color4 accent, Action<float> onSlide)
     {
-        DrawRowLabel(dc, x + 14f, y, 210f, h, label, primary);
+        DrawRowLabel(dc, x + 14f, y, 232f, h, label, primary);
 
-        float valW = 54f;
-        float trackW = MathF.Max(100f, w - 210f - valW - 36f);
-        float trackH = 5f;
-        var trackRect = new RectangleF(x + 216f, y + (h - trackH) * 0.5f, trackW, trackH);
+        float valW = 56f;
+        float trackW = MathF.Max(100f, w - 236f - valW - 32f);
+        float trackH = 5.4f;
+        var trackRect = new RectangleF(x + 244f, y + (h - trackH) * 0.5f, trackW, trackH);
         var hitRect = new RectangleF(trackRect.X - 6f, y + 6f, trackRect.Width + 12f, h - 12f);
 
         _hits.Add(new ControlHit(id, hitRect, "slider", min, max, OnSlide: onSlide));

@@ -384,52 +384,103 @@ public sealed class LiquidGlassCapsule : IDisposable
 
     private void DrawLiquidGlassSheen(ID2D1DeviceContext dc, float w, float h, float r)
     {
+        float frost = Math.Clamp(_theme.Glass.FrostIntensity, 0f, 1f);
+        var fullRr = new RoundedRectangle(new Rect(0.5f, 0.5f, w - 1f, h - 1f), r, r);
+
         if (UseFrostedStyle)
         {
-            // Harmonized Orchard / Windows 11 smoked satin acrylic surface shared across all GlassBar menus:
-            // deep rich velvety charcoal in Dark mode and warm satin alabaster in Light mode for crisp legibility.
-            GradientStop[] frostStops =
+            // User-tunable dark charcoal / satin alabaster menu opacity + luminous frost (givre) veil!
+            float bgAlpha = Math.Clamp(_theme.Glass.MenuBackgroundOpacity, 0.10f, 0.98f);
+            float topA = Math.Clamp(bgAlpha * 1.02f, 0.08f, 0.98f);
+            float midA = Math.Clamp(bgAlpha * 0.97f, 0.08f, 0.98f);
+            float botA = Math.Clamp(bgAlpha * 1.04f, 0.08f, 0.99f);
+
+            GradientStop[] baseStops =
             [
-                new GradientStop(0.00f, _theme.IsDark ? new Color4(0.088f, 0.094f, 0.118f, 0.84f) : new Color4(0.960f, 0.957f, 0.946f, 0.91f)),
-                new GradientStop(0.50f, _theme.IsDark ? new Color4(0.072f, 0.078f, 0.100f, 0.82f) : new Color4(0.948f, 0.945f, 0.934f, 0.89f)),
-                new GradientStop(1.00f, _theme.IsDark ? new Color4(0.064f, 0.070f, 0.090f, 0.86f) : new Color4(0.938f, 0.935f, 0.922f, 0.92f))
+                new GradientStop(0.00f, _theme.IsDark ? new Color4(0.068f, 0.074f, 0.096f, topA) : new Color4(0.960f, 0.957f, 0.946f, topA)),
+                new GradientStop(0.50f, _theme.IsDark ? new Color4(0.056f, 0.062f, 0.082f, midA) : new Color4(0.948f, 0.945f, 0.934f, midA)),
+                new GradientStop(1.00f, _theme.IsDark ? new Color4(0.048f, 0.054f, 0.072f, botA) : new Color4(0.938f, 0.935f, 0.922f, botA))
             ];
-            using var fCol = dc.CreateGradientStopCollection(frostStops);
-            using var fBrush = dc.CreateLinearGradientBrush(
-                new LinearGradientBrushProperties(new Vector2(0, 0), new Vector2(w * 0.25f, h)), fCol);
-            dc.FillRoundedRectangle(new RoundedRectangle(new Rect(0.5f, 0.5f, w - 1f, h - 1f), r, r), fBrush);
+            using (var fCol = dc.CreateGradientStopCollection(baseStops))
+            using (var fBrush = dc.CreateLinearGradientBrush(
+                new LinearGradientBrushProperties(new Vector2(0, 0), new Vector2(w * 0.25f, h)), fCol))
+            {
+                dc.FillRoundedRectangle(fullRr, fBrush);
+            }
+
+            if (frost > 0.005f)
+            {
+                // Luminous frosted satin glaze (controlled directly by FrostIntensity slider!)
+                GradientStop[] frostVeil = _theme.IsDark
+                    ?
+                    [
+                        new GradientStop(0.00f, new Color4(0.86f, 0.91f, 1.00f, 0.20f * frost)),
+                        new GradientStop(0.45f, new Color4(0.82f, 0.88f, 0.98f, 0.09f * frost)),
+                        new GradientStop(1.00f, new Color4(0.84f, 0.89f, 0.99f, 0.13f * frost))
+                    ]
+                    :
+                    [
+                        new GradientStop(0.00f, new Color4(1.00f, 1.00f, 1.00f, 0.36f * frost)),
+                        new GradientStop(0.55f, new Color4(0.98f, 0.99f, 1.00f, 0.18f * frost)),
+                        new GradientStop(1.00f, new Color4(1.00f, 1.00f, 1.00f, 0.26f * frost))
+                    ];
+                using var vCol = dc.CreateGradientStopCollection(frostVeil);
+                using var vBrush = dc.CreateLinearGradientBrush(
+                    new LinearGradientBrushProperties(new Vector2(0, 0), new Vector2(0, h)), vCol);
+                dc.FillRoundedRectangle(fullRr, vBrush);
+            }
             return;
         }
 
-        var sheenTop = Direct2DContext.ToColor4(RgbaColor.ParseHex(_theme.Glass.InnerSheenTopColor));
-        var sheenMid = new Color4(sheenTop.R, sheenTop.G, sheenTop.B, sheenTop.A * 0.14f);
-        var sheenBottom = Direct2DContext.ToColor4(RgbaColor.ParseHex(_theme.Glass.InnerSheenBottomColor));
+        // Dock Liquid Glass sheen + user-tunable Frost (givre) milky satin veil
+        float sheenScale = frost * 1.45f;
+        var baseTop = Direct2DContext.ToColor4(RgbaColor.ParseHex(_theme.Glass.InnerSheenTopColor));
+        var baseBot = Direct2DContext.ToColor4(RgbaColor.ParseHex(_theme.Glass.InnerSheenBottomColor));
 
-        // 1. Subtle curved glass inner sheen (stronger in top 35%, fades cleanly, soft bounce at bottom)
-        GradientStop[] sheenStops =
-        [
-            new GradientStop(0.00f, sheenTop),
-            new GradientStop(0.32f, sheenMid),
-            new GradientStop(0.75f, new Color4(1f, 1f, 1f, 0f)),
-            new GradientStop(1.00f, sheenBottom)
-        ];
+        var sheenTop = new Color4(baseTop.R, baseTop.G, baseTop.B, Math.Clamp(baseTop.A * sheenScale, 0f, 0.85f));
+        var sheenMid = new Color4(baseTop.R, baseTop.G, baseTop.B, Math.Clamp(baseTop.A * 0.22f * sheenScale, 0f, 0.45f));
+        var sheenBottom = new Color4(baseBot.R, baseBot.G, baseBot.B, Math.Clamp(baseBot.A * sheenScale, 0f, 0.55f));
 
-        using var sheenStopCol = dc.CreateGradientStopCollection(sheenStops);
-        using var sheenBrush = dc.CreateLinearGradientBrush(
-            new LinearGradientBrushProperties(new Vector2(0, 0), new Vector2(0, h)), sheenStopCol);
-        dc.FillRoundedRectangle(new RoundedRectangle(new Rect(0.5f, 0.5f, w - 1f, h - 1f), r, r), sheenBrush);
+        if (frost > 0.005f)
+        {
+            GradientStop[] sheenStops =
+            [
+                new GradientStop(0.00f, sheenTop),
+                new GradientStop(0.35f, sheenMid),
+                new GradientStop(0.75f, new Color4(1f, 1f, 1f, _theme.IsDark ? 0.04f * frost : 0.09f * frost)),
+                new GradientStop(1.00f, sheenBottom)
+            ];
+
+            using var sheenStopCol = dc.CreateGradientStopCollection(sheenStops);
+            using var sheenBrush = dc.CreateLinearGradientBrush(
+                new LinearGradientBrushProperties(new Vector2(0, 0), new Vector2(0, h)), sheenStopCol);
+            dc.FillRoundedRectangle(fullRr, sheenBrush);
+
+            // Extra frosted milky scatter veil at higher frost percentages
+            if (frost > 0.12f)
+            {
+                float veilAlpha = (_theme.IsDark ? 0.16f : 0.28f) * ((frost - 0.12f) / 0.88f);
+                using var milkyBrush = dc.CreateSolidColorBrush(_theme.IsDark
+                    ? new Color4(0.88f, 0.92f, 1.00f, veilAlpha)
+                    : new Color4(1.00f, 1.00f, 1.00f, veilAlpha));
+                dc.FillRoundedRectangle(fullRr, milkyBrush);
+            }
+        }
     }
 
     private void DrawLiquidGlassRimAndBevel(ID2D1DeviceContext dc, float w, float h, float r)
     {
+        float frost = Math.Clamp(_theme.Glass.FrostIntensity, 0f, 1f);
+        float rimBoost = 0.55f + 0.90f * frost;
+
         if (UseFrostedStyle)
         {
-            // Refined understated hairline border matching the harmonized Orchard / Windows 11 menus
+            // Refined hairline border scaling subtly with Frost intensity
             GradientStop[] frostRim =
             [
-                new GradientStop(0.00f, _theme.IsDark ? new Color4(1f, 1f, 1f, 0.17f) : new Color4(0f, 0f, 0f, 0.10f)),
-                new GradientStop(0.40f, _theme.IsDark ? new Color4(1f, 1f, 1f, 0.10f) : new Color4(0f, 0f, 0f, 0.08f)),
-                new GradientStop(1.00f, _theme.IsDark ? new Color4(1f, 1f, 1f, 0.08f) : new Color4(0f, 0f, 0f, 0.11f))
+                new GradientStop(0.00f, _theme.IsDark ? new Color4(1f, 1f, 1f, Math.Clamp(0.17f * rimBoost, 0.08f, 0.34f)) : new Color4(0f, 0f, 0f, 0.10f)),
+                new GradientStop(0.40f, _theme.IsDark ? new Color4(1f, 1f, 1f, Math.Clamp(0.10f * rimBoost, 0.05f, 0.22f)) : new Color4(0f, 0f, 0f, 0.08f)),
+                new GradientStop(1.00f, _theme.IsDark ? new Color4(1f, 1f, 1f, Math.Clamp(0.08f * rimBoost, 0.04f, 0.18f)) : new Color4(0f, 0f, 0f, 0.11f))
             ];
             float fInset = 0.6f;
             using var frCol = dc.CreateGradientStopCollection(frostRim);
@@ -444,9 +495,11 @@ public sealed class LiquidGlassCapsule : IDisposable
         }
 
         // 2. Luminous Liquid Glass specular rim border (directional top-left to bottom-right light catch)
-        var rimTop = Direct2DContext.ToColor4(RgbaColor.ParseHex(_theme.Glass.RimHighlightTopColor));
+        var baseRimTop = Direct2DContext.ToColor4(RgbaColor.ParseHex(_theme.Glass.RimHighlightTopColor));
+        var baseRimBottom = Direct2DContext.ToColor4(RgbaColor.ParseHex(_theme.Glass.RimHighlightBottomColor));
+        var rimTop = new Color4(baseRimTop.R, baseRimTop.G, baseRimTop.B, Math.Clamp(baseRimTop.A * rimBoost, 0.10f, 0.88f));
         var rimMid = new Color4(rimTop.R, rimTop.G, rimTop.B, rimTop.A * 0.28f);
-        var rimBottom = Direct2DContext.ToColor4(RgbaColor.ParseHex(_theme.Glass.RimHighlightBottomColor));
+        var rimBottom = new Color4(baseRimBottom.R, baseRimBottom.G, baseRimBottom.B, Math.Clamp(baseRimBottom.A * rimBoost, 0.06f, 0.55f));
 
         GradientStop[] rimStops =
         [

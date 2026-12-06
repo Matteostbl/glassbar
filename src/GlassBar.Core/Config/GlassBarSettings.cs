@@ -23,13 +23,15 @@ public sealed class GlassBarSettings
     public List<string> SectionOrder { get; set; } = [.. DefaultSectionOrder];
 
     // Live customizable Liquid Glass overrides
-    public float BlurRadius { get; set; } = 26.0f;
-    public float Saturation { get; set; } = 1.85f;
-    public float TintOpacityPercent { get; set; } = 16.0f; // 0..60%
-    public float CapsuleHeight { get; set; } = 64.0f;      // 44..78
-    public float CornerRadius { get; set; } = 22.0f;       // 10..34
-    public float IconSize { get; set; } = 32.0f;           // 22..42
-    public float HoverScale { get; set; } = 1.42f;         // 1.10..1.65
+    public float BlurRadius { get; set; } = 26.0f;                   // 0..60 px
+    public float FrostIntensityPercent { get; set; } = 38.0f;        // 0..100 % (luminous frosted satin & bevel)
+    public float Saturation { get; set; } = 1.65f;                   // 1.0..2.0x
+    public float TintOpacityPercent { get; set; } = 22.0f;           // 0..95 % (Dock dark/light background opacity)
+    public float MenuBackgroundOpacityPercent { get; set; } = 82.0f; // 10..98 % (Menus dark/light background opacity)
+    public float CapsuleHeight { get; set; } = 64.0f;                // 44..78
+    public float CornerRadius { get; set; } = 22.0f;                 // 10..34
+    public float IconSize { get; set; } = 32.0f;                     // 22..42
+    public float HoverScale { get; set; } = 1.42f;                   // 1.10..1.65
 
     // Start button customization (width + custom static image or animated GIF)
     public float StartButtonWidth { get; set; } = 0f;      // 0 = auto square, or 40..180 DIP
@@ -82,9 +84,11 @@ public sealed class GlassBarSettings
 
     public void ClampRanges()
     {
-        BlurRadius = Math.Clamp(BlurRadius, 2f, 44f);
+        BlurRadius = Math.Clamp(BlurRadius, 0f, 60f);
+        FrostIntensityPercent = Math.Clamp(FrostIntensityPercent, 0f, 100f);
         Saturation = Math.Clamp(Saturation, 1.0f, 2.0f);
-        TintOpacityPercent = Math.Clamp(TintOpacityPercent, 0f, 65f);
+        TintOpacityPercent = Math.Clamp(TintOpacityPercent, 0f, 95f);
+        MenuBackgroundOpacityPercent = Math.Clamp(MenuBackgroundOpacityPercent, 10f, 98f);
         CapsuleHeight = Math.Clamp(CapsuleHeight, 44f, 78f);
         CornerRadius = Math.Clamp(CornerRadius, 10f, 34f);
         IconSize = Math.Clamp(IconSize, 22f, 42f);

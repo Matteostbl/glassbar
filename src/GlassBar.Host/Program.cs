@@ -238,7 +238,7 @@ internal static class Program
     {
         GlassTheme baseTheme = Settings.ActiveThemeId == _lightTheme.Id ? _lightTheme : _darkTheme;
         byte tintAlpha = (byte)Math.Clamp(MathF.Round((Settings.TintOpacityPercent / 100f) * 255f), 0, 255);
-        string tintRgb = baseTheme.IsDark ? "121724" : "F2F6FC";
+        string tintRgb = baseTheme.IsDark ? "090B10" : "F2F6FC";
 
         return new GlassTheme
         {
@@ -248,6 +248,8 @@ internal static class Program
             Glass = new GlassMaterialTokens
             {
                 BlurRadius = Settings.BlurRadius,
+                FrostIntensity = Settings.FrostIntensityPercent / 100f,
+                MenuBackgroundOpacity = Settings.MenuBackgroundOpacityPercent / 100f,
                 Saturation = Settings.Saturation,
                 TintColor = $"#{tintAlpha:X2}{tintRgb}",
                 InnerSheenTopColor = baseTheme.Glass.InnerSheenTopColor,

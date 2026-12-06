@@ -44,6 +44,8 @@ public readonly record struct RgbaColor(byte A, byte R, byte G, byte B)
 public sealed class GlassMaterialTokens
 {
     public float BlurRadius { get; set; } = 6.5f;
+    public float FrostIntensity { get; set; } = 0.38f;
+    public float MenuBackgroundOpacity { get; set; } = 0.82f;
     public float Saturation { get; set; } = 1.55f;
     public string TintColor { get; set; } = "#36070B12";
     public string InnerSheenTopColor { get; set; } = "#2CFFFFFF";
