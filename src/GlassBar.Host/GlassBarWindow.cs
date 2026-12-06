@@ -1521,9 +1521,9 @@ internal sealed class GlassBarWindow : IDisposable
         if (exeName.Equals("Discord", StringComparison.OrdinalIgnoreCase) ||
             name.Contains("Discord", StringComparison.OrdinalIgnoreCase))
         {
-            // Discord: seamless full-bleed official Discord Blurple (#5865F2) squircle with zero visible circle edge
+            // Discord: seamless official Discord Blurple (#5865F2) squircle with authentic balanced breathing room around Clyde
             var blurple = new Color4(0.345f, 0.396f, 0.949f, 1f);
-            return (true, blurple, blurple, true);
+            return (false, blurple, blurple, true);
         }
 
         if (exeName.Contains("steam", StringComparison.OrdinalIgnoreCase) ||

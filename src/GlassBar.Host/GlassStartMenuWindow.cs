@@ -1131,7 +1131,7 @@ internal sealed class GlassStartMenuWindow : IDisposable
         if (n.Contains("Discord", StringComparison.OrdinalIgnoreCase))
         {
             var blurple = new Color4(0.345f, 0.396f, 0.949f, 1f);
-            return (true, blurple, blurple, true);
+            return (false, blurple, blurple, true);
         }
 
         if (n.Contains("Steam", StringComparison.OrdinalIgnoreCase))
