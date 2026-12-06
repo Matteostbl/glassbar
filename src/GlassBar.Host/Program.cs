@@ -490,6 +490,7 @@ internal static class Program
                     }
                 });
 
+            bar.CanAssertTopmost = () => !HasAnyOpenOverlayWindow();
             bar.OnAnimationStarted = () => _framePacer?.Start();
             bar.OnActivateOrToggleWindow = hwnd =>
             {
@@ -1971,12 +1972,28 @@ internal static class Program
             items, onClosed: () => _activePopup = null);
     }
 
+    private static bool HasAnyOpenOverlayWindow() =>
+        _activePopup is not null ||
+        _startMenu is not null ||
+        _controlCenter is not null ||
+        _agendaWindow is not null ||
+        _clockCalendarWindow is not null ||
+        _bgAppsWindow is not null ||
+        _windowPicker is not null ||
+        _settingsWindow is not null ||
+        _audioWindow is not null ||
+        _brightnessWindow is not null ||
+        _networkWindow is not null;
+
     private static void UpdateFullscreenVisibility()
     {
+        bool canTopmost = !HasAnyOpenOverlayWindow();
         foreach (var bar in WindowsByHwnd.Values)
         {
             bool isFs = FullscreenDetector.IsMonitorCoveredByTrueFullscreen(bar.Monitor);
             bar.SetHiddenForFullscreen(isFs);
+            if (!isFs && canTopmost)
+                bar.EnsureTopmost();
         }
     }
 

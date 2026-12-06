@@ -229,6 +229,17 @@ internal sealed class GlassBarWindow : IDisposable
 
     public nint Hwnd { get; }
     public MonitorDescriptor Monitor => _monitor;
+    public bool IsHiddenForFullscreen => _hiddenForFullscreen;
+    public Func<bool>? CanAssertTopmost { get; set; }
+
+    public void EnsureTopmost()
+    {
+        if (_disposed || _hiddenForFullscreen) return;
+        if (CanAssertTopmost is not null && !CanAssertTopmost()) return;
+        HostWin32.SetWindowPos(
+            Hwnd, HostWin32.HWND_TOPMOST, 0, 0, 0, 0,
+            HostWin32.SWP_NOMOVE | HostWin32.SWP_NOSIZE | HostWin32.SWP_NOACTIVATE);
+    }
 
     public int ReservedBottomHeightPx
     {
@@ -243,7 +254,16 @@ internal sealed class GlassBarWindow : IDisposable
     {
         if (_hiddenForFullscreen == hidden) return;
         _hiddenForFullscreen = hidden;
-        NativeWin32.ShowWindow(Hwnd, hidden ? NativeWin32.SW_HIDE : 4 /* SW_SHOWNOACTIVATE */);
+        if (hidden)
+        {
+            NativeWin32.ShowWindow(Hwnd, NativeWin32.SW_HIDE);
+        }
+        else
+        {
+            HostWin32.SetWindowPos(
+                Hwnd, HostWin32.HWND_TOPMOST, 0, 0, 0, 0,
+                HostWin32.SWP_NOMOVE | HostWin32.SWP_NOSIZE | HostWin32.SWP_NOACTIVATE | HostWin32.SWP_SHOWWINDOW);
+        }
     }
 
     public void SetBackgroundAppsOpen(bool isOpen)
@@ -359,6 +379,7 @@ internal sealed class GlassBarWindow : IDisposable
         if (_settings.EnableAnimations)
             _dockCapsule.PlayEntranceAnimation();
 
+        EnsureTopmost();
         HostWin32.SetTimer(Hwnd, HitTestTimerId, 16, 0);
     }
 
@@ -2838,6 +2859,10 @@ internal sealed class GlassBarWindow : IDisposable
         else
             exStyle &= ~clickThroughMask;
         NativeWin32.SetWindowLongPtr(Hwnd, NativeWin32.GWL_EXSTYLE, exStyle);
+
+        // Re-assert HWND_TOPMOST when hovering the Dock so magnified icons always float cleanly ABOVE maximized apps!
+        if (!clickThrough)
+            EnsureTopmost();
     }
 
     private void UpdateHoverFromClientPoint(int clientX, int clientY)
