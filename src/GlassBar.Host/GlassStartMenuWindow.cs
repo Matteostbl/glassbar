@@ -779,23 +779,24 @@ internal sealed class GlassStartMenuWindow : IDisposable
             using (var fb = dc.CreateSolidColorBrush(boxFill)) dc.FillRoundedRectangle(folderRr, fb);
             using (var rb = dc.CreateSolidColorBrush(boxRim)) dc.DrawRoundedRectangle(folderRr, rb, 0.85f);
 
-            // 2x2 inner slots (3 direct-launch large icons + 4th slot either 4th icon or 2x2 mini-cluster!)
-            float slotPadX = 20f;
-            float slotPadY = 12f;
-            float slotW = (cardW - slotPadX * 2f - 16f) * 0.5f;
-            float slotH = (folderBoxH - slotPadY * 2f - 12f) * 0.5f;
-            float iconSize = MathF.Min(slotW, slotH) - 4f; // ~44 DIP crisp icons!
+            // 2x2 centered square slots (3 direct-launch squircle icons + 4th slot either 4th icon or 2x2 mini-cluster!)
+            const float slotSize = 50f;
+            const float innerGapX = 18f;
+            const float innerGapY = 12f;
+            float gridStartX = gx + (cardW - (slotSize * 2f + innerGapX)) * 0.5f;
+            float gridStartY = gy + (folderBoxH - (slotSize * 2f + innerGapY)) * 0.5f;
+            const float iconSize = 42f; // Crisp square squircle icon centered inside 50x50 square slot!
 
             int directCount = group.Apps.Count > 4 ? 3 : group.Apps.Count;
             for (int s = 0; s < directCount; s++)
             {
                 int sr = s / 2;
                 int sc = s % 2;
-                float sx = gx + slotPadX + sc * (slotW + 16f);
-                float sy = gy + slotPadY + sr * (slotH + 12f);
+                float sx = gridStartX + sc * (slotSize + innerGapX);
+                float sy = gridStartY + sr * (slotSize + innerGapY);
                 var app = group.Apps[s];
                 string appHitId = $"grp_{g}_app_{s}";
-                var slotRect = new RectangleF(sx, sy, slotW, slotH);
+                var slotRect = new RectangleF(sx, sy, slotSize, slotSize);
 
                 if (!_powerMenuOpen)
                     _hits.Add((appHitId, slotRect, () => LaunchApp(app), app, null));
@@ -803,22 +804,22 @@ internal sealed class GlassStartMenuWindow : IDisposable
                 float ahov = GetHover(appHitId);
                 if (ahov > 0.01f)
                 {
-                    using var ahb = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.12f * ahov) : new Color4(0f, 0f, 0f, 0.08f * ahov));
-                    dc.FillRoundedRectangle(new RoundedRectangle(slotRect, 11f, 11f), ahb);
+                    using var ahb = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.13f * ahov) : new Color4(0f, 0f, 0f, 0.08f * ahov));
+                    dc.FillRoundedRectangle(new RoundedRectangle(slotRect, 12f, 12f), ahb);
                 }
 
                 float drawSz = iconSize * (1f + 0.07f * ahov);
-                float icx = sx + slotW * 0.5f;
-                float icy = sy + slotH * 0.5f;
+                float icx = sx + slotSize * 0.5f;
+                float icy = sy + slotSize * 0.5f;
                 DrawAppIcon(dc, app, new RectangleF(icx - drawSz * 0.5f, icy - drawSz * 0.5f, drawSz, drawSz), accent, 1f);
             }
 
             // 4th slot: 2x2 mini-cluster when category has > 4 apps (EXACT Windows 11 / Image 1 signature!)
             if (group.Apps.Count > 4)
             {
-                float sx = gx + slotPadX + (slotW + 16f);
-                float sy = gy + slotPadY + (slotH + 12f);
-                var clusterRect = new RectangleF(sx, sy, slotW, slotH);
+                float sx = gridStartX + (slotSize + innerGapX);
+                float sy = gridStartY + (slotSize + innerGapY);
+                var clusterRect = new RectangleF(sx, sy, slotSize, slotSize);
                 string clusterId = $"grp_{g}_more";
                 float chov = GetHover(clusterId);
 
@@ -830,17 +831,17 @@ internal sealed class GlassStartMenuWindow : IDisposable
                         _scrollOffset = 0f;
                         _targetScrollOffset = 0f;
                         RebuildDisplayedApps();
-                        TriggerContentTransition();
+                        TriggerContentTransition(dir: 1);
                         Redraw();
                     }, null, null));
                 }
 
                 float boxSz = iconSize + 2f;
-                var miniBgRect = new RectangleF(sx + (slotW - boxSz) * 0.5f, sy + (slotH - boxSz) * 0.5f, boxSz, boxSz);
+                var miniBgRect = new RectangleF(sx + (slotSize - boxSz) * 0.5f, sy + (slotSize - boxSz) * 0.5f, boxSz, boxSz);
                 using (var mbg = dc.CreateSolidColorBrush(dark
-                    ? new Color4(1f, 1f, 1f, 0.09f + 0.08f * chov)
+                    ? new Color4(1f, 1f, 1f, 0.09f + 0.09f * chov)
                     : new Color4(0f, 0f, 0f, 0.07f + 0.06f * chov)))
-                    dc.FillRoundedRectangle(new RoundedRectangle(miniBgRect, 10f, 10f), mbg);
+                    dc.FillRoundedRectangle(new RoundedRectangle(miniBgRect, 11f, 11f), mbg);
 
                 float miniIco = (boxSz - 10f) * 0.5f;
                 for (int m = 0; m < 4 && (3 + m) < group.Apps.Count; m++)
@@ -1022,13 +1023,78 @@ internal sealed class GlassStartMenuWindow : IDisposable
         nint hIcon = _iconService.GetIconForPath(app.LaunchPath);
         if (hIcon != 0)
         {
-            string cacheKey = $"start_cat|{hIcon}|{app.LaunchPath}";
+            string cacheKey = $"start_sqtile|{hIcon}|{app.Name}";
             ID2D1Bitmap1? baked = _d2d.GetOrBakeTileBitmap(cacheKey, 128, (bdc, sz) =>
             {
+                IconTileAnalysis analysis = _d2d.AnalyzeHIcon(hIcon);
+                var (fullBleed, topBg, botBg, isBrand) = ResolveStartTileStyle(app, analysis);
+
+                float tileR = sz * 0.23f;
+                var tileRect = new RectangleF(0f, 0f, sz, sz);
+                var rr = new RoundedRectangle(tileRect, tileR, tileR);
+
+                GradientStop[] stops =
+                [
+                    new GradientStop(0f, topBg),
+                    new GradientStop(1f, botBg)
+                ];
+                using (var sc = bdc.CreateGradientStopCollection(stops))
+                using (var bg = bdc.CreateLinearGradientBrush(new LinearGradientBrushProperties(new Vector2(0f, 0f), new Vector2(0f, sz)), sc))
+                    bdc.FillRoundedRectangle(rr, bg);
+
                 using ID2D1Bitmap? raw = _d2d.CreateBitmapFromHIcon(bdc, hIcon);
                 if (raw is not null)
-                    bdc.DrawBitmap(raw, new Vortice.RawRectF(0f, 0f, sz, sz), 1f, InterpolationMode.HighQualityCubic, null, null);
+                {
+                    var bmpSz = raw.Size;
+                    float bw = MathF.Max(1f, bmpSz.Width);
+                    float bh = MathF.Max(1f, bmpSz.Height);
+                    var srcRect = new Vortice.RawRectF(
+                        analysis.CropLeft * bw,
+                        analysis.CropTop * bh,
+                        MathF.Max(analysis.CropLeft * bw + 1f, analysis.CropRight * bw),
+                        MathF.Max(analysis.CropTop * bh + 1f, analysis.CropBottom * bh));
+                    float srcW = MathF.Max(1f, srcRect.Right - srcRect.Left);
+                    float srcH = MathF.Max(1f, srcRect.Bottom - srcRect.Top);
+
+                    if (fullBleed)
+                    {
+                        using var clipGeo = _d2d.D2DFactory.CreateRoundedRectangleGeometry(rr);
+                        bdc.PushLayer(new LayerParameters1
+                        {
+                            ContentBounds = new Vortice.RawRectF(0f, 0f, sz, sz),
+                            GeometricMask = clipGeo,
+                            MaskAntialiasMode = AntialiasMode.PerPrimitive,
+                            MaskTransform = Matrix3x2.Identity,
+                            Opacity = 1f
+                        }, null!);
+                        float over = sz * 0.04f;
+                        bdc.DrawBitmap(raw, new Vortice.RawRectF(-over, -over, sz + over, sz + over), 1f, InterpolationMode.HighQualityCubic, srcRect, null);
+                        bdc.PopLayer();
+                    }
+                    else
+                    {
+                        float maxGlyph = sz * (isBrand ? 0.78f : 0.72f);
+                        float fit = MathF.Min(maxGlyph / srcW, maxGlyph / srcH);
+                        float dw = srcW * fit;
+                        float dh = srcH * fit;
+                        float dx = (sz - dw) * 0.5f;
+                        float dy = (sz - dh) * 0.5f;
+                        bdc.DrawBitmap(raw, new Vortice.RawRectF(dx, dy, dx + dw, dy + dh), 1f, InterpolationMode.HighQualityCubic, srcRect, null);
+                    }
+                }
+
+                // Subtle macOS rounded-square top specular rim
+                GradientStop[] rimStops =
+                [
+                    new GradientStop(0.00f, new Color4(1f, 1f, 1f, 0.36f)),
+                    new GradientStop(0.45f, new Color4(1f, 1f, 1f, 0.08f)),
+                    new GradientStop(1.00f, new Color4(0f, 0f, 0f, 0.16f))
+                ];
+                using var rCol = bdc.CreateGradientStopCollection(rimStops);
+                using var rBrush = bdc.CreateLinearGradientBrush(new LinearGradientBrushProperties(new Vector2(0f, 0f), new Vector2(0f, sz)), rCol);
+                bdc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(1f, 1f, sz - 2f, sz - 2f), tileR - 1f, tileR - 1f), rBrush, 2.0f);
             });
+
             if (baked is not null)
             {
                 dc.DrawBitmap(baked, new Vortice.RawRectF(rect.X, rect.Y, rect.Right, rect.Bottom), alpha, InterpolationMode.HighQualityCubic, null, null);
@@ -1036,12 +1102,47 @@ internal sealed class GlassStartMenuWindow : IDisposable
             }
         }
 
-        using var bg = dc.CreateSolidColorBrush(WithAlpha(accent, 0.85f * alpha));
-        dc.FillRoundedRectangle(new RoundedRectangle(rect, rect.Width * 0.24f, rect.Width * 0.24f), bg);
+        using var bgFallback = dc.CreateSolidColorBrush(WithAlpha(accent, 0.85f * alpha));
+        dc.FillRoundedRectangle(new RoundedRectangle(rect, rect.Width * 0.23f, rect.Width * 0.23f), bgFallback);
         string ch = string.IsNullOrWhiteSpace(app.Name) ? "A" : app.Name.Trim()[0].ToString().ToUpperInvariant();
         using var wb = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.96f * alpha));
         _sectionFont.TextAlignment = TextAlignment.Center;
         dc.DrawText(ch, _sectionFont, new Vortice.Mathematics.Rect(rect.X, rect.Y, rect.Width, rect.Height), wb);
+    }
+
+    private static (bool FullBleed, Color4 TopBg, Color4 BotBg, bool IsBrand) ResolveStartTileStyle(
+        StartMenuAppItem app, IconTileAnalysis analysis)
+    {
+        string n = $"{app.Name} {app.LaunchPath}";
+
+        if (n.Contains("Discord", StringComparison.OrdinalIgnoreCase))
+        {
+            var blurple = new Color4(0.345f, 0.396f, 0.949f, 1f);
+            return (true, blurple, blurple, true);
+        }
+
+        if (n.Contains("Steam", StringComparison.OrdinalIgnoreCase))
+        {
+            return (false, new Color4(0.13f, 0.28f, 0.46f, 1f), new Color4(0.07f, 0.13f, 0.23f, 1f), true);
+        }
+
+        if (n.Contains("Spotify", StringComparison.OrdinalIgnoreCase))
+        {
+            return (false, new Color4(0.11f, 0.12f, 0.14f, 1f), new Color4(0.06f, 0.07f, 0.08f, 1f), true);
+        }
+
+        if (analysis.IsAlreadySquareTile)
+        {
+            Color4 c = analysis.HasBorderColor ? analysis.BorderColor : new Color4(0.96f, 0.97f, 0.99f, 1f);
+            return (true, c, new Color4(c.R * 0.88f, c.G * 0.88f, c.B * 0.88f, 1f), true);
+        }
+
+        if (analysis.AverageLuminance >= 0.82f)
+        {
+            return (false, new Color4(0.16f, 0.18f, 0.24f, 1f), new Color4(0.09f, 0.10f, 0.14f, 1f), true);
+        }
+
+        return (false, new Color4(0.99f, 0.99f, 1.00f, 1f), new Color4(0.90f, 0.92f, 0.95f, 1f), false);
     }
 
     private static void DrawSettingTile(ID2D1DeviceContext dc, RectangleF r, SettingIconKind kind, Color4 accent)
