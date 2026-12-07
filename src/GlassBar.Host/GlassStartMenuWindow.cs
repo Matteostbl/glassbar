@@ -191,7 +191,9 @@ internal sealed class GlassStartMenuWindow : IDisposable
         int winH = (int)MathF.Ceiling((CardH + PadDip * 2f) * _dpiScale);
         int padPx = (int)MathF.Round((PadDip - 8f) * _dpiScale);
 
-        int idealX = anchorScreenX - (int)MathF.Round((PadDip + 22f) * _dpiScale);
+        // Horizontally centered on the active monitor above the Dock
+        _ = anchorScreenX;
+        int idealX = monitor.WorkArea.Left + (monitor.WorkArea.Width - winW) / 2;
         int idealY = dockTopY - winH + padPx;
 
         int winX = Math.Clamp(idealX, monitor.Bounds.Left - padPx, monitor.Bounds.Right - winW + padPx);
@@ -697,7 +699,7 @@ internal sealed class GlassStartMenuWindow : IDisposable
 
         if (_expandedGroup is not null)
         {
-            var backRect = new RectangleF(16f, HeaderY - 2f, 240f, 26f);
+            var backRect = new RectangleF(16f, HeaderY - 2f, 290f, 26f);
             _hits.Add(("group_back", backRect, () =>
             {
                 _expandedGroup = null;
@@ -717,6 +719,11 @@ internal sealed class GlassStartMenuWindow : IDisposable
             using var pb = dc.CreateSolidColorBrush(primary);
             _sectionFont.TextAlignment = TextAlignment.Leading;
             dc.DrawText($"‹  {_expandedGroup.Name}", _sectionFont, new Vortice.Mathematics.Rect(backRect.X + 6f, backRect.Y, backRect.Width - 6f, backRect.Height), pb);
+
+            using var sb = dc.CreateSolidColorBrush(secondary);
+            _badgeFont.TextAlignment = TextAlignment.Trailing;
+            string countText = _expandedGroup.Apps.Count <= 1 ? $"{_expandedGroup.Apps.Count} app" : $"{_expandedGroup.Apps.Count} apps";
+            dc.DrawText(countText, _badgeFont, new Vortice.Mathematics.Rect(CardW - 120f, HeaderY, 100f, 22f), sb);
             return;
         }
 
@@ -778,27 +785,44 @@ internal sealed class GlassStartMenuWindow : IDisposable
             float gy = GroupsTop + row * (totalRowH + gapY);
 
             var folderRect = new RectangleF(gx, gy, cardW, folderBoxH);
+            var titleRect = new RectangleF(gx, gy + folderBoxH + 2f, cardW, labelH);
+            var fullCardHitRect = new RectangleF(gx, gy, cardW, folderBoxH + labelH + 2f);
             string groupId = $"grp_{g}";
             float ghov = GetHover(groupId);
 
-            // Soft inset Windows 11 square category folder box
+            // Clicking anywhere on the square folder card (or its label) opens all apps inside that category
+            if (!_powerMenuOpen)
+            {
+                _hits.Add((groupId, fullCardHitRect, () =>
+                {
+                    _expandedGroup = group;
+                    _scrollOffset = 0f;
+                    _targetScrollOffset = 0f;
+                    RebuildDisplayedApps();
+                    TriggerContentTransition(dir: 1);
+                    Redraw();
+                }, null, null));
+            }
+
+            // Soft inset square category folder box with smooth hover lift & glow
             Color4 boxFill = dark
-                ? new Color4(1f, 1f, 1f, 0.055f + 0.035f * ghov)
-                : new Color4(0f, 0f, 0f, 0.045f + 0.030f * ghov);
+                ? new Color4(1f, 1f, 1f, 0.055f + 0.055f * ghov)
+                : new Color4(0f, 0f, 0f, 0.045f + 0.040f * ghov);
             Color4 boxRim = dark
-                ? new Color4(1f, 1f, 1f, 0.09f + 0.06f * ghov)
-                : new Color4(0f, 0f, 0f, 0.07f + 0.05f * ghov);
+                ? new Color4(1f, 1f, 1f, 0.09f + 0.11f * ghov)
+                : new Color4(0f, 0f, 0f, 0.07f + 0.08f * ghov);
             var folderRr = new RoundedRectangle(folderRect, 18f, 18f);
             using (var fb = dc.CreateSolidColorBrush(boxFill)) dc.FillRoundedRectangle(folderRr, fb);
-            using (var rb = dc.CreateSolidColorBrush(boxRim)) dc.DrawRoundedRectangle(folderRr, rb, 0.85f);
+            using (var rb = dc.CreateSolidColorBrush(boxRim)) dc.DrawRoundedRectangle(folderRr, rb, 0.85f + 0.35f * ghov);
 
-            // Symmetric 2x2 square slots filling the square folder evenly on all 4 sides (12px outer pad, 9px inner gap!)
+            // Symmetric 2x2 square preview slots filling the square folder evenly on all 4 sides
             const float innerPad = 12f;
             const float innerGap = 9f;
             float slotSize = (cardW - innerPad * 2f - innerGap) * 0.5f; // 56 x 56 square slot
             float gridStartX = gx + innerPad;
             float gridStartY = gy + innerPad;
             float iconSize = slotSize - 8f; // 48 x 48 crisp rounded-square icon!
+            float hoverIconScale = 1f + 0.045f * ghov;
 
             int directCount = group.Apps.Count > 4 ? 3 : group.Apps.Count;
             for (int s = 0; s < directCount; s++)
@@ -808,52 +832,23 @@ internal sealed class GlassStartMenuWindow : IDisposable
                 float sx = gridStartX + sc * (slotSize + innerGap);
                 float sy = gridStartY + sr * (slotSize + innerGap);
                 var app = group.Apps[s];
-                string appHitId = $"grp_{g}_app_{s}";
-                var slotRect = new RectangleF(sx, sy, slotSize, slotSize);
 
-                if (!_powerMenuOpen)
-                    _hits.Add((appHitId, slotRect, () => LaunchApp(app), app, null));
-
-                float ahov = GetHover(appHitId);
-                if (ahov > 0.01f)
-                {
-                    using var ahb = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.13f * ahov) : new Color4(0f, 0f, 0f, 0.08f * ahov));
-                    dc.FillRoundedRectangle(new RoundedRectangle(slotRect, 12f, 12f), ahb);
-                }
-
-                float drawSz = iconSize * (1f + 0.07f * ahov);
+                float drawSz = iconSize * hoverIconScale;
                 float icx = sx + slotSize * 0.5f;
                 float icy = sy + slotSize * 0.5f;
                 DrawAppIcon(dc, app, new RectangleF(icx - drawSz * 0.5f, icy - drawSz * 0.5f, drawSz, drawSz), accent, 1f);
             }
 
-            // 4th slot: 2x2 mini-cluster when category has > 4 apps (EXACT Windows 11 / Image 1 signature!)
+            // 4th slot: 2x2 mini-cluster when category has > 4 apps
             if (group.Apps.Count > 4)
             {
                 float sx = gridStartX + (slotSize + innerGap);
                 float sy = gridStartY + (slotSize + innerGap);
-                var clusterRect = new RectangleF(sx, sy, slotSize, slotSize);
-                string clusterId = $"grp_{g}_more";
-                float chov = GetHover(clusterId);
-
-                if (!_powerMenuOpen)
-                {
-                    _hits.Add((clusterId, clusterRect, () =>
-                    {
-                        _expandedGroup = group;
-                        _scrollOffset = 0f;
-                        _targetScrollOffset = 0f;
-                        RebuildDisplayedApps();
-                        TriggerContentTransition(dir: 1);
-                        Redraw();
-                    }, null, null));
-                }
-
-                float boxSz = iconSize;
+                float boxSz = iconSize * hoverIconScale;
                 var miniBgRect = new RectangleF(sx + (slotSize - boxSz) * 0.5f, sy + (slotSize - boxSz) * 0.5f, boxSz, boxSz);
                 using (var mbg = dc.CreateSolidColorBrush(dark
-                    ? new Color4(1f, 1f, 1f, 0.09f + 0.09f * chov)
-                    : new Color4(0f, 0f, 0f, 0.07f + 0.06f * chov)))
+                    ? new Color4(1f, 1f, 1f, 0.09f + 0.08f * ghov)
+                    : new Color4(0f, 0f, 0f, 0.07f + 0.06f * ghov)))
                     dc.FillRoundedRectangle(new RoundedRectangle(miniBgRect, 11f, 11f), mbg);
 
                 float miniIco = (boxSz - 10f) * 0.5f;
@@ -865,21 +860,6 @@ internal sealed class GlassStartMenuWindow : IDisposable
                     float my = miniBgRect.Y + 3.5f + mr * (miniIco + 3f);
                     DrawAppIcon(dc, group.Apps[3 + m], new RectangleF(mx, my, miniIco, miniIco), accent, 0.96f);
                 }
-            }
-
-            // Clicking the folder title below expands the entire category group
-            var titleRect = new RectangleF(gx, gy + folderBoxH + 2f, cardW, labelH);
-            if (!_powerMenuOpen)
-            {
-                _hits.Add((groupId, titleRect, () =>
-                {
-                    _expandedGroup = group;
-                    _scrollOffset = 0f;
-                    _targetScrollOffset = 0f;
-                    RebuildDisplayedApps();
-                    TriggerContentTransition();
-                    Redraw();
-                }, null, null));
             }
 
             using var lb = dc.CreateSolidColorBrush(ghov > 0.15f ? primary : new Color4(primary.R, primary.G, primary.B, 0.90f));
