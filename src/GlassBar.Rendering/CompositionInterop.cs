@@ -39,17 +39,32 @@ public static unsafe class CompositionInterop
         DispatcherQueueOptions options,
         out nint dispatcherQueueController);
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MARGINS
+    {
+        public int cxLeftWidth;
+        public int cxRightWidth;
+        public int cyTopHeight;
+        public int cyBottomHeight;
+    }
+
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(nint hwnd, uint dwAttribute, ref int pvAttribute, int cbAttribute);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmExtendFrameIntoClientArea(nint hwnd, ref MARGINS pMarInset);
 
     private const uint DWMWA_USE_HOSTBACKDROPBRUSH = 17;
 
     /// <summary>
     /// Grants Windows.UI.Composition HostBackdropBrush permission to sample live desktop & window pixels
-    /// behind a Win32 HWND on Windows 11. Without DWMWA_USE_HOSTBACKDROPBRUSH (17), HostBackdropBrush renders solid black!
+    /// behind a Win32 HWND on Windows 11. Extends DWM frame into full client area + enables
+    /// DWMWA_USE_HOSTBACKDROPBRUSH (17) so every popup/menu gets genuine live blurred glassmorphism!
     /// </summary>
     public static int EnableHostBackdropBrush(nint hwnd)
     {
+        var margins = new MARGINS { cxLeftWidth = -1, cxRightWidth = -1, cyTopHeight = -1, cyBottomHeight = -1 };
+        _ = DwmExtendFrameIntoClientArea(hwnd, ref margins);
         int useHostBackdrop = 1;
         return DwmSetWindowAttribute(hwnd, DWMWA_USE_HOSTBACKDROPBRUSH, ref useHostBackdrop, sizeof(int));
     }

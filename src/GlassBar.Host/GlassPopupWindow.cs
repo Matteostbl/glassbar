@@ -198,16 +198,16 @@ internal sealed class GlassPopupWindow : IDisposable
         string font = theme.Typography.FontFamily;
         var dw = _d2d;
 
-        // Crisp Lucent/macOS menu typography
-        _itemFont = dw.CreateTextFormat(font, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 14.8f);
+        // Crisp Windows 11 Fluent context menu typography
+        _itemFont = dw.CreateTextFormat(font, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 13.6f);
         _itemFont.ParagraphAlignment = ParagraphAlignment.Center;
         _itemFont.WordWrapping = WordWrapping.NoWrap;
 
-        _shortcutFont = dw.CreateTextFormat(font, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 13.0f);
+        _shortcutFont = dw.CreateTextFormat(font, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 12.0f);
         _shortcutFont.ParagraphAlignment = ParagraphAlignment.Center;
         _shortcutFont.WordWrapping = WordWrapping.NoWrap;
 
-        _headerFont = dw.CreateTextFormat(font, FontWeight.SemiBold, FontStyle.Normal, FontStretch.Normal, 13.6f);
+        _headerFont = dw.CreateTextFormat(font, FontWeight.SemiBold, FontStyle.Normal, FontStretch.Normal, 12.6f);
         _headerFont.ParagraphAlignment = ParagraphAlignment.Center;
         _headerFont.WordWrapping = WordWrapping.NoWrap;
 
@@ -228,9 +228,9 @@ internal sealed class GlassPopupWindow : IDisposable
         _cardHDip = cardH;
         float cardRadius = mode switch
         {
-            GlassPopupMode.Menu => 14f,
-            GlassPopupMode.AudioControl or GlassPopupMode.BrightnessControl => 18f,
-            _ => 14f
+            GlassPopupMode.Menu => 9f,
+            GlassPopupMode.AudioControl or GlassPopupMode.BrightnessControl => 14f,
+            _ => 10f
         };
 
         float winWDip = cardW + PadDip * 2f;
@@ -360,13 +360,13 @@ internal sealed class GlassPopupWindow : IDisposable
             bool hasLongLabel = _menuItems.Any(m => m.Label.Length > 26);
 
             float cardW = _isChildSubmenu
-                ? (hasLongLabel ? 270f : 228f)
-                : (hasLongShortcut ? 326f : (hasLongLabel || _menuHasAnyIcon ? 304f : 276f));
+                ? (hasLongLabel ? 260f : 220f)
+                : (hasLongShortcut ? 316f : (hasLongLabel || _menuHasAnyIcon ? 292f : 264f));
 
-            const float padY = 7f;
-            const float padX = 7f;
-            float rowH = _menuHasAnyIcon ? 37f : 33f;
-            const float sepH = 12f;
+            const float padY = 5f;
+            const float padX = 4f;
+            float rowH = 34f;
+            const float sepH = 9f;
 
             float y = padY;
 
@@ -480,19 +480,18 @@ internal sealed class GlassPopupWindow : IDisposable
     {
         using var primaryBrush = dc.CreateSolidColorBrush(primary);
         using var secondaryBrush = dc.CreateSolidColorBrush(secondary);
-        using var iconMutedBrush = dc.CreateSolidColorBrush(dark ? new Color4(0.84f, 0.87f, 0.93f, 0.78f) : new Color4(0.22f, 0.25f, 0.30f, 0.78f));
+        using var accentBrush = dc.CreateSolidColorBrush(macBlue);
+        using var iconMutedBrush = dc.CreateSolidColorBrush(dark ? new Color4(0.92f, 0.93f, 0.96f, 0.86f) : new Color4(0.18f, 0.20f, 0.24f, 0.84f));
         using var dangerBrush = dc.CreateSolidColorBrush(macRed);
-        using var shortcutBrush = dc.CreateSolidColorBrush(dark ? new Color4(0.84f, 0.87f, 0.92f, 0.48f) : new Color4(0.18f, 0.21f, 0.26f, 0.46f));
-        using var chevronBrush = dc.CreateSolidColorBrush(dark ? new Color4(0.88f, 0.91f, 0.96f, 0.58f) : new Color4(0.16f, 0.19f, 0.24f, 0.56f));
-        using var hoverFillBrush = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.11f) : new Color4(0f, 0f, 0f, 0.075f));
-        using var dangerHoverBrush = dc.CreateSolidColorBrush(new Color4(macRed.R, macRed.G, macRed.B, dark ? 0.18f : 0.12f));
-        using var sepBrush = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.11f) : new Color4(0f, 0f, 0f, 0.09f));
+        using var shortcutBrush = dc.CreateSolidColorBrush(dark ? new Color4(0.86f, 0.88f, 0.92f, 0.54f) : new Color4(0.20f, 0.22f, 0.26f, 0.52f));
+        using var chevronBrush = dc.CreateSolidColorBrush(dark ? new Color4(0.90f, 0.92f, 0.95f, 0.62f) : new Color4(0.18f, 0.20f, 0.24f, 0.58f));
+        using var sepBrush = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.09f) : new Color4(0f, 0f, 0f, 0.08f));
 
         // Clean compact optional header
         if (!string.IsNullOrWhiteSpace(_menuHeader))
         {
             float hx = 14f;
-            float hy = 7f;
+            float hy = 6f;
 
             if (_headerIconHandle != 0)
             {
@@ -504,16 +503,16 @@ internal sealed class GlassPopupWindow : IDisposable
             }
 
             _headerFont.TextAlignment = TextAlignment.Leading;
-            dc.DrawText(_menuHeader, _headerFont, new Vortice.Mathematics.Rect(hx, hy, w - hx - 14f, 30f), secondaryBrush);
+            dc.DrawText(_menuHeader, _headerFont, new Vortice.Mathematics.Rect(hx, hy, w - hx - 14f, 28f), secondaryBrush);
         }
 
-        // Thin hairline section separators
+        // Authentic Windows 11 full-width hairline section separators (edge to edge)
         foreach (float sy in _separatorYs)
-            dc.DrawLine(new Vector2(14f, sy), new Vector2(w - 14f, sy), sepBrush, 0.85f);
+            dc.DrawLine(new Vector2(0f, sy), new Vector2(w, sy), sepBrush, 0.85f);
 
-        float textPadLeft = _menuHasAnyIcon ? 36f : (_menuHasAnyCheckmark ? 28f : 12f);
+        float textPadLeft = _menuHasAnyIcon ? 38f : (_menuHasAnyCheckmark ? 30f : 12f);
 
-        // 144Hz silky gliding selection highlight pill
+        // 144Hz silky gliding Fluent selection highlight pill (5px corner radius matching Win11)
         int activeHighlightIdx = _hoveredIndex >= 0 ? _hoveredIndex : _openSubmenuIndex;
         if (_highlightAlpha > 0.01f && _hitRects.Count > 0)
         {
@@ -521,10 +520,10 @@ internal sealed class GlassPopupWindow : IDisposable
             float pillY = _highlightY >= 0f ? _highlightY : sampleRect.Y;
             var glideRect = new RectangleF(sampleRect.X, pillY, sampleRect.Width, sampleRect.Height);
             Color4 pillCol = _highlightDanger
-                ? new Color4(macRed.R, macRed.G, macRed.B, (dark ? 0.18f : 0.12f) * _highlightAlpha)
-                : (dark ? new Color4(1f, 1f, 1f, 0.11f * _highlightAlpha) : new Color4(0f, 0f, 0f, 0.075f * _highlightAlpha));
+                ? new Color4(macRed.R, macRed.G, macRed.B, (dark ? 0.16f : 0.11f) * _highlightAlpha)
+                : (dark ? new Color4(1f, 1f, 1f, 0.075f * _highlightAlpha) : new Color4(0f, 0f, 0f, 0.055f * _highlightAlpha));
             using var glideBrush = dc.CreateSolidColorBrush(pillCol);
-            dc.FillRoundedRectangle(new RoundedRectangle(glideRect, 8f, 8f), glideBrush);
+            dc.FillRoundedRectangle(new RoundedRectangle(glideRect, 5f, 5f), glideBrush);
         }
 
         for (int h = 0; h < _hitRects.Count; h++)
@@ -538,18 +537,20 @@ internal sealed class GlassPopupWindow : IDisposable
 
             if (_menuHasAnyIcon && item.Icon != GlassMenuIcon.None)
             {
-                float icx = rect.X + 15f;
-                DrawMenuIcon(dc, item.Icon, icx, cy, item.IsDanger ? dangerBrush : (highlighted ? primaryBrush : iconMutedBrush));
+                float icx = rect.X + 18f;
+                DrawMenuIcon(dc, item.Icon, icx, cy,
+                    item.IsDanger ? dangerBrush : (highlighted ? primaryBrush : iconMutedBrush),
+                    item.IsDanger ? dangerBrush : accentBrush);
             }
             else if (item.IsChecked)
             {
-                float cx = rect.X + 12f;
-                var chkBrush = primaryBrush;
-                dc.DrawLine(new Vector2(cx - 3.6f, cy + 0.1f), new Vector2(cx - 0.9f, cy + 2.8f), chkBrush, 1.5f);
-                dc.DrawLine(new Vector2(cx - 0.9f, cy + 2.8f), new Vector2(cx + 3.8f, cy - 2.9f), chkBrush, 1.5f);
+                float cx = rect.X + 14f;
+                var chkBrush = accentBrush;
+                dc.DrawLine(new Vector2(cx - 3.6f, cy + 0.1f), new Vector2(cx - 0.9f, cy + 2.8f), chkBrush, 1.55f);
+                dc.DrawLine(new Vector2(cx - 0.9f, cy + 2.8f), new Vector2(cx + 3.8f, cy - 2.9f), chkBrush, 1.55f);
             }
 
-            float rightReserve = hasSub ? 24f : (string.IsNullOrEmpty(item.Shortcut) ? 10f : 110f);
+            float rightReserve = hasSub ? 26f : (string.IsNullOrEmpty(item.Shortcut) ? 12f : 108f);
             _itemFont.TextAlignment = TextAlignment.Leading;
             dc.DrawText(
                 item.Label,
@@ -563,104 +564,99 @@ internal sealed class GlassPopupWindow : IDisposable
                 dc.DrawText(
                     item.Shortcut,
                     _shortcutFont,
-                    new Vortice.Mathematics.Rect(rect.Right - 114f, rect.Y, 105f, rect.Height),
+                    new Vortice.Mathematics.Rect(rect.Right - 112f, rect.Y, 102f, rect.Height),
                     shortcutBrush);
             }
             else if (hasSub)
             {
-                float cx = rect.Right - 11.5f;
+                float cx = rect.Right - 13f;
                 var chev = highlighted ? primaryBrush : chevronBrush;
-                dc.DrawLine(new Vector2(cx - 2.3f, cy - 3.7f), new Vector2(cx + 1.6f, cy), chev, 1.45f);
-                dc.DrawLine(new Vector2(cx + 1.6f, cy), new Vector2(cx - 2.3f, cy + 3.7f), chev, 1.45f);
+                dc.DrawLine(new Vector2(cx - 2.2f, cy - 3.8f), new Vector2(cx + 1.6f, cy), chev, 1.15f);
+                dc.DrawLine(new Vector2(cx + 1.6f, cy), new Vector2(cx - 2.2f, cy + 3.8f), chev, 1.15f);
             }
         }
     }
 
-    private static void DrawMenuIcon(ID2D1DeviceContext dc, GlassMenuIcon icon, float cx, float cy, ID2D1Brush b)
+    private static void DrawMenuIcon(ID2D1DeviceContext dc, GlassMenuIcon icon, float cx, float cy, ID2D1Brush b, ID2D1Brush accent)
     {
         switch (icon)
         {
-            case GlassMenuIcon.Widgets: // 2x2 outlined rounded squares
-                dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(cx - 5.2f, cy - 5.2f, 4.3f, 4.3f), 1.1f, 1.1f), b, 1.25f);
-                dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(cx + 0.9f, cy - 5.2f, 4.3f, 4.3f), 1.1f, 1.1f), b, 1.25f);
-                dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(cx - 5.2f, cy + 0.9f, 4.3f, 4.3f), 1.1f, 1.1f), b, 1.25f);
-                dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(cx + 0.9f, cy + 0.9f, 4.3f, 4.3f), 1.1f, 1.1f), b, 1.25f);
+            case GlassMenuIcon.Widgets: // Windows 11 2x2 rounded squares (like "Affichage")
+                dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(cx - 5.4f, cy - 5.4f, 4.4f, 4.4f), 1.2f, 1.2f), b, 1.2f);
+                dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(cx + 1.0f, cy - 5.4f, 4.4f, 4.4f), 1.2f, 1.2f), b, 1.2f);
+                dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(cx - 5.4f, cy + 1.0f, 4.4f, 4.4f), 1.2f, 1.2f), b, 1.2f);
+                dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(cx + 1.0f, cy + 1.0f, 4.4f, 4.4f), 1.2f, 1.2f), accent, 1.25f);
                 break;
 
             case GlassMenuIcon.Style:
-            case GlassMenuIcon.Theme: // Palette
-                dc.DrawEllipse(new Ellipse(new Vector2(cx, cy), 5.6f, 5.6f), b, 1.3f);
-                dc.FillEllipse(new Ellipse(new Vector2(cx - 2.2f, cy - 1.5f), 1.0f, 1.0f), b);
-                dc.FillEllipse(new Ellipse(new Vector2(cx + 1.4f, cy - 2.3f), 1.0f, 1.0f), b);
-                dc.FillEllipse(new Ellipse(new Vector2(cx - 1.6f, cy + 2.2f), 1.0f, 1.0f), b);
+            case GlassMenuIcon.Theme: // Fluent paintbrush / personalization duotone (like "Personnaliser")
+                dc.DrawLine(new Vector2(cx + 4.8f, cy - 5.2f), new Vector2(cx - 1.2f, cy + 1.2f), b, 1.35f);
+                dc.DrawLine(new Vector2(cx + 5.6f, cy - 4.4f), new Vector2(cx - 0.2f, cy + 2.0f), b, 1.25f);
+                dc.FillEllipse(new Ellipse(new Vector2(cx - 2.8f, cy + 3.2f), 2.3f, 2.0f), accent);
                 break;
 
             case GlassMenuIcon.Size:
-            case GlassMenuIcon.Compact: // Diagonal ruler
-                dc.DrawLine(new Vector2(cx - 4.8f, cy + 2.0f), new Vector2(cx + 2.0f, cy - 4.8f), b, 1.3f);
-                dc.DrawLine(new Vector2(cx - 2.0f, cy + 4.8f), new Vector2(cx + 4.8f, cy - 2.0f), b, 1.3f);
-                dc.DrawLine(new Vector2(cx - 4.8f, cy + 2.0f), new Vector2(cx - 2.0f, cy + 4.8f), b, 1.3f);
-                dc.DrawLine(new Vector2(cx + 2.0f, cy - 4.8f), new Vector2(cx + 4.8f, cy - 2.0f), b, 1.3f);
-                dc.DrawLine(new Vector2(cx - 1.8f, cy - 0.8f), new Vector2(cx - 0.4f, cy + 0.6f), b, 1.15f);
-                dc.DrawLine(new Vector2(cx + 0.4f, cy - 3.0f), new Vector2(cx + 1.8f, cy - 1.6f), b, 1.15f);
+            case GlassMenuIcon.Compact: // Fluent diagonal ruler
+                dc.DrawLine(new Vector2(cx - 4.8f, cy + 2.0f), new Vector2(cx + 2.0f, cy - 4.8f), b, 1.2f);
+                dc.DrawLine(new Vector2(cx - 2.0f, cy + 4.8f), new Vector2(cx + 4.8f, cy - 2.0f), b, 1.2f);
+                dc.DrawLine(new Vector2(cx - 4.8f, cy + 2.0f), new Vector2(cx - 2.0f, cy + 4.8f), b, 1.2f);
+                dc.DrawLine(new Vector2(cx + 2.0f, cy - 4.8f), new Vector2(cx + 4.8f, cy - 2.0f), b, 1.2f);
+                dc.DrawLine(new Vector2(cx - 1.8f, cy - 0.8f), new Vector2(cx - 0.4f, cy + 0.6f), accent, 1.2f);
+                dc.DrawLine(new Vector2(cx + 0.4f, cy - 3.0f), new Vector2(cx + 1.8f, cy - 1.6f), accent, 1.2f);
                 break;
 
             case GlassMenuIcon.Position:
-            case GlassMenuIcon.Monitor: // Stacked layers
-                dc.DrawLine(new Vector2(cx, cy - 5.2f), new Vector2(cx + 5.6f, cy - 2.2f), b, 1.25f);
-                dc.DrawLine(new Vector2(cx + 5.6f, cy - 2.2f), new Vector2(cx, cy + 0.8f), b, 1.25f);
-                dc.DrawLine(new Vector2(cx, cy + 0.8f), new Vector2(cx - 5.6f, cy - 2.2f), b, 1.25f);
-                dc.DrawLine(new Vector2(cx - 5.6f, cy - 2.2f), new Vector2(cx, cy - 5.2f), b, 1.25f);
-                dc.DrawLine(new Vector2(cx - 5.2f, cy + 1.2f), new Vector2(cx, cy + 4.0f), b, 1.25f);
-                dc.DrawLine(new Vector2(cx, cy + 4.0f), new Vector2(cx + 5.2f, cy + 1.2f), b, 1.25f);
+            case GlassMenuIcon.Monitor: // Windows 11 Display + accent gear (like "Paramètres d'affichage")
+                dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(cx - 6.0f, cy - 5.2f, 11.4f, 7.8f), 1.4f, 1.4f), b, 1.2f);
+                dc.DrawLine(new Vector2(cx - 2.4f, cy + 4.6f), new Vector2(cx + 2.0f, cy + 4.6f), b, 1.25f);
+                dc.FillEllipse(new Ellipse(new Vector2(cx + 3.8f, cy + 2.8f), 2.5f, 2.5f), accent);
                 break;
 
-            case GlassMenuIcon.Animations: // Lightning bolt
-                dc.DrawLine(new Vector2(cx + 1.2f, cy - 5.6f), new Vector2(cx - 3.8f, cy + 0.6f), b, 1.35f);
-                dc.DrawLine(new Vector2(cx - 3.8f, cy + 0.6f), new Vector2(cx + 0.4f, cy + 0.6f), b, 1.35f);
-                dc.DrawLine(new Vector2(cx + 0.4f, cy + 0.6f), new Vector2(cx - 1.2f, cy + 5.6f), b, 1.35f);
-                dc.DrawLine(new Vector2(cx - 1.2f, cy + 5.6f), new Vector2(cx + 3.8f, cy - 0.6f), b, 1.35f);
-                dc.DrawLine(new Vector2(cx + 3.8f, cy - 0.6f), new Vector2(cx - 0.4f, cy - 0.6f), b, 1.35f);
-                dc.DrawLine(new Vector2(cx - 0.4f, cy - 0.6f), new Vector2(cx + 1.2f, cy - 5.6f), b, 1.35f);
+            case GlassMenuIcon.Animations: // Fluent lightning bolt
+                dc.DrawLine(new Vector2(cx + 1.2f, cy - 5.6f), new Vector2(cx - 3.6f, cy + 0.5f), b, 1.25f);
+                dc.DrawLine(new Vector2(cx - 3.6f, cy + 0.5f), new Vector2(cx + 0.4f, cy + 0.5f), b, 1.25f);
+                dc.DrawLine(new Vector2(cx + 0.4f, cy + 0.5f), new Vector2(cx - 1.2f, cy + 5.6f), accent, 1.3f);
+                dc.DrawLine(new Vector2(cx - 1.2f, cy + 5.6f), new Vector2(cx + 3.6f, cy - 0.5f), accent, 1.3f);
+                dc.DrawLine(new Vector2(cx + 3.6f, cy - 0.5f), new Vector2(cx - 0.4f, cy - 0.5f), b, 1.25f);
+                dc.DrawLine(new Vector2(cx - 0.4f, cy - 0.5f), new Vector2(cx + 1.2f, cy - 5.6f), b, 1.25f);
                 break;
 
-            case GlassMenuIcon.Settings: // Gear
-                dc.DrawEllipse(new Ellipse(new Vector2(cx, cy), 2.8f, 2.8f), b, 1.35f);
+            case GlassMenuIcon.Settings: // Fluent Gear with accent core
+                dc.DrawEllipse(new Ellipse(new Vector2(cx, cy), 3.0f, 3.0f), accent, 1.35f);
                 for (int i = 0; i < 6; i++)
                 {
                     float ang = i * MathF.PI / 3f;
                     dc.DrawLine(
-                        new Vector2(cx + MathF.Cos(ang) * 4.0f, cy + MathF.Sin(ang) * 4.0f),
-                        new Vector2(cx + MathF.Cos(ang) * 5.8f, cy + MathF.Sin(ang) * 5.8f),
-                        b, 1.45f);
+                        new Vector2(cx + MathF.Cos(ang) * 4.2f, cy + MathF.Sin(ang) * 4.2f),
+                        new Vector2(cx + MathF.Cos(ang) * 5.9f, cy + MathF.Sin(ang) * 5.9f),
+                        b, 1.35f);
                 }
                 break;
 
             case GlassMenuIcon.Power: // Power icon
-                dc.DrawEllipse(new Ellipse(new Vector2(cx, cy + 0.8f), 4.8f, 4.8f), b, 1.35f);
-                dc.DrawLine(new Vector2(cx, cy - 5.4f), new Vector2(cx, cy + 0.2f), b, 1.45f);
+                dc.DrawEllipse(new Ellipse(new Vector2(cx, cy + 0.8f), 4.8f, 4.8f), b, 1.25f);
+                dc.DrawLine(new Vector2(cx, cy - 5.4f), new Vector2(cx, cy + 0.2f), b, 1.35f);
                 break;
 
-            case GlassMenuIcon.Pin: // Pin / Plus circle
-                dc.DrawEllipse(new Ellipse(new Vector2(cx, cy), 5.2f, 5.2f), b, 1.3f);
-                dc.DrawLine(new Vector2(cx - 2.6f, cy), new Vector2(cx + 2.6f, cy), b, 1.3f);
-                dc.DrawLine(new Vector2(cx, cy - 2.6f), new Vector2(cx, cy + 2.6f), b, 1.3f);
+            case GlassMenuIcon.Pin: // Fluent Plus circle (like "Nouveau")
+                dc.DrawEllipse(new Ellipse(new Vector2(cx, cy), 5.4f, 5.4f), b, 1.2f);
+                dc.DrawLine(new Vector2(cx - 2.6f, cy), new Vector2(cx + 2.6f, cy), accent, 1.3f);
+                dc.DrawLine(new Vector2(cx, cy - 2.6f), new Vector2(cx, cy + 2.6f), accent, 1.3f);
                 break;
 
-            case GlassMenuIcon.Image: // Picture frame + mountain + tiny '+' (matching screenshot!)
-                dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(cx - 5.6f, cy - 4.4f, 10.6f, 9.2f), 1.6f, 1.6f), b, 1.25f);
-                dc.DrawLine(new Vector2(cx - 4.4f, cy + 3.6f), new Vector2(cx - 1.4f, cy + 0.4f), b, 1.2f);
-                dc.DrawLine(new Vector2(cx - 1.4f, cy + 0.4f), new Vector2(cx + 0.8f, cy + 2.4f), b, 1.2f);
-                dc.DrawLine(new Vector2(cx + 0.8f, cy + 2.4f), new Vector2(cx + 2.6f, cy + 0.8f), b, 1.2f);
-                dc.DrawLine(new Vector2(cx + 2.6f, cy + 0.8f), new Vector2(cx + 4.4f, cy + 3.4f), b, 1.2f);
-                dc.FillEllipse(new Ellipse(new Vector2(cx - 2.4f, cy - 1.8f), 1.1f, 1.1f), b);
-                // Small '+' at top-right corner
-                dc.DrawLine(new Vector2(cx + 3.4f, cy - 5.2f), new Vector2(cx + 6.4f, cy - 5.2f), b, 1.25f);
-                dc.DrawLine(new Vector2(cx + 4.9f, cy - 6.7f), new Vector2(cx + 4.9f, cy - 3.7f), b, 1.25f);
+            case GlassMenuIcon.Image: // Picture frame + mountain + accent '+'
+                dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(cx - 5.6f, cy - 4.4f, 10.6f, 9.2f), 1.6f, 1.6f), b, 1.2f);
+                dc.DrawLine(new Vector2(cx - 4.4f, cy + 3.6f), new Vector2(cx - 1.4f, cy + 0.4f), b, 1.15f);
+                dc.DrawLine(new Vector2(cx - 1.4f, cy + 0.4f), new Vector2(cx + 0.8f, cy + 2.4f), b, 1.15f);
+                dc.DrawLine(new Vector2(cx + 0.8f, cy + 2.4f), new Vector2(cx + 2.6f, cy + 0.8f), b, 1.15f);
+                dc.DrawLine(new Vector2(cx + 2.6f, cy + 0.8f), new Vector2(cx + 4.4f, cy + 3.4f), b, 1.15f);
+                dc.FillEllipse(new Ellipse(new Vector2(cx - 2.4f, cy - 1.8f), 1.1f, 1.1f), accent);
+                dc.DrawLine(new Vector2(cx + 3.4f, cy - 5.2f), new Vector2(cx + 6.4f, cy - 5.2f), accent, 1.25f);
+                dc.DrawLine(new Vector2(cx + 4.9f, cy - 6.7f), new Vector2(cx + 4.9f, cy - 3.7f), accent, 1.25f);
                 break;
 
             default:
-                dc.DrawEllipse(new Ellipse(new Vector2(cx, cy), 4.5f, 4.5f), b, 1.3f);
+                dc.DrawEllipse(new Ellipse(new Vector2(cx, cy), 4.5f, 4.5f), b, 1.25f);
                 break;
         }
     }

@@ -106,6 +106,7 @@ public sealed class Direct2DContext : IDisposable
     private readonly Dictionary<nint, IconTileAnalysis> _iconAnalysisCache = [];
     private readonly Dictionary<string, ID2D1Bitmap1> _bakedTileCache = new(StringComparer.OrdinalIgnoreCase);
     private LoadedMediaAsset? _cachedStartMedia;
+    private LoadedMediaAsset? _cachedProfileMedia;
     private bool _disposed;
 
     public Direct2DContext(Compositor compositor)
@@ -479,6 +480,7 @@ public sealed class Direct2DContext : IDisposable
 
     [DllImport("user32.dll")] private static extern bool GetWindowRect(nint hwnd, out RECT rect);
     [DllImport("user32.dll")] private static extern bool IsIconic(nint hwnd);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassNameW(nint hwnd, [Out] char[] lpClassName, int nMaxCount);
     [DllImport("user32.dll")] private static extern bool PrintWindow(nint hwnd, nint hdcBlt, uint nFlags);
     [DllImport("user32.dll")] private static extern nint GetDC(nint hwnd);
     [DllImport("user32.dll")] private static extern int ReleaseDC(nint hwnd, nint hdc);
@@ -493,13 +495,33 @@ public sealed class Direct2DContext : IDisposable
     private const uint DWMWA_EXTENDED_FRAME_BOUNDS = 9;
 
     /// <summary>
+    /// Detects Chromium/Electron DirectComposition windows (Discord, Slack, Chrome, Edge, VS Code, Spotify, Figma…).
+    /// Calling PrintWindow(PW_RENDERFULLCONTENT) or toggling DWMWA_TRANSITIONS_FORCEDISABLED on these windows
+    /// can stall Chromium's GPU swapchain on Windows 11 and leave the window stuck as a solid blank grey rectangle.
+    /// </summary>
+    public static bool IsChromiumGpuWindow(nint hwnd)
+    {
+        if (hwnd == 0)
+            return false;
+
+        char[] buf = new char[128];
+        int len = GetClassNameW(hwnd, buf, buf.Length);
+        if (len <= 0)
+            return false;
+
+        ReadOnlySpan<char> cls = buf.AsSpan(0, Math.Min(len, buf.Length));
+        return cls.StartsWith("Chrome_WidgetWin_", StringComparison.OrdinalIgnoreCase) ||
+               cls.Equals("CefBrowserWindow", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
     /// Captures a window's exact visible bounds (cropped to DWMWA_EXTENDED_FRAME_BOUNDS to strip
     /// invisible Windows 11 resize shadow borders) into a GPU-resident ID2D1Bitmap1 on D2DDevice,
     /// ready for zero-allocation 144Hz Genie warp rendering across any monitor.
     /// </summary>
     public CapturedWindowFrame? CaptureWindowFrame(nint targetHwnd, bool allowIconic = false)
     {
-        if (_disposed || targetHwnd == 0 || (!allowIconic && IsIconic(targetHwnd)))
+        if (_disposed || targetHwnd == 0 || (!allowIconic && IsIconic(targetHwnd)) || IsChromiumGpuWindow(targetHwnd))
             return null;
 
         if (!GetWindowRect(targetHwnd, out RECT winRect))
@@ -608,7 +630,7 @@ public sealed class Direct2DContext : IDisposable
     /// </summary>
     public ID2D1Bitmap? CaptureWindowPreviewBitmap(ID2D1DeviceContext dc, nint targetHwnd)
     {
-        if (targetHwnd == 0 || IsIconic(targetHwnd))
+        if (targetHwnd == 0 || IsIconic(targetHwnd) || IsChromiumGpuWindow(targetHwnd))
             return null;
 
         if (!GetWindowRect(targetHwnd, out RECT r))
@@ -668,12 +690,18 @@ public sealed class Direct2DContext : IDisposable
     /// GPU-resident ID2D1Bitmap1 frames with full GIF canvas composition and per-frame timing.
     /// Cached by file path + last write timestamp so all monitors share a single GPU asset.
     /// </summary>
-    public LoadedMediaAsset? GetOrLoadStartMedia(string? filePath)
+    public LoadedMediaAsset? GetOrLoadStartMedia(string? filePath) =>
+        GetOrLoadCachedMedia(ref _cachedStartMedia, filePath);
+
+    public LoadedMediaAsset? GetOrLoadProfileMedia(string? filePath) =>
+        GetOrLoadCachedMedia(ref _cachedProfileMedia, filePath);
+
+    private LoadedMediaAsset? GetOrLoadCachedMedia(ref LoadedMediaAsset? slot, string? filePath)
     {
         if (_disposed || string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
         {
-            _cachedStartMedia?.Dispose();
-            _cachedStartMedia = null;
+            slot?.Dispose();
+            slot = null;
             return null;
         }
 
@@ -688,11 +716,11 @@ public sealed class Direct2DContext : IDisposable
             return null;
         }
 
-        if (_cachedStartMedia is not null && string.Equals(_cachedStartMedia.CacheKey, cacheKey, StringComparison.OrdinalIgnoreCase))
-            return _cachedStartMedia;
+        if (slot is not null && string.Equals(slot.CacheKey, cacheKey, StringComparison.OrdinalIgnoreCase))
+            return slot;
 
-        _cachedStartMedia?.Dispose();
-        _cachedStartMedia = null;
+        slot?.Dispose();
+        slot = null;
 
         try
         {
@@ -849,8 +877,8 @@ public sealed class Direct2DContext : IDisposable
             }
 
             if (frames.Count == 0) return null;
-            _cachedStartMedia = new LoadedMediaAsset(cacheKey, frames, outW, outH);
-            return _cachedStartMedia;
+            slot = new LoadedMediaAsset(cacheKey, frames, outW, outH);
+            return slot;
         }
         catch
         {
@@ -874,6 +902,73 @@ public sealed class Direct2DContext : IDisposable
         }
     }
 
+    /// <summary>
+    /// Draws a crisp Apple SF Symbols / Lucide style flared notification bell icon centered at (cx, cy).
+    /// Supports outline, filled, or tinted-fill + outline rendering.
+    /// </summary>
+    public void DrawBellIcon(
+        ID2D1DeviceContext dc,
+        float cx,
+        float cy,
+        float size,
+        ID2D1Brush strokeBrush,
+        float strokeWidth = 1.5f,
+        ID2D1Brush? fillBrush = null)
+    {
+        float s = size * 0.5f;
+        Vector2 P(float nx, float ny) => new(cx + nx * s, cy + ny * s);
+
+        using var bellGeo = D2DFactory.CreatePathGeometry();
+        using (var sink = bellGeo.Open())
+        {
+            // Authentic flared bell silhouette (top crown -> curved shoulders -> flared lip -> flat rounded base)
+            sink.BeginFigure(P(0f, -0.78f), FigureBegin.Filled);
+            // Right dome & shoulder
+            sink.AddBezier(new BezierSegment(P(0.46f, -0.78f), P(0.60f, -0.44f), P(0.60f, -0.04f)));
+            // Right flare into lip
+            sink.AddBezier(new BezierSegment(P(0.60f, 0.24f), P(0.72f, 0.39f), P(0.84f, 0.46f)));
+            // Right rounded base corner
+            sink.AddBezier(new BezierSegment(P(0.90f, 0.50f), P(0.87f, 0.60f), P(0.76f, 0.60f)));
+            // Bottom edge
+            sink.AddLine(P(-0.76f, 0.60f));
+            // Left rounded base corner
+            sink.AddBezier(new BezierSegment(P(-0.87f, 0.60f), P(-0.90f, 0.50f), P(-0.84f, 0.46f)));
+            // Left flare up to shoulder
+            sink.AddBezier(new BezierSegment(P(-0.72f, 0.39f), P(-0.60f, 0.24f), P(-0.60f, -0.04f)));
+            // Left dome back to top crown
+            sink.AddBezier(new BezierSegment(P(-0.60f, -0.44f), P(-0.46f, -0.78f), P(0f, -0.78f)));
+            sink.EndFigure(FigureEnd.Closed);
+            sink.Close();
+        }
+
+        // Top little hanger nub
+        dc.FillEllipse(new Ellipse(P(0f, -0.88f), s * 0.11f, s * 0.11f), strokeBrush);
+
+        using var roundStroke = D2DFactory.CreateStrokeStyle(new StrokeStyleProperties
+        {
+            StartCap = CapStyle.Round,
+            EndCap = CapStyle.Round,
+            LineJoin = LineJoin.Round
+        });
+
+        if (fillBrush is not null)
+            dc.FillGeometry(bellGeo, fillBrush);
+
+        if (strokeWidth > 0f)
+            dc.DrawGeometry(bellGeo, strokeBrush, strokeWidth, roundStroke);
+
+        // Detached curved clapper arc underneath the base (exact SF Symbols / macOS detail)
+        using var clapperGeo = D2DFactory.CreatePathGeometry();
+        using (var cs = clapperGeo.Open())
+        {
+            cs.BeginFigure(P(-0.22f, 0.72f), FigureBegin.Hollow);
+            cs.AddBezier(new BezierSegment(P(-0.14f, 0.96f), P(0.14f, 0.96f), P(0.22f, 0.72f)));
+            cs.EndFigure(FigureEnd.Open);
+            cs.Close();
+        }
+        dc.DrawGeometry(clapperGeo, strokeBrush, MathF.Max(1.35f, strokeWidth), roundStroke);
+    }
+
     public static Windows.UI.Color ToWinColor(GlassBar.Core.DesignSystem.RgbaColor c) =>
         Windows.UI.Color.FromArgb(c.A, c.R, c.G, c.B);
 
@@ -884,6 +979,8 @@ public sealed class Direct2DContext : IDisposable
 
         _cachedStartMedia?.Dispose();
         _cachedStartMedia = null;
+        _cachedProfileMedia?.Dispose();
+        _cachedProfileMedia = null;
         _customFontCollection?.Dispose();
         ClearBakedTileCache();
         _offscreenDc.Dispose();

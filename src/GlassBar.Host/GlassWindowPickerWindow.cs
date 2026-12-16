@@ -308,7 +308,7 @@ internal sealed class GlassWindowPickerWindow : IDisposable
                         }
                     }
                     dc.DrawText(
-                        win.IsMinimized ? "Fenêtre réduite" : "Aperçu indisponible",
+                        win.IsMinimized ? "Fenêtre réduite" : "Fenêtre ouverte",
                         _subFont,
                         new Vortice.Mathematics.Rect(prevRect.X + 6f, icy + icSize + 6f, prevRect.Width - 12f, 16f),
                         secondaryBrush);

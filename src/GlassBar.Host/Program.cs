@@ -36,6 +36,7 @@ internal static class Program
     private static NativeTaskbarController? _taskbarController;
     private static PinnedAppsStore? _pinnedStore;
     private static StartFavoritesStore? _startFavoritesStore;
+    private static StartCategoriesStore? _startCategoriesStore;
     private static PinnedAppIconService? _pinnedIcons;
     private static BackgroundAppsScanner? _bgAppsScanner;
     private static MediaSessionProvider? _mediaProvider;
@@ -117,6 +118,7 @@ internal static class Program
 
             _pinnedStore = new PinnedAppsStore();
             _startFavoritesStore = new StartFavoritesStore();
+            _startCategoriesStore = new StartCategoriesStore();
             _pinnedIcons = new PinnedAppIconService();
             _bgAppsScanner = new BackgroundAppsScanner();
             _audioProvider = new CoreAudioProvider();
@@ -1065,7 +1067,7 @@ internal static class Program
         }
 
         if (_compositor is null || _d2d is null || _sharedGlassBrush is null ||
-            _pinnedStore is null || _startFavoritesStore is null || _pinnedIcons is null)
+            _pinnedStore is null || _startFavoritesStore is null || _startCategoriesStore is null || _pinnedIcons is null)
             return;
 
         CloseActivePopup();
@@ -1091,7 +1093,7 @@ internal static class Program
         _startMenu = new GlassStartMenuWindow(
             WindowClassName, sourceBar.Monitor, anchorX, dockTopY,
             _compositor, _d2d, _sharedGlassBrush, _activeTheme, Settings,
-            _pinnedStore, _startFavoritesStore, _pinnedIcons,
+            _pinnedStore, _startFavoritesStore, _startCategoriesStore, _pinnedIcons,
             networkStatus: netStatus,
             audioStatus: audStatus,
             brightnessStatus: briStatus,
@@ -1117,7 +1119,224 @@ internal static class Program
                 ShowControlCenter(sourceBar, vx, vy, ControlCenterView.Sound);
             },
             onShowItemContextMenu: (app, setting, sx, sy) => ShowStartMenuItemContextMenu(sourceBar, app, setting, sx, sy),
+            onShowCategoryContextMenu: (catId, catName, sx, sy) => ShowStartCategoryContextMenu(sourceBar, catId, catName, sx, sy),
+            onShowProfileMenu: (sx, sy) => ShowStartProfileContextMenu(sourceBar, sx, sy),
             onClosed: () => _startMenu = null);
+    }
+
+    private static void ShowStartProfileContextMenu(GlassBarWindow sourceBar, int anchorX, int anchorY)
+    {
+        if (_compositor is null || _d2d is null || _sharedGlassBrush is null || _startMenu is null)
+            return;
+
+        if (_activePopup is not null)
+        {
+            var prev = _activePopup;
+            _activePopup = null;
+            prev.Dispose();
+        }
+
+        var items = new List<GlassMenuEntry>
+        {
+            new("Changer la photo de profil…", Icon: GlassMenuIcon.Image, OnClick: () =>
+            {
+                if (_startMenu is null) return;
+                _startMenu.SuppressAutoClose = true;
+                try
+                {
+                    string? picked = HostWin32.BrowseForImageOrGif(_startMenu.Hwnd);
+                    if (!string.IsNullOrWhiteSpace(picked) && File.Exists(picked))
+                    {
+                        Settings.StartMenuProfileImagePath = picked;
+                        Settings.Save();
+                    }
+                }
+                finally
+                {
+                    if (_startMenu is not null)
+                    {
+                        _startMenu.SuppressAutoClose = false;
+                        _startMenu.RefreshThemeLive();
+                        HostWin32.SetForegroundWindow(_startMenu.Hwnd);
+                    }
+                }
+            }),
+            new("Modifier le nom…", Icon: GlassMenuIcon.Style, OnClick: () =>
+            {
+                _startMenu?.BeginEditProfileName();
+            })
+        };
+
+        bool hasCustomPic = !string.IsNullOrWhiteSpace(Settings.StartMenuProfileImagePath);
+        bool hasCustomName = !string.IsNullOrWhiteSpace(Settings.StartMenuProfileName);
+        if (hasCustomPic || hasCustomName)
+            items.Add(new(string.Empty, IsSeparator: true));
+
+        if (hasCustomPic)
+        {
+            items.Add(new("Supprimer la photo de profil", Icon: GlassMenuIcon.Power, IsDanger: true, OnClick: () =>
+            {
+                Settings.StartMenuProfileImagePath = null;
+                Settings.Save();
+                if (_startMenu is not null)
+                {
+                    _startMenu.RefreshThemeLive();
+                    HostWin32.SetForegroundWindow(_startMenu.Hwnd);
+                }
+            }));
+        }
+
+        if (hasCustomName)
+        {
+            items.Add(new("Rétablir le nom Windows", Icon: GlassMenuIcon.Settings, OnClick: () =>
+            {
+                Settings.StartMenuProfileName = null;
+                Settings.Save();
+                if (_startMenu is not null)
+                {
+                    _startMenu.RefreshThemeLive();
+                    HostWin32.SetForegroundWindow(_startMenu.Hwnd);
+                }
+            }));
+        }
+
+        _startMenu.SuppressAutoClose = true;
+        GlassPopupWindow? menuPopup = null;
+        menuPopup = GlassPopupWindow.ShowMenu(
+            WindowClassName, sourceBar.Monitor, anchorX, anchorY,
+            _compositor, _d2d, _sharedGlassBrush, _activeTheme,
+            items,
+            onClosed: () =>
+            {
+                bool byAction = menuPopup?.ClosedByMenuAction == true;
+                _activePopup = null;
+                if (_startMenu is not null)
+                {
+                    _startMenu.SuppressAutoClose = false;
+                    if (!byAction)
+                        HostWin32.SetForegroundWindow(_startMenu.Hwnd);
+                }
+            },
+            headerTitle: "Profil");
+        _activePopup = menuPopup;
+    }
+
+    private static void ShowStartCategoryContextMenu(
+        GlassBarWindow sourceBar,
+        string categoryId,
+        string categoryName,
+        int anchorX,
+        int anchorY)
+    {
+        if (_compositor is null || _d2d is null || _sharedGlassBrush is null ||
+            _startCategoriesStore is null || _startMenu is null)
+            return;
+
+        if (_activePopup is not null)
+        {
+            var prev = _activePopup;
+            _activePopup = null;
+            prev.Dispose();
+        }
+
+        var cats = _startCategoriesStore.Categories;
+        int curIdx = -1;
+        for (int i = 0; i < cats.Count; i++)
+        {
+            if (string.Equals(cats[i].Id, categoryId, StringComparison.OrdinalIgnoreCase))
+            {
+                curIdx = i;
+                break;
+            }
+        }
+
+        var items = new List<GlassMenuEntry>
+        {
+            new("Ouvrir le dossier", Icon: GlassMenuIcon.Widgets, OnClick: () =>
+            {
+                _startMenu?.OpenCategoryById(categoryId);
+                if (_startMenu is not null) HostWin32.SetForegroundWindow(_startMenu.Hwnd);
+            }),
+            new("Renommer la catégorie…", Icon: GlassMenuIcon.Style, OnClick: () =>
+            {
+                _startMenu?.BeginRenameCategory(categoryId, categoryName);
+            })
+        };
+
+        if (curIdx > 0)
+        {
+            items.Add(new("Déplacer à gauche", Icon: GlassMenuIcon.Position, OnClick: () =>
+            {
+                _startCategoriesStore.MoveCategory(categoryId, -1);
+                if (_startMenu is not null)
+                {
+                    _startMenu.RefreshAfterContextAction();
+                    HostWin32.SetForegroundWindow(_startMenu.Hwnd);
+                }
+            }));
+        }
+        if (curIdx >= 0 && curIdx < cats.Count - 1)
+        {
+            items.Add(new("Déplacer à droite", Icon: GlassMenuIcon.Position, OnClick: () =>
+            {
+                _startCategoriesStore.MoveCategory(categoryId, +1);
+                if (_startMenu is not null)
+                {
+                    _startMenu.RefreshAfterContextAction();
+                    HostWin32.SetForegroundWindow(_startMenu.Hwnd);
+                }
+            }));
+        }
+
+        items.Add(new(string.Empty, IsSeparator: true));
+        items.Add(new("Nouvelle catégorie…", Icon: GlassMenuIcon.Pin, OnClick: () =>
+        {
+            _startMenu?.BeginCreateCategory();
+        }));
+
+        if (cats.Count > 1)
+        {
+            items.Add(new("Supprimer la catégorie", Icon: GlassMenuIcon.Power, IsDanger: true, OnClick: () =>
+            {
+                _startCategoriesStore.DeleteCategory(categoryId);
+                if (_startMenu is not null)
+                {
+                    _startMenu.RefreshAfterContextAction();
+                    HostWin32.SetForegroundWindow(_startMenu.Hwnd);
+                }
+            }));
+        }
+
+        items.Add(new(string.Empty, IsSeparator: true));
+        items.Add(new("Réinitialiser les catégories par défaut", Icon: GlassMenuIcon.Settings, OnClick: () =>
+        {
+            _startCategoriesStore.ResetDefaults();
+            if (_startMenu is not null)
+            {
+                _startMenu.RefreshAfterContextAction();
+                HostWin32.SetForegroundWindow(_startMenu.Hwnd);
+            }
+        }));
+
+        _startMenu.SuppressAutoClose = true;
+        GlassPopupWindow? menuPopup = null;
+        menuPopup = GlassPopupWindow.ShowMenu(
+            WindowClassName, sourceBar.Monitor, anchorX, anchorY,
+            _compositor, _d2d, _sharedGlassBrush, _activeTheme,
+            items,
+            onClosed: () =>
+            {
+                bool byAction = menuPopup?.ClosedByMenuAction == true;
+                _activePopup = null;
+                if (_startMenu is not null)
+                {
+                    _startMenu.SuppressAutoClose = false;
+                    if (!byAction)
+                        HostWin32.SetForegroundWindow(_startMenu.Hwnd);
+                }
+            },
+            headerTitle: categoryName);
+        _activePopup = menuPopup;
     }
 
     private static void ShowStartMenuItemContextMenu(
@@ -1211,6 +1430,25 @@ internal static class Program
                     HostWin32.SetForegroundWindow(_startMenu.Hwnd);
                 }
             }));
+
+            if (_startCategoriesStore is not null && _startCategoriesStore.Categories.Count > 0)
+            {
+                string currentCatId = _startCategoriesStore.ResolveCategoryIdForApp(app.Name, app.LaunchPath);
+                var catSubItems = _startCategoriesStore.Categories.Select(cat => new GlassMenuEntry(
+                    cat.Name,
+                    IsChecked: string.Equals(cat.Id, currentCatId, StringComparison.OrdinalIgnoreCase),
+                    OnClick: () =>
+                    {
+                        _startCategoriesStore.AssignAppToCategory(app.Name, cat.Id);
+                        if (_startMenu is not null)
+                        {
+                            _startMenu.RefreshAfterContextAction();
+                            HostWin32.SetForegroundWindow(_startMenu.Hwnd);
+                        }
+                    })).ToList();
+
+                items.Add(new("Déplacer vers la catégorie", Icon: GlassMenuIcon.Widgets, HasSubmenu: true, SubItems: catSubItems));
+            }
 
             items.Add(new(string.Empty, IsSeparator: true));
 
@@ -2095,15 +2333,21 @@ internal static class Program
         ShowNotification(GlassNotificationItem.FromCalendarEvent(ev), forceDisplay: false);
     }
 
-    private static void ShowNotification(GlassNotificationItem item, bool forceDisplay = false)
+    private static void ShowNotification(GlassNotificationItem item, bool forceDisplay = false, bool showBanner = true)
     {
-        // Always record in Notification Center history (latest on top, cap 25)
+        // Deduplicate / coalesce in Notification Center history by GroupKey (zero duplicate entries for same app/event!)
+        if (!string.IsNullOrWhiteSpace(item.GroupKey))
+            NotificationHistory.RemoveAll(n => string.Equals(n.GroupKey, item.GroupKey, StringComparison.OrdinalIgnoreCase));
+
         NotificationHistory.Insert(0, item);
         if (NotificationHistory.Count > 25)
             NotificationHistory.RemoveAt(NotificationHistory.Count - 1);
 
         SyncNotificationIndicators();
         _notificationCenter?.RefreshData();
+
+        if (!showBanner && !forceDisplay)
+            return;
 
         if (Settings.DoNotDisturb && !forceDisplay)
             return;
@@ -2114,6 +2358,22 @@ internal static class Program
         var primaryMon = WindowsByHwnd.Values.FirstOrDefault(b => b.Monitor.IsPrimary)?.Monitor
                          ?? WindowsByHwnd.Values.FirstOrDefault()?.Monitor;
         if (primaryMon is null) return;
+
+        // Quiet during true fullscreen games/videos (silently stored in Notification Center instead)
+        if (!forceDisplay && FullscreenDetector.IsMonitorCoveredByTrueFullscreen(primaryMon))
+            return;
+
+        // If a banner for the exact same app/event GroupKey is already visible, update it in place!
+        if (!string.IsNullOrWhiteSpace(item.GroupKey))
+        {
+            var existingToast = ActiveToasts.FirstOrDefault(t =>
+                string.Equals(t.Item.GroupKey, item.GroupKey, StringComparison.OrdinalIgnoreCase));
+            if (existingToast is not null)
+            {
+                existingToast.UpdateItem(item);
+                return;
+            }
+        }
 
         // Keep at most 3 simultaneous banners stacked gracefully at top-right (macOS style)
         while (ActiveToasts.Count >= 3)
@@ -2127,7 +2387,7 @@ internal static class Program
         for (int i = 0; i < ActiveToasts.Count; i++)
             ActiveToasts[i].UpdateStackIndex(i + 1);
 
-        bool playSound = forceDisplay || !Settings.DoNotDisturb;
+        bool playSound = item.PlayGlassBarSound && (forceDisplay || !Settings.DoNotDisturb);
         var toast = new GlassNotificationToast(
             WindowClassName, primaryMon,
             stackIndex: 0,
@@ -2141,15 +2401,32 @@ internal static class Program
                 ActiveToasts.Remove(closedToast);
                 for (int i = 0; i < ActiveToasts.Count; i++)
                     ActiveToasts[i].UpdateStackIndex(i);
+            },
+            onActivated: activatedItem =>
+            {
+                DismissNotificationByIdOrGroup(activatedItem.Id, activatedItem.GroupKey);
             });
 
         ActiveToasts.Insert(0, toast);
+    }
+
+    private static void DismissNotificationByIdOrGroup(string id, string? groupKey)
+    {
+        int removed = NotificationHistory.RemoveAll(n =>
+            n.Id == id ||
+            (!string.IsNullOrWhiteSpace(groupKey) && string.Equals(n.GroupKey, groupKey, StringComparison.OrdinalIgnoreCase)));
+        if (removed > 0)
+        {
+            SyncNotificationIndicators();
+            _notificationCenter?.RefreshData();
+        }
     }
 
     private static void CheckAppUnreadNotifications(IReadOnlyList<DockAppItem> items)
     {
         var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         DateTime now = DateTime.Now;
+        bool historyChanged = false;
 
         foreach (var app in items)
         {
@@ -2157,39 +2434,88 @@ internal static class Program
             string key = !string.IsNullOrWhiteSpace(app.ExecutablePath) ? app.ExecutablePath : app.Name;
             if (!seenKeys.Add(key)) continue;
 
+            string groupKey = $"app:{key}";
             int currentUnread = app.UnreadCount > 0 ? app.UnreadCount : (app.HasUnreadBadge ? 1 : 0);
             int previousUnread = LastAppUnreadCounts.TryGetValue(key, out int prev) ? prev : 0;
             LastAppUnreadCounts[key] = currentUnread;
 
-            if (!_hasBaselineAppUnread || !Settings.EnableAppUnreadBanners)
+            // Auto-clear app notification as soon as the user reads messages or focuses the app!
+            if (currentUnread == 0 || app.IsActive)
+            {
+                if (NotificationHistory.RemoveAll(n => string.Equals(n.GroupKey, groupKey, StringComparison.OrdinalIgnoreCase)) > 0)
+                    historyChanged = true;
+
+                var openToast = ActiveToasts.FirstOrDefault(t => string.Equals(t.Item.GroupKey, groupKey, StringComparison.OrdinalIgnoreCase));
+                openToast?.BeginSmoothClose();
+                continue;
+            }
+
+            if (!_hasBaselineAppUnread)
                 continue;
 
             if (currentUnread > previousUnread && !app.IsActive)
             {
-                if (LastAppBannerTimes.TryGetValue(key, out DateTime lastAt) && (now - lastAt).TotalSeconds < 12.0)
-                    continue;
-                LastAppBannerTimes[key] = now;
+                bool isSlack = app.Name.Contains("Slack", StringComparison.OrdinalIgnoreCase) ||
+                               (!string.IsNullOrWhiteSpace(app.ExecutablePath) &&
+                                Path.GetFileNameWithoutExtension(app.ExecutablePath).Equals("slack", StringComparison.OrdinalIgnoreCase));
 
-                int delta = currentUnread - previousUnread;
-                string body = currentUnread == 1
-                    ? "1 nouveau message non lu"
-                    : (delta > 1 ? $"{delta} nouveaux messages ({currentUnread} non lus)" : $"{currentUnread} messages non lus");
+                string subtitle = isSlack
+                    ? "@Mention ou message privé"
+                    : (currentUnread == 1 ? "Nouveau message" : "Nouveaux messages");
+                string body = isSlack
+                    ? (currentUnread == 1 ? "1 mention ou MP non lu" : $"{currentUnread} mentions ou MPs non lus")
+                    : (currentUnread == 1 ? "1 message non lu" : $"{currentUnread} messages non lus");
+
+                // Never double up sound for Discord/Steam/Teams/WhatsApp/Slack (or when MuteGlassBarSoundForApps is enabled)
+                bool appHasSignatureSound = GlassNotificationItem.AppHasOwnSignatureSound(app.Name, app.ExecutablePath);
+                bool playGlassSound = !Settings.MuteGlassBarSoundForApps && !appHasSignatureSound;
+
+                // Never duplicate native Windows banners for Discord, Slack, or other desktop apps:
+                // show a GlassBar floating banner ONLY when the user explicitly opts in via EnableAppUnreadBanners.
+                bool allowBanner = Settings.EnableAppUnreadBanners;
+                if (allowBanner && LastAppBannerTimes.TryGetValue(key, out DateTime lastAt) && (now - lastAt).TotalSeconds < 6.0)
+                {
+                    // Still coalesce/update an already-visible toast without spamming new popups
+                    allowBanner = ActiveToasts.Any(t => string.Equals(t.Item.GroupKey, groupKey, StringComparison.OrdinalIgnoreCase));
+                }
+                if (allowBanner)
+                    LastAppBannerTimes[key] = now;
 
                 ShowNotification(new GlassNotificationItem
                 {
+                    GroupKey = groupKey,
                     Kind = GlassNotificationKind.AppUnread,
                     AppName = app.Name,
                     Title = app.Name,
-                    Subtitle = "Nouveau message",
+                    Subtitle = subtitle,
                     Body = body,
                     AccentColorHex = Settings.AccentColorHex,
                     TimestampLocal = now,
                     AppIconHandle = app.IconHandle,
                     ExecutablePath = app.ExecutablePath,
                     TargetHwnd = app.RunningHwnd,
+                    UnreadCount = currentUnread,
+                    PlayGlassBarSound = playGlassSound,
                     ActionLabel = "Ouvrir"
-                });
+                }, forceDisplay: false, showBanner: allowBanner);
             }
+        }
+
+        // Remove stale entries for apps that were closed
+        foreach (string staleKey in LastAppUnreadCounts.Keys.Where(k => !seenKeys.Contains(k)).ToList())
+        {
+            LastAppUnreadCounts.Remove(staleKey);
+            string groupKey = $"app:{staleKey}";
+            if (NotificationHistory.RemoveAll(n => string.Equals(n.GroupKey, groupKey, StringComparison.OrdinalIgnoreCase)) > 0)
+                historyChanged = true;
+            var openToast = ActiveToasts.FirstOrDefault(t => string.Equals(t.Item.GroupKey, groupKey, StringComparison.OrdinalIgnoreCase));
+            openToast?.BeginSmoothClose();
+        }
+
+        if (historyChanged)
+        {
+            SyncNotificationIndicators();
+            _notificationCenter?.RefreshData();
         }
 
         _hasBaselineAppUnread = true;

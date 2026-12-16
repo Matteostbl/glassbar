@@ -24,7 +24,7 @@ namespace GlassBar.Host;
 /// </summary>
 internal sealed class GlassNotificationCenterWindow : IDisposable
 {
-    private const float PadDip = 22f;
+    private const float PadDip = 38f;
     private const float CardW = 382f;
     private const float MinCardH = 310f;
     private const float MaxCardH = 620f;
@@ -144,7 +144,7 @@ internal sealed class GlassNotificationCenterWindow : IDisposable
         };
         _card.ApplyTheme(theme);
         _rootVisual.Children.InsertAtTop(_card.RootVisual);
-        _card.SetBounds(PadDip, PadDip, CardW, _cardH, 24f, _dpiScale, animatePosition: false);
+        _card.SetBounds(PadDip, PadDip, CardW, _cardH, 12f, _dpiScale, animatePosition: false);
 
         Redraw();
         _card.PlaySlideFromRightEntranceAnimation(46f);
@@ -196,7 +196,7 @@ internal sealed class GlassNotificationCenterWindow : IDisposable
             var (winX, winY, winW, winH) = ComputeWindowRectPx(_cardH);
             HostWin32.SetWindowPos(Hwnd, HostWin32.HWND_TOPMOST, winX, winY, winW, winH, HostWin32.SWP_SHOWWINDOW);
             _rootVisual.Size = new Vector2(winW, winH);
-            _card.SetBounds(PadDip, PadDip, CardW, _cardH, 24f, _dpiScale, animatePosition: false);
+            _card.SetBounds(PadDip, PadDip, CardW, _cardH, 12f, _dpiScale, animatePosition: false);
         }
     }
 
@@ -221,6 +221,8 @@ internal sealed class GlassNotificationCenterWindow : IDisposable
         var f = d2d.CreateTextFormat(font, w, FontStyle.Normal, FontStretch.Normal, size);
         f.ParagraphAlignment = ParagraphAlignment.Center;
         f.WordWrapping = WordWrapping.NoWrap;
+        using var ellipsis = d2d.DWriteFactory.CreateEllipsisTrimmingSign(f);
+        f.SetTrimming(new Trimming { Granularity = TrimmingGranularity.Character }, ellipsis);
         return f;
     }
 
@@ -335,10 +337,8 @@ internal sealed class GlassNotificationCenterWindow : IDisposable
                 using (var cBg = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.06f) : new Color4(0f, 0f, 0f, 0.05f)))
                     dc.FillEllipse(new Ellipse(new Vector2(cx, cy), 22f, 22f), cBg);
 
-                // Crisp bell icon inside empty badge
-                dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(cx - 5.5f, cy - 6.8f, 11f, 9.5f), 5.2f, 5.2f), sBrush, 1.5f);
-                dc.DrawLine(new Vector2(cx - 7.2f, cy + 3.4f), new Vector2(cx + 7.2f, cy + 3.4f), sBrush, 1.5f);
-                dc.FillEllipse(new Ellipse(new Vector2(cx, cy + 6.2f), 1.6f, 1.6f), sBrush);
+                // Crisp flared notification bell inside empty badge
+                _d2d.DrawBellIcon(dc, cx, cy, 18f, sBrush, strokeWidth: 1.55f);
 
                 _itemTitleFont.TextAlignment = TextAlignment.Center;
                 dc.DrawText("Aucune notification", _itemTitleFont,
@@ -382,19 +382,33 @@ internal sealed class GlassNotificationCenterWindow : IDisposable
             float footerY = h - FooterH;
             dc.DrawLine(new Vector2(pad, footerY), new Vector2(w - pad, footerY), divBrush, 0.8f);
 
-            var testRect = new RectangleF(pad, footerY + 10f, 118f, 28f);
+            var testRect = new RectangleF(pad, footerY + 10f, 84f, 28f);
             bool testHov = _hoveredId == "nc_test";
             _hits.Add(("nc_test", testRect, () => _onTestNotification()));
             using (var tBg = dc.CreateSolidColorBrush(dark
-                ? new Color4(1f, 1f, 1f, testHov ? 0.16f : 0.09f)
-                : new Color4(0f, 0f, 0f, testHov ? 0.11f : 0.06f)))
-                dc.FillRoundedRectangle(new RoundedRectangle(testRect, 14f, 14f), tBg);
+                ? new Color4(1f, 1f, 1f, testHov ? 0.14f : 0.08f)
+                : new Color4(0f, 0f, 0f, testHov ? 0.10f : 0.055f)))
+                dc.FillRoundedRectangle(new RoundedRectangle(testRect, 6f, 6f), tBg);
 
             _pillFont.TextAlignment = TextAlignment.Center;
-            dc.DrawText("Tester la notif", _pillFont,
+            dc.DrawText("Tester", _pillFont,
                 new Vortice.Mathematics.Rect(testRect.X, testRect.Y, testRect.Width, testRect.Height), pBrush);
 
-            var winRect = new RectangleF(w - pad - 166f, footerY + 10f, 166f, 28f);
+            var setRect = new RectangleF(testRect.Right + 8f, footerY + 10f, 108f, 28f);
+            bool setHov = _hoveredId == "nc_set";
+            _hits.Add(("nc_set", setRect, () =>
+            {
+                Close();
+                ShellActions.OpenSettingsUri("ms-settings:notifications");
+            }));
+            using (var stBg = dc.CreateSolidColorBrush(dark
+                ? new Color4(1f, 1f, 1f, setHov ? 0.14f : 0.08f)
+                : new Color4(0f, 0f, 0f, setHov ? 0.10f : 0.055f)))
+                dc.FillRoundedRectangle(new RoundedRectangle(setRect, 6f, 6f), stBg);
+            dc.DrawText("Paramètres", _pillFont,
+                new Vortice.Mathematics.Rect(setRect.X, setRect.Y, setRect.Width, setRect.Height), setHov ? pBrush : sBrush);
+
+            var winRect = new RectangleF(w - pad - 134f, footerY + 10f, 134f, 28f);
             bool winHov = _hoveredId == "nc_win";
             _hits.Add(("nc_win", winRect, () =>
             {
@@ -402,7 +416,7 @@ internal sealed class GlassNotificationCenterWindow : IDisposable
                 ShellActions.OpenNotificationCenter();
             }));
             _pillFont.TextAlignment = TextAlignment.Trailing;
-            dc.DrawText("Centre Windows ›", _pillFont,
+            dc.DrawText("Windows ›", _pillFont,
                 new Vortice.Mathematics.Rect(winRect.X, winRect.Y, winRect.Width, winRect.Height),
                 winHov ? pBrush : sBrush);
         });
@@ -466,7 +480,7 @@ internal sealed class GlassNotificationCenterWindow : IDisposable
         using (var bg = dc.CreateSolidColorBrush(fill))
         using (var bd = dc.CreateSolidColorBrush(rim))
         {
-            var rr = new RoundedRectangle(r, 16f, 16f);
+            var rr = new RoundedRectangle(r, 9f, 9f);
             dc.FillRoundedRectangle(rr, bg);
             dc.DrawRoundedRectangle(rr, bd, 0.8f);
         }
@@ -482,8 +496,8 @@ internal sealed class GlassNotificationCenterWindow : IDisposable
         using var sBrush = dc.CreateSolidColorBrush(secondary);
 
         _itemTitleFont.TextAlignment = TextAlignment.Leading;
-        dc.DrawText(Truncate(item.Title, 24), _itemTitleFont,
-            new Vortice.Mathematics.Rect(tx, r.Y + 11f, tw - 66f, 18f), pBrush);
+        dc.DrawText(item.Title, _itemTitleFont,
+            new Vortice.Mathematics.Rect(tx, r.Y + 11f, tw - 66f, 18f), pBrush, DrawTextOptions.Clip);
 
         if (isCardHov)
         {
@@ -504,14 +518,14 @@ internal sealed class GlassNotificationCenterWindow : IDisposable
 
         string line2 = !string.IsNullOrWhiteSpace(item.Subtitle) ? item.Subtitle : item.AppName;
         _itemSubFont.TextAlignment = TextAlignment.Leading;
-        dc.DrawText(Truncate(line2, 34), _itemSubFont,
-            new Vortice.Mathematics.Rect(tx, r.Y + 31f, tw, 16f), pBrush);
+        dc.DrawText(line2, _itemSubFont,
+            new Vortice.Mathematics.Rect(tx, r.Y + 31f, tw, 16f), pBrush, DrawTextOptions.Clip);
 
         if (!string.IsNullOrWhiteSpace(item.Body))
         {
             _itemBodyFont.TextAlignment = TextAlignment.Leading;
-            dc.DrawText(Truncate(item.Body, 38), _itemBodyFont,
-                new Vortice.Mathematics.Rect(tx, r.Y + 48f, tw, 16f), sBrush);
+            dc.DrawText(item.Body, _itemBodyFont,
+                new Vortice.Mathematics.Rect(tx, r.Y + 48f, tw, 16f), sBrush, DrawTextOptions.Clip);
         }
     }
 
@@ -606,15 +620,34 @@ internal sealed class GlassNotificationCenterWindow : IDisposable
             using var bmp = _d2d.CreateBitmapFromHIcon(dc, item.AppIconHandle);
             if (bmp is not null)
             {
+                var analysis = _d2d.AnalyzeHIcon(item.AppIconHandle);
                 bool isDiscord = item.AppName.Contains("Discord", StringComparison.OrdinalIgnoreCase);
+                bool isSteam = item.AppName.Contains("Steam", StringComparison.OrdinalIgnoreCase);
+                bool isSpotify = item.AppName.Contains("Spotify", StringComparison.OrdinalIgnoreCase);
                 Color4 tileBg = isDiscord
                     ? new Color4(88f / 255f, 101f / 255f, 242f / 255f, 1f)
-                    : (dark ? new Color4(1f, 1f, 1f, 0.11f) : new Color4(1f, 1f, 1f, 0.85f));
+                    : (isSteam ? new Color4(0.11f, 0.23f, 0.39f, 1f)
+                    : (isSpotify ? new Color4(0.09f, 0.10f, 0.12f, 1f)
+                    : (analysis.IsAlreadySquareTile && analysis.HasBorderColor ? analysis.BorderColor
+                    : (analysis.AverageLuminance >= 0.84f ? new Color4(0.14f, 0.15f, 0.18f, 1f)
+                    : new Color4(0.98f, 0.98f, 0.99f, 1f)))));
                 using (var bg = dc.CreateSolidColorBrush(tileBg))
                     dc.FillRoundedRectangle(new RoundedRectangle(r, rad, rad), bg);
-                float inset = 5f;
+                float inset = (analysis.IsAlreadySquareTile && !isDiscord) ? 2f : 4.5f;
                 dc.DrawBitmap(bmp, new Vortice.RawRectF(r.X + inset, r.Y + inset, r.Right - inset, r.Bottom - inset),
                     1f, InterpolationMode.HighQualityCubic, null, null);
+                if (item.UnreadCount > 0)
+                {
+                    string badgeTxt = item.UnreadCount > 99 ? "99+" : item.UnreadCount.ToString(CultureInfo.InvariantCulture);
+                    float bw = badgeTxt.Length > 1 ? 18f : 14f;
+                    const float bh = 14f;
+                    var br = new RectangleF(r.Right - bw * 0.6f, r.Y - bh * 0.3f, bw, bh);
+                    using var rb = dc.CreateSolidColorBrush(new Color4(1f, 0.27f, 0.23f, 1f));
+                    using var wb = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.99f));
+                    dc.FillRoundedRectangle(new RoundedRectangle(br, bh * 0.5f, bh * 0.5f), rb);
+                    _badgeMonthFont.TextAlignment = TextAlignment.Center;
+                    dc.DrawText(badgeTxt, _badgeMonthFont, new Vortice.Mathematics.Rect(br.X, br.Y, br.Width, br.Height), wb);
+                }
                 return;
             }
         }
@@ -624,9 +657,7 @@ internal sealed class GlassNotificationCenterWindow : IDisposable
         using var fg = dc.CreateSolidColorBrush(onAccent);
         float cx = r.X + r.Width * 0.5f;
         float cy = r.Y + r.Height * 0.5f;
-        dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(cx - 4.8f, cy - 6.0f, 9.6f, 8.4f), 4.6f, 4.6f), fg, 1.6f);
-        dc.DrawLine(new Vector2(cx - 6.5f, cy + 3.0f), new Vector2(cx + 6.5f, cy + 3.0f), fg, 1.6f);
-        dc.FillEllipse(new Ellipse(new Vector2(cx, cy + 5.5f), 1.6f, 1.6f), fg);
+        _d2d.DrawBellIcon(dc, cx, cy, 16f, fg, strokeWidth: 1.5f, fillBrush: fg);
     }
 
     private void ActivateItem(GlassNotificationItem item)
@@ -634,6 +665,7 @@ internal sealed class GlassNotificationCenterWindow : IDisposable
         var onActivate = item.OnActivate;
         nint targetHwnd = item.TargetHwnd;
         string? url = item.ActionUrl;
+        _onDismissOne(item.Id);
         Close();
 
         if (onActivate is not null)

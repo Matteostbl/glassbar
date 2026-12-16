@@ -98,10 +98,16 @@ public static class StartMenuAppsScanner
             catch { }
         }
 
-        // Keep only the most useful everyday built-in Windows apps in the Apps list
-        TryAddBuiltin(byName, "Explorateur de fichiers", Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"));
-        TryAddBuiltin(byName, "Bloc-notes", Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "notepad.exe"));
-        TryAddBuiltin(byName, "Calculatrice", Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "calc.exe"));
+        // Keep the most useful everyday built-in Windows apps & system settings tools in the Apps list
+        string winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        string sysDir = Environment.GetFolderPath(Environment.SpecialFolder.System);
+        TryAddBuiltin(byName, "Explorateur de fichiers", Path.Combine(winDir, "explorer.exe"));
+        TryAddBuiltin(byName, "Bloc-notes", Path.Combine(sysDir, "notepad.exe"));
+        TryAddBuiltin(byName, "Calculatrice", Path.Combine(sysDir, "calc.exe"));
+        TryAddBuiltin(byName, "Panneau de configuration", Path.Combine(sysDir, "control.exe"));
+        TryAddBuiltin(byName, "Gestionnaire des tâches", Path.Combine(sysDir, "Taskmgr.exe"));
+        if (!byName.ContainsKey("Paramètres"))
+            byName["Paramètres"] = new StartMenuAppItem("Paramètres", "ms-settings:");
 
         var list = byName.Values
             .OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase)

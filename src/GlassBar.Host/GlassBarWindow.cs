@@ -422,10 +422,12 @@ internal sealed class GlassBarWindow : IDisposable
         var b11 = f.CreateTextFormat(font, FontWeight.SemiBold, FontStyle.Normal, FontStretch.Normal, 12.6f);
         b11.WordWrapping = WordWrapping.NoWrap;
         b11.ParagraphAlignment = ParagraphAlignment.Center;
+        ApplyEllipsisTrimming(b11);
 
-        var b13 = f.CreateTextFormat(font, FontWeight.SemiBold, FontStyle.Normal, FontStretch.Normal, 14.4f);
+        var b13 = f.CreateTextFormat(font, FontWeight.SemiBold, FontStyle.Normal, FontStretch.Normal, 14.0f);
         b13.WordWrapping = WordWrapping.NoWrap;
         b13.ParagraphAlignment = ParagraphAlignment.Center;
+        ApplyEllipsisTrimming(b13);
 
         var b15 = f.CreateTextFormat(font, FontWeight.Bold, FontStyle.Normal, FontStretch.Normal, 16.5f);
         b15.WordWrapping = WordWrapping.NoWrap;
@@ -435,15 +437,22 @@ internal sealed class GlassBarWindow : IDisposable
         b16.WordWrapping = WordWrapping.NoWrap;
         b16.ParagraphAlignment = ParagraphAlignment.Center;
 
-        var r10 = f.CreateTextFormat(font, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 11.6f);
+        var r10 = f.CreateTextFormat(font, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 11.4f);
         r10.WordWrapping = WordWrapping.NoWrap;
         r10.ParagraphAlignment = ParagraphAlignment.Center;
+        ApplyEllipsisTrimming(r10);
 
         var m9 = f.CreateTextFormat(font, FontWeight.Bold, FontStyle.Normal, FontStretch.Normal, 10.0f);
         m9.WordWrapping = WordWrapping.NoWrap;
         m9.ParagraphAlignment = ParagraphAlignment.Center;
 
         return (b11, b13, b15, b16, r10, m9);
+    }
+
+    private void ApplyEllipsisTrimming(IDWriteTextFormat fmt)
+    {
+        using var ellipsis = _d2d.DWriteFactory.CreateEllipsisTrimmingSign(fmt);
+        fmt.SetTrimming(new Trimming { Granularity = TrimmingGranularity.Character }, ellipsis);
     }
 
     private (int x, int y, int w, int h) ComputeWindowRectPx()
@@ -2003,15 +2012,13 @@ internal sealed class GlassBarWindow : IDisposable
                 ? new RectangleF(virtualNextX, controlsCy - skipBtnSize * 0.5f, skipBtnSize, skipBtnSize)
                 : _musicNextRect;
 
-            // 3. Left Crisp White Title & Muted White Artist
+            // 3. Left Crisp White Title & Muted White Artist (pixel-exact DirectWrite ellipsis + strict clip)
             float textX = r.X + 12f;
             float textW = MathF.Max(46f, prevRect.X - textX - 6f);
-            int maxTitleChars = Math.Max(12, (int)(textW / 6.3f));
-            int maxArtistChars = Math.Max(14, (int)(textW / 5.4f));
 
-            string title = shown.HasSession ? Truncate(shown.Title, maxTitleChars) : "Musique";
+            string title = shown.HasSession ? shown.Title : "Musique";
             string artist = shown.HasSession
-                ? (string.IsNullOrWhiteSpace(shown.Artist) ? "Lecture en cours" : Truncate(shown.Artist, maxArtistChars))
+                ? (string.IsNullOrWhiteSpace(shown.Artist) ? "Lecture en cours" : shown.Artist)
                 : "Aucune lecture";
 
             using var whiteBrush = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.98f));
@@ -2023,11 +2030,11 @@ internal sealed class GlassBarWindow : IDisposable
             float artistY = stackTop + 18.0f;
 
             _bold13.TextAlignment = TextAlignment.Leading;
-            dc.DrawText(title, _bold13, new Vortice.Mathematics.Rect(textX, titleY + 0.8f, textW, 18.5f), shadowTxtBrush);
-            dc.DrawText(title, _bold13, new Vortice.Mathematics.Rect(textX, titleY, textW, 18.5f), whiteBrush);
+            dc.DrawText(title, _bold13, new Vortice.Mathematics.Rect(textX, titleY + 0.8f, textW, 18.5f), shadowTxtBrush, DrawTextOptions.Clip);
+            dc.DrawText(title, _bold13, new Vortice.Mathematics.Rect(textX, titleY, textW, 18.5f), whiteBrush, DrawTextOptions.Clip);
 
             _regular10.TextAlignment = TextAlignment.Leading;
-            dc.DrawText(artist, _regular10, new Vortice.Mathematics.Rect(textX, artistY, textW, 15.5f), subWhiteBrush);
+            dc.DrawText(artist, _regular10, new Vortice.Mathematics.Rect(textX, artistY, textW, 15.5f), subWhiteBrush, DrawTextOptions.Clip);
 
             // 4. Previous Track Button (⏮ solid crisp white)
             bool prevHov = !isFading && _hoveredZoneId == "music_prev";
@@ -2178,10 +2185,9 @@ internal sealed class GlassBarWindow : IDisposable
         _bold15.TextAlignment = TextAlignment.Center;
         dc.DrawText(dayNum, _bold15, new Vortice.Mathematics.Rect(leftTile.X, tileMidY - 3.0f, leftTile.Width, 20.5f), pBrush);
 
-        // Right clean 2-line stack: Title on top, Time · Coral countdown below
+        // Right clean 2-line stack: Title on top, Time · Coral countdown below (pixel-exact DirectWrite ellipsis + strict clip)
         float textX = leftTile.Right + 9f;
-        float textW = r.Right - textX - 10f;
-        int maxTitleChars = Math.Max(15, (int)(textW / 5.7f));
+        float textW = MathF.Max(40f, r.Right - textX - 11f);
 
         string title;
         string leftMeta;
@@ -2190,7 +2196,7 @@ internal sealed class GlassBarWindow : IDisposable
 
         if (ev is not null)
         {
-            title = Truncate(ev.Title, maxTitleChars);
+            title = ev.Title;
             if (ev.IsAllDay)
             {
                 leftMeta = ev.StartLocal.Date == now.Date
@@ -2249,32 +2255,39 @@ internal sealed class GlassBarWindow : IDisposable
         float line1Y = stackTop;
         float line2Y = stackTop + 18.5f;
 
-        _bold13.TextAlignment = TextAlignment.Leading;
-        dc.DrawText(title, _bold13, new Vortice.Mathematics.Rect(textX, line1Y, textW, 18.5f), pBrush);
-
-        _regular10.TextAlignment = TextAlignment.Leading;
-        if (!string.IsNullOrEmpty(accentMeta))
+        dc.PushAxisAlignedClip(new Vortice.RawRectF(textX, r.Y + 2f, textX + textW, r.Bottom - 2f), AntialiasMode.PerPrimitive);
+        try
         {
-            string prefix = $"{leftMeta} · ";
-            using var prefixLayout = _d2d.DWriteFactory.CreateTextLayout(prefix, _regular10, textW, 16f);
-            float prefixW = prefixLayout.Metrics.WidthIncludingTrailingWhitespace;
-            dc.DrawTextLayout(new Vector2(textX, line2Y), prefixLayout, sBrush);
+            _bold13.TextAlignment = TextAlignment.Leading;
+            dc.DrawText(title, _bold13, new Vortice.Mathematics.Rect(textX, line1Y, textW, 18.5f), pBrush, DrawTextOptions.Clip);
 
-            float remW = textW - prefixW;
-            if (remW > 18f)
+            _regular10.TextAlignment = TextAlignment.Leading;
+            if (!string.IsNullOrEmpty(accentMeta))
             {
-                int maxAccentChars = Math.Max(6, (int)(remW / 5.4f));
-                dc.DrawText(
-                    Truncate(accentMeta, maxAccentChars),
-                    _regular10,
-                    new Vortice.Mathematics.Rect(textX + prefixW, line2Y, remW, 16f),
-                    highlightAccent ? redBrush : sBrush);
+                string prefix = $"{leftMeta} · ";
+                using var prefixLayout = _d2d.DWriteFactory.CreateTextLayout(prefix, _regular10, textW, 16f);
+                float prefixW = prefixLayout.Metrics.WidthIncludingTrailingWhitespace;
+                dc.DrawTextLayout(new Vector2(textX, line2Y), prefixLayout, sBrush, DrawTextOptions.Clip);
+
+                float remW = textW - prefixW;
+                if (remW > 18f)
+                {
+                    dc.DrawText(
+                        accentMeta,
+                        _regular10,
+                        new Vortice.Mathematics.Rect(textX + prefixW, line2Y, remW, 16f),
+                        highlightAccent ? redBrush : sBrush,
+                        DrawTextOptions.Clip);
+                }
+            }
+            else
+            {
+                dc.DrawText(leftMeta, _regular10, new Vortice.Mathematics.Rect(textX, line2Y, textW, 16f), sBrush, DrawTextOptions.Clip);
             }
         }
-        else
+        finally
         {
-            int maxSubChars = Math.Max(16, (int)(textW / 5.6f));
-            dc.DrawText(Truncate(leftMeta, maxSubChars), _regular10, new Vortice.Mathematics.Rect(textX, line2Y, textW, 16f), sBrush);
+            dc.PopAxisAlignedClip();
         }
     }
 
@@ -2565,10 +2578,11 @@ internal sealed class GlassBarWindow : IDisposable
         }
         else
         {
-            // Minimalist crisp notification bell outline inside true circle!
-            dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(-4.5f, -5.4f, 9.0f, 7.8f), 4.3f, 4.3f), b, 1.45f);
-            dc.DrawLine(new Vector2(-6.2f, 2.8f), new Vector2(6.2f, 2.8f), b, 1.5f);
-            dc.FillEllipse(new Ellipse(new Vector2(0f, 5.2f), 1.55f, 1.55f), b);
+            // Authentic Apple SF Symbols flared notification bell with subtle hover glow fill
+            using var hoverFill = hov > 0.02f
+                ? dc.CreateSolidColorBrush(new Color4(iconCol.R, iconCol.G, iconCol.B, 0.22f * hov))
+                : null;
+            _d2d.DrawBellIcon(dc, 0f, 0f, 15.2f, b, strokeWidth: 1.5f, fillBrush: hoverFill);
         }
         dc.Transform = prev;
 

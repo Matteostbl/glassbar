@@ -3,9 +3,9 @@ using System.Runtime.InteropServices;
 namespace GlassBar.Host;
 
 /// <summary>
-/// Studio-grade procedural macOS notification sound synthesizer (48 kHz, 16-bit stereo PCM).
-/// Replaces the harsh legacy Windows MessageBeep with silky, crystalline macOS-inspired chimes
-/// played asynchronously via winmm.dll with zero external audio assets required.
+/// Warm, studio-crafted macOS notification sound synthesizer (48 kHz, 16-bit stereo PCM).
+/// Uses mellow mid-register voicings, felt-hammer envelopes, dynamic low-pass filtering,
+/// and a silky stereo room reverb so every chime feels organic, soft, and pleasant.
 /// </summary>
 internal static class MacNotificationSound
 {
@@ -13,10 +13,10 @@ internal static class MacNotificationSound
 
     public static readonly SoundPreset[] Presets =
     [
-        new("glass", "Verre"),
-        new("note", "Note"),
-        new("droplet", "Goutte"),
-        new("chime", "Carillon"),
+        new("rebound", "Rebond"),
+        new("bamboo", "Bambou"),
+        new("aurora", "Aurore"),
+        new("pearl", "Perle"),
         new("none", "Muet")
     ];
 
@@ -30,15 +30,20 @@ internal static class MacNotificationSound
     private static GCHandle _activeHandle;
     private static bool _hasActiveHandle;
 
+    public static string NormalizeSoundId(string? raw) => raw?.ToLowerInvariant() switch
+    {
+        "rebound" or "glass" => "rebound",
+        "bamboo" or "note" => "bamboo",
+        "aurora" or "chime" => "aurora",
+        "pearl" or "droplet" => "pearl",
+        "none" => "none",
+        _ => "rebound"
+    };
+
     public static void Play(string soundId, float volume = 0.72f, bool ignoreMuteSetting = false)
     {
-        if (string.IsNullOrWhiteSpace(soundId))
-            soundId = "glass";
-
-        if (!ignoreMuteSetting && soundId.Equals("none", StringComparison.OrdinalIgnoreCase))
-            return;
-
-        if (soundId.Equals("none", StringComparison.OrdinalIgnoreCase))
+        string id = NormalizeSoundId(soundId);
+        if (id == "none")
             return;
 
         float clampedVol = Math.Clamp(volume, 0f, 1f);
@@ -47,10 +52,9 @@ internal static class MacNotificationSound
 
         try
         {
-            byte[] wav = GetOrBuildWav(soundId, clampedVol);
+            byte[] wav = GetOrBuildWav(id, clampedVol);
             lock (SyncLock)
             {
-                // Stop any in-flight sound before unpinning its memory buffer
                 PlaySoundW(0, 0, 0);
                 if (_hasActiveHandle)
                 {
@@ -65,7 +69,7 @@ internal static class MacNotificationSound
         }
         catch
         {
-            // Never crash UI on audio device failure
+            // Never interrupt UI on audio subsystem failure
         }
     }
 
@@ -88,8 +92,8 @@ internal static class MacNotificationSound
 
     private static byte[] GetOrBuildWav(string soundId, float volume)
     {
-        int volBucket = (int)MathF.Round(volume * 20f); // 5% buckets
-        string key = $"{soundId.ToLowerInvariant()}_{volBucket}";
+        int volBucket = (int)MathF.Round(volume * 20f);
+        string key = $"{soundId}_{volBucket}";
 
         lock (SyncLock)
         {
@@ -98,12 +102,12 @@ internal static class MacNotificationSound
         }
 
         float effVol = volBucket / 20f;
-        byte[] wav = soundId.ToLowerInvariant() switch
+        byte[] wav = soundId switch
         {
-            "note" => SynthesizeNote(effVol),
-            "droplet" => SynthesizeDroplet(effVol),
-            "chime" => SynthesizeChime(effVol),
-            _ => SynthesizeGlass(effVol)
+            "bamboo" => SynthesizeBamboo(effVol),
+            "aurora" => SynthesizeAurora(effVol),
+            "pearl" => SynthesizePearl(effVol),
+            _ => SynthesizeRebound(effVol)
         };
 
         lock (SyncLock)
@@ -114,131 +118,145 @@ internal static class MacNotificationSound
     }
 
     /// <summary>
-    /// "Verre" — Inspired by macOS Glass: crisp crystalline bell resonance with subtle stereo shimmer.
+    /// "Rebond" — Inspired by Apple's macOS Sequoia / iOS 17 Rebound:
+    /// two velvety felt-Rhodes tones in a warm mid-register interval with silky room bloom.
     /// </summary>
-    private static byte[] SynthesizeGlass(float volume)
+    private static byte[] SynthesizeRebound(float volume)
     {
-        const double durationSec = 0.68;
+        const double durationSec = 1.95;
         int frames = (int)(SampleRate * durationSec);
         var left = new double[frames];
         var right = new double[frames];
 
-        // G5 (784 Hz) + D6 (1175 Hz) + G6 (1568 Hz) + fleeting crystal overtone
-        AddBellTone(left, right, 0.000, 783.99, 0.56, 0.48, 0.003, stereoDetuneHz: 0.55, pan: -0.08);
-        AddBellTone(left, right, 0.000, 1174.66, 0.30, 0.36, 0.003, stereoDetuneHz: 0.70, pan: 0.12);
-        AddBellTone(left, right, 0.000, 1567.98, 0.24, 0.28, 0.002, stereoDetuneHz: 0.85, pan: -0.10);
-        // High crystalline "ping" partial (non-integer bell ratio 2.756x, ultra fast decay)
-        AddSineTone(left, right, 0.000, 2160.7, 0.14, 0.055, 0.0015, pan: 0.14);
-        AddSineTone(left, right, 0.018, 2349.32, 0.10, 0.22, 0.004, pan: -0.14);
+        // Soft warm interval: F4 (349.23 Hz) -> C5 (523.25 Hz) with gentle octave halo
+        AddRhodesVoice(left, right, startSec: 0.000, freqHz: 349.23, amp: 0.56, decaySec: 0.34, attackSec: 0.011, pan: -0.18);
+        AddRhodesVoice(left, right, startSec: 0.000, freqHz: 523.25, amp: 0.22, decaySec: 0.26, attackSec: 0.014, pan: 0.06);
+        AddRhodesVoice(left, right, startSec: 0.115, freqHz: 523.25, amp: 0.64, decaySec: 0.50, attackSec: 0.012, pan: 0.18);
+        AddRhodesVoice(left, right, startSec: 0.115, freqHz: 659.25, amp: 0.18, decaySec: 0.42, attackSec: 0.018, pan: -0.10);
 
-        return EncodeStereoWav(left, right, volume * 0.62);
+        ApplyWarmLowPass(left, cutoffHz: 2600.0);
+        ApplyWarmLowPass(right, cutoffHz: 2600.0);
+        ApplyStudioReverb(left, right, wet: 0.28, decay: 0.52);
+
+        return EncodeStereoWav(left, right, volume * 0.68);
     }
 
     /// <summary>
-    /// "Note" — Inspired by macOS Sequoia Rebound / Note: two warm marimba-bell tones in an uplifting fifth.
+    /// "Bambou" — Inspired by Apple's Bamboo / soft felt kalimba:
+    /// warm hollow woody double-tap, super gentle and calming.
     /// </summary>
-    private static byte[] SynthesizeNote(float volume)
+    private static byte[] SynthesizeBamboo(float volume)
     {
-        const double durationSec = 0.64;
+        const double durationSec = 1.55;
         int frames = (int)(SampleRate * durationSec);
         var left = new double[frames];
         var right = new double[frames];
 
-        // First soft mallet hit: F5 (698.46 Hz)
-        AddMarimbaTone(left, right, 0.000, 698.46, 0.52, 0.24, pan: -0.16);
-        // Second luminous hit: C6 (1046.50 Hz) 92 ms later
-        AddMarimbaTone(left, right, 0.092, 1046.50, 0.62, 0.42, pan: 0.16);
-        AddSineTone(left, right, 0.092, 2093.00, 0.13, 0.18, 0.003, pan: 0.18);
+        // Warm hollow wood tones: G4 (392.00 Hz) -> B4 (493.88 Hz) -> gentle D5 tail
+        AddWoodVoice(left, right, startSec: 0.000, freqHz: 392.00, amp: 0.62, decaySec: 0.16, pan: -0.16);
+        AddWoodVoice(left, right, startSec: 0.110, freqHz: 493.88, amp: 0.70, decaySec: 0.24, pan: 0.16);
+        AddRhodesVoice(left, right, startSec: 0.112, freqHz: 587.33, amp: 0.14, decaySec: 0.26, attackSec: 0.015, pan: 0.04);
+
+        ApplyWarmLowPass(left, cutoffHz: 2100.0);
+        ApplyWarmLowPass(right, cutoffHz: 2100.0);
+        ApplyStudioReverb(left, right, wet: 0.24, decay: 0.44);
+
+        return EncodeStereoWav(left, right, volume * 0.70);
+    }
+
+    /// <summary>
+    /// "Aurore" — Lush rolled major-9th felt electric piano chord (Apple Aurora / Chord vibe):
+    /// warm, atmospheric, zero harshness.
+    /// </summary>
+    private static byte[] SynthesizeAurora(float volume)
+    {
+        const double durationSec = 2.45;
+        int frames = (int)(SampleRate * durationSec);
+        var left = new double[frames];
+        var right = new double[frames];
+
+        // Gently rolled Cmaj9 chord in the cozy middle register
+        AddRhodesVoice(left, right, startSec: 0.000, freqHz: 261.63, amp: 0.36, decaySec: 0.66, attackSec: 0.018, pan: -0.26); // C4
+        AddRhodesVoice(left, right, startSec: 0.032, freqHz: 329.63, amp: 0.34, decaySec: 0.64, attackSec: 0.018, pan: -0.10); // E4
+        AddRhodesVoice(left, right, startSec: 0.064, freqHz: 392.00, amp: 0.34, decaySec: 0.62, attackSec: 0.016, pan: 0.08);  // G4
+        AddRhodesVoice(left, right, startSec: 0.096, freqHz: 493.88, amp: 0.32, decaySec: 0.62, attackSec: 0.016, pan: 0.20);  // B4
+        AddRhodesVoice(left, right, startSec: 0.128, freqHz: 587.33, amp: 0.28, decaySec: 0.68, attackSec: 0.018, pan: 0.30);  // D5
+
+        ApplyWarmLowPass(left, cutoffHz: 2300.0);
+        ApplyWarmLowPass(right, cutoffHz: 2300.0);
+        ApplyStudioReverb(left, right, wet: 0.34, decay: 0.58);
 
         return EncodeStereoWav(left, right, volume * 0.64);
     }
 
     /// <summary>
-    /// "Goutte" — Ultra-clean organic droplet/pop: soft upward pitch bloom + silky airy overtone.
+    /// "Perle" — Single soft crystalline harp/water-pearl note in a pleasant mid-high register:
+    /// clean, subtle, and never piercing.
     /// </summary>
-    private static byte[] SynthesizeDroplet(float volume)
+    private static byte[] SynthesizePearl(float volume)
     {
-        const double durationSec = 0.34;
+        const double durationSec = 1.75;
         int frames = (int)(SampleRate * durationSec);
         var left = new double[frames];
         var right = new double[frames];
 
-        double phaseL = 0.0;
-        double phaseR = 0.0;
-        for (int i = 0; i < frames; i++)
-        {
-            double t = i / (double)SampleRate;
-            // Smooth upward pitch curve (490 Hz -> 880 Hz in ~42 ms)
-            double sweep = 1.0 - Math.Exp(-t / 0.018);
-            double freq = 490.0 + 390.0 * sweep;
+        // Warm sub-anchor E4 + glowing E5 pearl + hushed B5 sheen
+        AddRhodesVoice(left, right, startSec: 0.000, freqHz: 329.63, amp: 0.26, decaySec: 0.38, attackSec: 0.012, pan: -0.12);
+        AddRhodesVoice(left, right, startSec: 0.004, freqHz: 659.25, amp: 0.60, decaySec: 0.42, attackSec: 0.008, pan: 0.08);
+        AddRhodesVoice(left, right, startSec: 0.018, freqHz: 987.77, amp: 0.16, decaySec: 0.30, attackSec: 0.014, pan: 0.18);
 
-            double attack = Math.Min(1.0, t / 0.0045);
-            double env = attack * Math.Exp(-t / 0.072);
-
-            phaseL += 2.0 * Math.PI * (freq - 0.6) / SampleRate;
-            phaseR += 2.0 * Math.PI * (freq + 0.6) / SampleRate;
-
-            double sigL = Math.Sin(phaseL) * 0.72 + Math.Sin(phaseL * 2.0) * 0.16 * Math.Exp(-t / 0.030);
-            double sigR = Math.Sin(phaseR) * 0.72 + Math.Sin(phaseR * 2.0) * 0.16 * Math.Exp(-t / 0.030);
-
-            left[i] += sigL * env;
-            right[i] += sigR * env;
-        }
-
-        // Delicate high harmonic sparkle on top of the droplet
-        AddSineTone(left, right, 0.022, 1760.0, 0.16, 0.12, 0.005, pan: 0.12);
+        ApplyWarmLowPass(left, cutoffHz: 2500.0);
+        ApplyWarmLowPass(right, cutoffHz: 2500.0);
+        ApplyStudioReverb(left, right, wet: 0.30, decay: 0.50);
 
         return EncodeStereoWav(left, right, volume * 0.66);
     }
 
     /// <summary>
-    /// "Carillon" — Inspired by macOS Breeze: serene 3-note sunlit major-9th arpeggio.
+    /// Warm felt electric-piano / vibraphone voice:
+    /// smooth cosine attack, mellow fundamental, subtle 2nd harmonic warmth, and soft fading 3rd partial.
     /// </summary>
-    private static byte[] SynthesizeChime(float volume)
-    {
-        const double durationSec = 0.86;
-        int frames = (int)(SampleRate * durationSec);
-        var left = new double[frames];
-        var right = new double[frames];
-
-        // E5 -> G#5 -> B5 -> delicate F#6 shimmer
-        AddBellTone(left, right, 0.000, 659.25, 0.42, 0.44, 0.005, stereoDetuneHz: 0.5, pan: -0.22);
-        AddBellTone(left, right, 0.068, 830.61, 0.40, 0.44, 0.005, stereoDetuneHz: 0.5, pan: 0.00);
-        AddBellTone(left, right, 0.136, 987.77, 0.44, 0.52, 0.005, stereoDetuneHz: 0.6, pan: 0.22);
-        AddSineTone(left, right, 0.195, 1479.98, 0.16, 0.42, 0.008, pan: 0.10);
-
-        return EncodeStereoWav(left, right, volume * 0.58);
-    }
-
-    private static void AddBellTone(
+    private static void AddRhodesVoice(
         double[] left, double[] right,
-        double startSec, double freqHz, double amp, double decaySec, double attackSec,
-        double stereoDetuneHz, double pan)
+        double startSec, double freqHz, double amp, double decaySec, double attackSec, double pan)
     {
         int startIdx = Math.Max(0, (int)(startSec * SampleRate));
         double panL = Math.Cos((pan + 1.0) * Math.PI * 0.25);
         double panR = Math.Sin((pan + 1.0) * Math.PI * 0.25);
+        double detune = 0.35; // gentle stereo warmth
 
         for (int i = startIdx; i < left.Length; i++)
         {
             double t = (i - startIdx) / (double)SampleRate;
-            double attack = attackSec <= 0 ? 1.0 : Math.Min(1.0, t / attackSec);
-            double envMain = attack * Math.Exp(-t / decaySec);
-            if (envMain < 1e-4 && t > attackSec)
+            double atk = t < attackSec ? 0.5 - 0.5 * Math.Cos(Math.PI * t / attackSec) : 1.0;
+
+            double env1 = atk * Math.Exp(-t / decaySec);
+            if (env1 < 1e-4 && t > attackSec)
                 break;
 
-            double envHarm = attack * Math.Exp(-t / (decaySec * 0.42));
-            double sL = Math.Sin(2.0 * Math.PI * (freqHz - stereoDetuneHz) * t) * envMain
-                      + 0.22 * Math.Sin(2.0 * Math.PI * (freqHz * 2.0 - stereoDetuneHz) * t) * envHarm;
-            double sR = Math.Sin(2.0 * Math.PI * (freqHz + stereoDetuneHz) * t) * envMain
-                      + 0.22 * Math.Sin(2.0 * Math.PI * (freqHz * 2.0 + stereoDetuneHz) * t) * envHarm;
+            // Gentle acoustic harmonic roll-off (bright only on attack, pure silk on tail)
+            double env2 = atk * Math.Exp(-t / (decaySec * 0.42));
+            double env3 = atk * Math.Exp(-t / (decaySec * 0.18));
+
+            double wL = 2.0 * Math.PI * (freqHz - detune) * t;
+            double wR = 2.0 * Math.PI * (freqHz + detune) * t;
+
+            double sL = Math.Sin(wL) * env1
+                      + 0.20 * Math.Sin(wL * 2.0) * env2
+                      + 0.055 * Math.Sin(wL * 3.0) * env3;
+            double sR = Math.Sin(wR) * env1
+                      + 0.20 * Math.Sin(wR * 2.0) * env2
+                      + 0.055 * Math.Sin(wR * 3.0) * env3;
 
             left[i] += sL * amp * panL;
             right[i] += sR * amp * panR;
         }
     }
 
-    private static void AddMarimbaTone(
+    /// <summary>
+    /// Organic hollow bamboo / felt-mallet marimba voice with subtle downward pitch settle on attack.
+    /// </summary>
+    private static void AddWoodVoice(
         double[] left, double[] right,
         double startSec, double freqHz, double amp, double decaySec, double pan)
     {
@@ -246,86 +264,143 @@ internal static class MacNotificationSound
         double panL = Math.Cos((pan + 1.0) * Math.PI * 0.25);
         double panR = Math.Sin((pan + 1.0) * Math.PI * 0.25);
 
+        double phaseL = 0.0;
+        double phaseR = 0.0;
         for (int i = startIdx; i < left.Length; i++)
         {
             double t = (i - startIdx) / (double)SampleRate;
-            double attack = Math.Min(1.0, t / 0.0028);
-            double env1 = attack * Math.Exp(-t / decaySec);
-            if (env1 < 1e-4 && t > 0.005)
+            double atk = t < 0.006 ? 0.5 - 0.5 * Math.Cos(Math.PI * t / 0.006) : 1.0;
+            double env = atk * Math.Exp(-t / decaySec);
+            if (env < 1e-4 && t > 0.01)
                 break;
 
-            // Classic marimba 4x partial dies very quickly, leaving a warm woody fundamental
-            double env4 = attack * Math.Exp(-t / 0.028);
-            double sample = Math.Sin(2.0 * Math.PI * freqHz * t) * env1
-                          + 0.14 * Math.Sin(2.0 * Math.PI * (freqHz * 2.0) * t) * Math.Exp(-t / (decaySec * 0.35)) * attack
-                          + 0.18 * Math.Sin(2.0 * Math.PI * (freqHz * 3.98) * t) * env4;
+            // Tiny organic pitch bloom (+2.5% -> 0% over 14 ms) like struck hollow wood
+            double f = freqHz * (1.0 + 0.025 * Math.Exp(-t / 0.014));
+            phaseL += 2.0 * Math.PI * (f - 0.3) / SampleRate;
+            phaseR += 2.0 * Math.PI * (f + 0.3) / SampleRate;
 
-            left[i] += sample * amp * panL;
-            right[i] += sample * amp * panR;
+            double woodModeEnv = atk * Math.Exp(-t / 0.022);
+            double sL = Math.Sin(phaseL) * env
+                      + 0.16 * Math.Sin(phaseL * 2.0) * Math.Exp(-t / (decaySec * 0.35)) * atk
+                      + 0.09 * Math.Sin(phaseL * 3.92) * woodModeEnv;
+            double sR = Math.Sin(phaseR) * env
+                      + 0.16 * Math.Sin(phaseR * 2.0) * Math.Exp(-t / (decaySec * 0.35)) * atk
+                      + 0.09 * Math.Sin(phaseR * 3.92) * woodModeEnv;
+
+            left[i] += sL * amp * panL;
+            right[i] += sR * amp * panR;
         }
     }
 
-    private static void AddSineTone(
-        double[] left, double[] right,
-        double startSec, double freqHz, double amp, double decaySec, double attackSec, double pan)
+    /// <summary>
+    /// 2-stage zero-ringing warm low-pass filter to remove any digital edge.
+    /// </summary>
+    private static void ApplyWarmLowPass(double[] buf, double cutoffHz)
     {
-        int startIdx = Math.Max(0, (int)(startSec * SampleRate));
-        double panL = Math.Cos((pan + 1.0) * Math.PI * 0.25);
-        double panR = Math.Sin((pan + 1.0) * Math.PI * 0.25);
+        double rc = 1.0 / (2.0 * Math.PI * cutoffHz);
+        double dt = 1.0 / SampleRate;
+        double alpha = dt / (rc + dt);
 
-        for (int i = startIdx; i < left.Length; i++)
+        double y1 = 0.0;
+        double y2 = 0.0;
+        for (int i = 0; i < buf.Length; i++)
         {
-            double t = (i - startIdx) / (double)SampleRate;
-            double attack = attackSec <= 0 ? 1.0 : Math.Min(1.0, t / attackSec);
-            double env = attack * Math.Exp(-t / decaySec);
-            if (env < 1e-4 && t > attackSec)
-                break;
+            y1 += alpha * (buf[i] - y1);
+            y2 += alpha * (y1 - y2);
+            buf[i] = y2;
+        }
+    }
 
-            double s = Math.Sin(2.0 * Math.PI * freqHz * t) * env * amp;
-            left[i] += s * panL;
-            right[i] += s * panR;
+    /// <summary>
+    /// Silky stereo Schroeder room reverb (parallel damped comb filters + stereo cross-diffusion).
+    /// Gives chimes a lush Apple studio sense of space.
+    /// </summary>
+    private static void ApplyStudioReverb(double[] left, double[] right, double wet, double decay)
+    {
+        int n = left.Length;
+        var wetL = new double[n];
+        var wetR = new double[n];
+
+        int[] delaysL = [1187, 1511, 1877, 2269];
+        int[] delaysR = [1231, 1559, 1931, 2333];
+
+        for (int c = 0; c < delaysL.Length; c++)
+        {
+            RunDampedComb(left, wetL, delaysL[c], decay * (0.94 - c * 0.04));
+            RunDampedComb(right, wetR, delaysR[c], decay * (0.94 - c * 0.04));
+        }
+
+        // Gentle stereo cross-blend so each ear hears a cohesive warm room
+        double dry = 1.0 - wet * 0.35;
+        for (int i = 0; i < n; i++)
+        {
+            double rl = (wetL[i] * 0.72 + wetR[i] * 0.28) * 0.25;
+            double rr = (wetR[i] * 0.72 + wetL[i] * 0.28) * 0.25;
+            left[i] = left[i] * dry + rl * wet;
+            right[i] = right[i] * dry + rr * wet;
+        }
+    }
+
+    private static void RunDampedComb(double[] input, double[] accOutput, int delaySamples, double feedback)
+    {
+        var ring = new double[delaySamples];
+        int idx = 0;
+        double dampState = 0.0;
+        const double damp = 0.34; // absorbs harsh highs on every reflection
+
+        for (int i = 0; i < input.Length; i++)
+        {
+            double delayed = ring[idx];
+            dampState = delayed * (1.0 - damp) + dampState * damp;
+            ring[idx] = input[i] + dampState * feedback;
+            accOutput[i] += delayed;
+            idx++;
+            if (idx >= delaySamples) idx = 0;
         }
     }
 
     private static byte[] EncodeStereoWav(double[] left, double[] right, double gain)
     {
-        int frames = left.Length;
-        int fadeOutFrames = Math.Min(frames, (int)(SampleRate * 0.018));
+        int audioFrames = left.Length;
+        int silencePadFrames = (int)(SampleRate * 0.065); // 65 ms pure silence tail so winmm never clips last DMA buffer
+        int totalFrames = audioFrames + silencePadFrames;
+        int fadeOutFrames = Math.Min(audioFrames, (int)(SampleRate * 0.34)); // silky 340 ms cosine fade-out
 
-        // Normalize gently if peak exceeds 0.92 and apply soft tanh warmth
         double peak = 0.0001;
-        for (int i = 0; i < frames; i++)
+        for (int i = 0; i < audioFrames; i++)
         {
             double a = Math.Max(Math.Abs(left[i]), Math.Abs(right[i]));
             if (a > peak) peak = a;
         }
-        double norm = peak > 0.92 ? 0.92 / peak : 1.0;
+        double norm = 0.86 / peak;
 
-        int dataBytes = frames * 4; // 2 channels * 2 bytes (16-bit PCM)
+        int dataBytes = totalFrames * 4;
         var wav = new byte[44 + dataBytes];
 
-        // RIFF WAVE header
         WriteAscii(wav, 0, "RIFF");
         BitConverter.TryWriteBytes(wav.AsSpan(4, 4), 36 + dataBytes);
         WriteAscii(wav, 8, "WAVE");
         WriteAscii(wav, 12, "fmt ");
-        BitConverter.TryWriteBytes(wav.AsSpan(16, 4), 16);             // PCM fmt chunk size
-        BitConverter.TryWriteBytes(wav.AsSpan(20, 2), (short)1);       // AudioFormat = PCM
-        BitConverter.TryWriteBytes(wav.AsSpan(22, 2), (short)2);       // NumChannels = 2 (Stereo)
-        BitConverter.TryWriteBytes(wav.AsSpan(24, 4), SampleRate);     // SampleRate = 48000
-        BitConverter.TryWriteBytes(wav.AsSpan(28, 4), SampleRate * 4); // ByteRate
-        BitConverter.TryWriteBytes(wav.AsSpan(32, 2), (short)4);       // BlockAlign
-        BitConverter.TryWriteBytes(wav.AsSpan(34, 2), (short)16);      // BitsPerSample
+        BitConverter.TryWriteBytes(wav.AsSpan(16, 4), 16);
+        BitConverter.TryWriteBytes(wav.AsSpan(20, 2), (short)1);
+        BitConverter.TryWriteBytes(wav.AsSpan(22, 2), (short)2);
+        BitConverter.TryWriteBytes(wav.AsSpan(24, 4), SampleRate);
+        BitConverter.TryWriteBytes(wav.AsSpan(28, 4), SampleRate * 4);
+        BitConverter.TryWriteBytes(wav.AsSpan(32, 2), (short)4);
+        BitConverter.TryWriteBytes(wav.AsSpan(34, 2), (short)16);
         WriteAscii(wav, 36, "data");
         BitConverter.TryWriteBytes(wav.AsSpan(40, 4), dataBytes);
 
         int pos = 44;
-        for (int i = 0; i < frames; i++)
+        for (int i = 0; i < audioFrames; i++)
         {
             double tail = 1.0;
-            int rem = frames - 1 - i;
+            int rem = audioFrames - 1 - i;
             if (rem < fadeOutFrames)
-                tail = rem / (double)fadeOutFrames;
+            {
+                double x = rem / (double)fadeOutFrames; // 1 -> 0
+                tail = 0.5 - 0.5 * Math.Cos(Math.PI * x);
+            }
 
             double l = Math.Tanh(left[i] * norm * gain) * tail;
             double r = Math.Tanh(right[i] * norm * gain) * tail;
@@ -339,6 +414,7 @@ internal static class MacNotificationSound
             wav[pos++] = (byte)((sr >> 8) & 0xFF);
         }
 
+        // Remaining silencePadFrames are already zero-initialized in wav[]
         return wav;
     }
 

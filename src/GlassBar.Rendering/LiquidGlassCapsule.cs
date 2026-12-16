@@ -108,7 +108,9 @@ public sealed class LiquidGlassCapsule : IDisposable
     {
         _theme = theme;
         var tint = RgbaColor.ParseHex(theme.Glass.TintColor);
-        byte scaledAlpha = (byte)Math.Clamp(MathF.Round(tint.A * TintOpacityMultiplier), 0f, 255f);
+        byte scaledAlpha = UseFrostedStyle
+            ? (byte)0
+            : (byte)Math.Clamp(MathF.Round(tint.A * TintOpacityMultiplier), 0f, 255f);
         _tintBrush.Color = Windows.UI.Color.FromArgb(scaledAlpha, tint.R, tint.G, tint.B);
 
         byte shadowAlpha = (byte)Math.Clamp(theme.Glass.ShadowOpacity * 255f, 0f, 255f);
@@ -438,45 +440,25 @@ public sealed class LiquidGlassCapsule : IDisposable
 
         if (UseFrostedStyle)
         {
-            // User-tunable dark charcoal / satin alabaster menu opacity + luminous frost (givre) veil!
-            float bgAlpha = Math.Clamp(_theme.Glass.MenuBackgroundOpacity, 0.10f, 0.98f);
-            float topA = Math.Clamp(bgAlpha * 1.02f, 0.08f, 0.98f);
-            float midA = Math.Clamp(bgAlpha * 0.97f, 0.08f, 0.98f);
-            float botA = Math.Clamp(bgAlpha * 1.04f, 0.08f, 0.99f);
+            // Clean, perfectly neutral uniform glass surface for menus & options (zero blue tint, zero diagonal glare)
+            float bgAlpha = Math.Clamp(_theme.Glass.MenuBackgroundOpacity, 0.0f, 0.96f);
+            float effAlpha = Math.Clamp(MathF.Pow(bgAlpha, 1.32f), 0.0f, 0.96f);
 
-            GradientStop[] baseStops =
-            [
-                new GradientStop(0.00f, _theme.IsDark ? new Color4(0.068f, 0.074f, 0.096f, topA) : new Color4(0.960f, 0.957f, 0.946f, topA)),
-                new GradientStop(0.50f, _theme.IsDark ? new Color4(0.056f, 0.062f, 0.082f, midA) : new Color4(0.948f, 0.945f, 0.934f, midA)),
-                new GradientStop(1.00f, _theme.IsDark ? new Color4(0.048f, 0.054f, 0.072f, botA) : new Color4(0.938f, 0.935f, 0.922f, botA))
-            ];
-            using (var fCol = dc.CreateGradientStopCollection(baseStops))
-            using (var fBrush = dc.CreateLinearGradientBrush(
-                new LinearGradientBrushProperties(new Vector2(0, 0), new Vector2(w * 0.25f, h)), fCol))
+            if (effAlpha > 0.004f)
             {
-                dc.FillRoundedRectangle(fullRr, fBrush);
+                Color4 neutralBase = _theme.IsDark
+                    ? new Color4(0.055f, 0.055f, 0.055f, effAlpha)
+                    : new Color4(0.965f, 0.965f, 0.965f, effAlpha);
+                using var baseBrush = dc.CreateSolidColorBrush(neutralBase);
+                dc.FillRoundedRectangle(fullRr, baseBrush);
             }
 
-            if (frost > 0.005f)
+            // Pure neutral uniform frost veil (controlled purely by Frost slider, zero color cast or gradient band)
+            if (frost > 0.01f)
             {
-                // Luminous frosted satin glaze (controlled directly by FrostIntensity slider!)
-                GradientStop[] frostVeil = _theme.IsDark
-                    ?
-                    [
-                        new GradientStop(0.00f, new Color4(0.86f, 0.91f, 1.00f, 0.20f * frost)),
-                        new GradientStop(0.45f, new Color4(0.82f, 0.88f, 0.98f, 0.09f * frost)),
-                        new GradientStop(1.00f, new Color4(0.84f, 0.89f, 0.99f, 0.13f * frost))
-                    ]
-                    :
-                    [
-                        new GradientStop(0.00f, new Color4(1.00f, 1.00f, 1.00f, 0.36f * frost)),
-                        new GradientStop(0.55f, new Color4(0.98f, 0.99f, 1.00f, 0.18f * frost)),
-                        new GradientStop(1.00f, new Color4(1.00f, 1.00f, 1.00f, 0.26f * frost))
-                    ];
-                using var vCol = dc.CreateGradientStopCollection(frostVeil);
-                using var vBrush = dc.CreateLinearGradientBrush(
-                    new LinearGradientBrushProperties(new Vector2(0, 0), new Vector2(0, h)), vCol);
-                dc.FillRoundedRectangle(fullRr, vBrush);
+                float frostAlpha = (_theme.IsDark ? 0.10f : 0.24f) * frost;
+                using var frostBrush = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, frostAlpha));
+                dc.FillRoundedRectangle(fullRr, frostBrush);
             }
             return;
         }
@@ -508,10 +490,8 @@ public sealed class LiquidGlassCapsule : IDisposable
             // Extra frosted milky scatter veil at higher frost percentages
             if (frost > 0.12f)
             {
-                float veilAlpha = (_theme.IsDark ? 0.16f : 0.28f) * ((frost - 0.12f) / 0.88f);
-                using var milkyBrush = dc.CreateSolidColorBrush(_theme.IsDark
-                    ? new Color4(0.88f, 0.92f, 1.00f, veilAlpha)
-                    : new Color4(1.00f, 1.00f, 1.00f, veilAlpha));
+                float veilAlpha = (_theme.IsDark ? 0.14f : 0.26f) * ((frost - 0.12f) / 0.88f);
+                using var milkyBrush = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, veilAlpha));
                 dc.FillRoundedRectangle(fullRr, milkyBrush);
             }
         }
@@ -524,22 +504,17 @@ public sealed class LiquidGlassCapsule : IDisposable
 
         if (UseFrostedStyle)
         {
-            // Refined hairline border scaling subtly with Frost intensity
-            GradientStop[] frostRim =
-            [
-                new GradientStop(0.00f, _theme.IsDark ? new Color4(1f, 1f, 1f, Math.Clamp(0.17f * rimBoost, 0.08f, 0.34f)) : new Color4(0f, 0f, 0f, 0.10f)),
-                new GradientStop(0.40f, _theme.IsDark ? new Color4(1f, 1f, 1f, Math.Clamp(0.10f * rimBoost, 0.05f, 0.22f)) : new Color4(0f, 0f, 0f, 0.08f)),
-                new GradientStop(1.00f, _theme.IsDark ? new Color4(1f, 1f, 1f, Math.Clamp(0.08f * rimBoost, 0.04f, 0.18f)) : new Color4(0f, 0f, 0f, 0.11f))
-            ];
+            // Clean, uniform neutral hairline border (zero bright corner glare)
             float fInset = 0.6f;
-            using var frCol = dc.CreateGradientStopCollection(frostRim);
-            using var frBrush = dc.CreateLinearGradientBrush(
-                new LinearGradientBrushProperties(new Vector2(w * 0.15f, 0f), new Vector2(w * 0.85f, h)), frCol);
+            Color4 rimCol = _theme.IsDark
+                ? new Color4(1f, 1f, 1f, Math.Clamp(0.11f + 0.10f * frost, 0.09f, 0.22f))
+                : new Color4(0f, 0f, 0f, 0.10f);
+            using var frBrush = dc.CreateSolidColorBrush(rimCol);
             var fRect = new RoundedRectangle(
                 new Rect(fInset, fInset, w - fInset * 2f, h - fInset * 2f),
                 MathF.Max(1f, r - fInset),
                 MathF.Max(1f, r - fInset));
-            dc.DrawRoundedRectangle(fRect, frBrush, 1.05f);
+            dc.DrawRoundedRectangle(fRect, frBrush, 1.0f);
             return;
         }
 

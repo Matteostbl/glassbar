@@ -24,20 +24,22 @@ public sealed class GlassBarSettings
     public List<string> SectionOrder { get; set; } = [.. DefaultSectionOrder];
 
     // Live customizable Liquid Glass overrides
-    public float BlurRadius { get; set; } = 26.0f;                   // 0..60 px
-    public float FrostIntensityPercent { get; set; } = 38.0f;        // 0..100 % (luminous frosted satin & bevel)
+    public float BlurRadius { get; set; } = 20.0f;                   // 0..60 px
+    public float FrostIntensityPercent { get; set; } = 18.0f;        // 0..100 % (luminous frosted satin & bevel)
     public float Saturation { get; set; } = 1.65f;                   // 1.0..2.0x
-    public float TintOpacityPercent { get; set; } = 22.0f;           // 0..95 % (Dock dark/light background opacity)
-    public float MenuBackgroundOpacityPercent { get; set; } = 82.0f; // 10..98 % (Menus dark/light background opacity)
+    public float TintOpacityPercent { get; set; } = 16.0f;           // 0..95 % (Dock dark/light background opacity)
+    public float MenuBackgroundOpacityPercent { get; set; } = 22.0f; // 0..95 % (Menus dark/light background opacity)
     public float CapsuleHeight { get; set; } = 64.0f;                // 44..78
     public float CornerRadius { get; set; } = 22.0f;                 // 10..34
     public float IconSize { get; set; } = 32.0f;                     // 22..42
     public float HoverScale { get; set; } = 1.42f;                   // 1.10..1.65
 
-    // Start button customization (width + custom static image or animated GIF)
+    // Start button & Start Menu profile customization (width + custom static image/GIF + profile photo & display name)
     public float StartButtonWidth { get; set; } = 0f;      // 0 = auto square, or 40..180 DIP
     public string? StartButtonImagePath { get; set; }
     public bool StartButtonImageFill { get; set; } = true; // true = Remplir (cover), false = Image entière (contain)
+    public string? StartMenuProfileName { get; set; }
+    public string? StartMenuProfileImagePath { get; set; }
 
     // Modular widgets & macOS Notifications
     public bool ShowClockWidget { get; set; } = true;
@@ -45,9 +47,10 @@ public sealed class GlassBarSettings
     public bool ShowCalendarWidget { get; set; } = true;
     public bool ShowSystemClusterWidget { get; set; } = true;
     public bool EnableCalendarNotifications { get; set; } = true;
-    public bool EnableAppUnreadBanners { get; set; } = true;
+    public bool EnableAppUnreadBanners { get; set; } = false; // Off by default to avoid duplicating native Windows/Discord toasts
+    public bool MuteGlassBarSoundForApps { get; set; } = true; // Never play GlassBar chime on top of Discord/Steam/Teams sounds
     public bool DoNotDisturb { get; set; } = false;
-    public string NotificationSound { get; set; } = "glass"; // "glass", "note", "droplet", "chime", "none"
+    public string NotificationSound { get; set; } = "rebound"; // "rebound", "bamboo", "aurora", "pearl", "none"
     public float NotificationSoundVolume { get; set; } = 0.72f; // 0.0..1.0
 
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
@@ -95,7 +98,7 @@ public sealed class GlassBarSettings
         FrostIntensityPercent = Math.Clamp(FrostIntensityPercent, 0f, 100f);
         Saturation = Math.Clamp(Saturation, 1.0f, 2.0f);
         TintOpacityPercent = Math.Clamp(TintOpacityPercent, 0f, 95f);
-        MenuBackgroundOpacityPercent = Math.Clamp(MenuBackgroundOpacityPercent, 10f, 98f);
+        MenuBackgroundOpacityPercent = Math.Clamp(MenuBackgroundOpacityPercent, 0f, 95f);
         CapsuleHeight = Math.Clamp(CapsuleHeight, 44f, 78f);
         CornerRadius = Math.Clamp(CornerRadius, 10f, 34f);
         IconSize = Math.Clamp(IconSize, 22f, 42f);
@@ -103,8 +106,15 @@ public sealed class GlassBarSettings
         if (StartButtonWidth > 0f)
             StartButtonWidth = Math.Clamp(StartButtonWidth, 40f, 180f);
         NotificationSoundVolume = Math.Clamp(NotificationSoundVolume, 0f, 1f);
-        if (NotificationSound is not ("glass" or "note" or "droplet" or "chime" or "none"))
-            NotificationSound = "glass";
+        NotificationSound = NotificationSound?.ToLowerInvariant() switch
+        {
+            "rebound" or "glass" => "rebound",
+            "bamboo" or "note" => "bamboo",
+            "aurora" or "chime" => "aurora",
+            "pearl" or "droplet" => "pearl",
+            "none" => "none",
+            _ => "rebound"
+        };
         NormalizeSectionOrder();
     }
 
@@ -152,9 +162,11 @@ public sealed class GlassBarSettings
 
     public void ResetAppearanceDefaults()
     {
-        BlurRadius = 26.0f;
-        Saturation = 1.85f;
-        TintOpacityPercent = 16.0f;
+        BlurRadius = 20.0f;
+        FrostIntensityPercent = 18.0f;
+        Saturation = 1.75f;
+        TintOpacityPercent = 14.0f;
+        MenuBackgroundOpacityPercent = 22.0f;
         CapsuleHeight = 64.0f;
         CornerRadius = 22.0f;
         IconSize = 32.0f;

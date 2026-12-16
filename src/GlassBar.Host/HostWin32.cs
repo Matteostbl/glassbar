@@ -16,7 +16,18 @@ internal static class HostWin32
     public const int WA_INACTIVE = 0;
     public const int VK_BACK = 0x08;
     public const int VK_RETURN = 0x0D;
+    public const int VK_SHIFT = 0x10;
+    public const int VK_CONTROL = 0x11;
     public const int VK_ESCAPE = 0x1B;
+    public const int VK_END = 0x23;
+    public const int VK_HOME = 0x24;
+    public const int VK_LEFT = 0x25;
+    public const int VK_RIGHT = 0x27;
+    public const int VK_DELETE = 0x2E;
+    public const int VK_A = 0x41;
+    public const int VK_C = 0x43;
+    public const int VK_V = 0x56;
+    public const int VK_X = 0x58;
     public const uint WM_MOUSEMOVE = 0x0200;
     public const uint WM_LBUTTONDOWN = 0x0201;
     public const uint WM_LBUTTONUP = 0x0202;
@@ -56,6 +67,7 @@ internal static class HostWin32
     public const uint TPM_RIGHTBUTTON = 0x0002;
 
     public const int IDC_ARROW = 32512;
+    public const int IDC_IBEAM = 32513;
     public const int IDC_SIZEWE = 32644;
 
     public delegate nint WndProcDelegate(nint hWnd, uint msg, nint wParam, nint lParam);
@@ -160,6 +172,14 @@ internal static class HostWin32
 
     [DllImport("user32.dll")]
     public static extern nint SetCursor(nint hCursor);
+
+    [DllImport("user32.dll")]
+    public static extern nint SetFocus(nint hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern short GetKeyState(int nVirtKey);
+
+    public static bool IsKeyDown(int vk) => (GetKeyState(vk) & 0x8000) != 0;
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct OPENFILENAMEW
@@ -334,6 +354,49 @@ internal static class HostWin32
         0x00F8BD38, 0x00D4B606, 0x001673F9, 0x00552DF4,
         0x00A6B814, 0x00B6F472, 0x00999999, 0x00FFFFFF
     ];
+
+    [DllImport("user32.dll")]
+    private static extern bool EmptyClipboard();
+
+    [DllImport("user32.dll")]
+    private static extern nint SetClipboardData(uint uFormat, nint hMem);
+
+    [DllImport("kernel32.dll")]
+    private static extern nint GlobalAlloc(uint uFlags, nuint dwBytes);
+
+    public static void WriteClipboardText(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return;
+        if (!OpenClipboard(0)) return;
+        try
+        {
+            EmptyClipboard();
+            int byteLen = (text.Length + 1) * 2;
+            nint hGlobal = GlobalAlloc(0x0002u, (nuint)byteLen); // GMEM_MOVEABLE
+            if (hGlobal == 0) return;
+            nint ptr = GlobalLock(hGlobal);
+            if (ptr != 0)
+            {
+                try
+                {
+                    Marshal.Copy(text.ToCharArray(), 0, ptr, text.Length);
+                    Marshal.WriteInt16(ptr, text.Length * 2, 0);
+                }
+                finally
+                {
+                    GlobalUnlock(hGlobal);
+                }
+            }
+            if (SetClipboardData(13u, hGlobal) == 0) // CF_UNICODETEXT
+            {
+                // OS did not take ownership; ignore minor leak on failure
+            }
+        }
+        finally
+        {
+            CloseClipboard();
+        }
+    }
 
     public static string? BrowseForAccentColor(nint ownerHwnd, string currentHex)
     {

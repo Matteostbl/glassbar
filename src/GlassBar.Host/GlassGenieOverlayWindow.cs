@@ -585,9 +585,17 @@ internal sealed class GenieEffectCoordinator : IDisposable
         if (_disposed || !NativeWin32.IsWindow(hwnd) || NativeWin32.IsIconic(hwnd))
             return;
 
+        // Protect Chromium/Electron DirectComposition windows (Discord, Slack, Chrome, VS Code…)
+        // from PrintWindow(PW_RENDERFULLCONTENT) & DWMWA_TRANSITIONS_FORCEDISABLED GPU surface stalls.
+        if (Direct2DContext.IsChromiumGpuWindow(hwnd))
+        {
+            NativeWin32.ShowWindowAsync(hwnd, NativeWin32.SW_MINIMIZE);
+            return;
+        }
+
         if (!_getSettings().EnableAnimations)
         {
-            NativeWin32.ShowWindow(hwnd, NativeWin32.SW_MINIMIZE);
+            NativeWin32.ShowWindowAsync(hwnd, NativeWin32.SW_MINIMIZE);
             return;
         }
 
@@ -662,9 +670,9 @@ internal sealed class GenieEffectCoordinator : IDisposable
             return;
         }
 
-        if (!_getSettings().EnableAnimations || !_snapshotCache.TryGetValue(hwnd, out var cached))
+        if (!_getSettings().EnableAnimations || Direct2DContext.IsChromiumGpuWindow(hwnd) || !_snapshotCache.TryGetValue(hwnd, out var cached))
         {
-            NativeWin32.ShowWindow(hwnd, NativeWin32.SW_RESTORE);
+            NativeWin32.ShowWindowAsync(hwnd, NativeWin32.SW_RESTORE);
             if (focus) NativeWin32.SetForegroundWindow(hwnd);
             return;
         }
@@ -741,7 +749,7 @@ internal sealed class GenieEffectCoordinator : IDisposable
     /// </summary>
     public void OnExternalMinimizeStart(nint hwnd)
     {
-        if (_disposed || hwnd == 0 || !_getSettings().EnableAnimations)
+        if (_disposed || hwnd == 0 || !_getSettings().EnableAnimations || Direct2DContext.IsChromiumGpuWindow(hwnd))
             return;
 
         if (IsSelfTriggered(hwnd))
@@ -895,6 +903,21 @@ internal sealed class GenieEffectCoordinator : IDisposable
     {
         if (!NativeWin32.IsWindow(hwnd))
             return;
+
+        if (Direct2DContext.IsChromiumGpuWindow(hwnd))
+        {
+            if (minimize)
+            {
+                NativeWin32.ShowWindowAsync(hwnd, NativeWin32.SW_MINIMIZE);
+            }
+            else
+            {
+                NativeWin32.ShowWindowAsync(hwnd, NativeWin32.SW_RESTORE);
+                if (focus)
+                    NativeWin32.SetForegroundWindow(hwnd);
+            }
+            return;
+        }
 
         _selfTriggeredUntilTicks[hwnd] = Stopwatch.GetTimestamp() + Stopwatch.Frequency / 2;
         int disable = 1;

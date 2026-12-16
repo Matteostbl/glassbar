@@ -27,13 +27,16 @@ namespace GlassBar.Host;
 /// </summary>
 internal sealed class GlassNotificationToast : IDisposable
 {
-    private const float PadDip = 22f;
-    private const float CardW = 360f;
+    private const float PadLeftDip = 36f;
+    private const float PadRightDip = 36f;
+    private const float PadTopDip = 14f;
+    private const float PadBottomDip = 48f; // Generous bottom room so DropShadow (offset 10 + blur 30) NEVER clips!
+    private const float CardW = 362f;
     private const float CardH = 86f;
-    private const float CornerRadius = 20f;
+    private const float CornerRadius = 16f;
     private const float StackGapDip = 10f;
     private const float CloseBtnSizeDip = 22f;
-    private const int AutoDismissSeconds = 10;
+    private const int AutoDismissSeconds = 9;
 
     private const nuint AutoCloseTimerId = 4001;
     private const nuint ExitDisposeTimerId = 4002;
@@ -43,8 +46,9 @@ internal sealed class GlassNotificationToast : IDisposable
     private readonly Direct2DContext _d2d;
     private GlassTheme _theme;
     private readonly float _dpiScale;
-    private readonly GlassNotificationItem _item;
+    private GlassNotificationItem _item;
     private readonly Action<GlassNotificationToast> _onClosed;
+    private readonly Action<GlassNotificationItem>? _onActivated;
 
     private readonly DesktopWindowTarget _target;
     private readonly ContainerVisual _rootVisual;
@@ -57,8 +61,8 @@ internal sealed class GlassNotificationToast : IDisposable
 
     private readonly RectangleF _closeHitRect; // in window-local DIP
     private readonly RectangleF _actionRect;   // in card-local DIP
-    private readonly bool _hasPersistentAction;
-    private readonly bool _hasHoverAction;
+    private bool _hasPersistentAction;
+    private bool _hasHoverAction;
 
     private int _stackIndex;
     private bool _isHovered;
@@ -92,7 +96,8 @@ internal sealed class GlassNotificationToast : IDisposable
         string soundId,
         float soundVolume,
         bool playSound,
-        Action<GlassNotificationToast> onClosed)
+        Action<GlassNotificationToast> onClosed,
+        Action<GlassNotificationItem>? onActivated = null)
     {
         _monitor = monitor;
         _stackIndex = Math.Max(0, stackIndex);
@@ -102,24 +107,21 @@ internal sealed class GlassNotificationToast : IDisposable
         _dpiScale = monitor.ScaleFactor;
         _item = item;
         _onClosed = onClosed;
+        _onActivated = onActivated;
 
-        _hasPersistentAction = item.Kind == GlassNotificationKind.Calendar &&
-                               !string.IsNullOrWhiteSpace(item.CalendarEvent?.MeetingUrl);
-        _hasHoverAction = !_hasPersistentAction &&
-                          (!string.IsNullOrWhiteSpace(item.ActionLabel) &&
-                           (!string.IsNullOrWhiteSpace(item.ActionUrl) || item.TargetHwnd != 0 || item.OnActivate is not null));
+        UpdateActionFlags(item);
 
         string font = theme.Typography.FontFamily;
-        _badgeMonthFont = MakeFmt(d2d, font, FontWeight.Bold, 8.6f);
-        _badgeDayFont = MakeFmt(d2d, font, FontWeight.Bold, 17.5f);
-        _titleFont = MakeFmt(d2d, font, FontWeight.SemiBold, 13.4f);
-        _subFont = MakeFmt(d2d, font, FontWeight.Medium, 11.6f);
-        _bodyFont = MakeFmt(d2d, font, FontWeight.Normal, 11.1f);
-        _timeFont = MakeFmt(d2d, font, FontWeight.Normal, 10.6f);
-        _btnFont = MakeFmt(d2d, font, FontWeight.SemiBold, 11.0f);
+        _badgeMonthFont = MakeFmt(d2d, font, FontWeight.Bold, 8.6f, trim: false);
+        _badgeDayFont = MakeFmt(d2d, font, FontWeight.Bold, 17.5f, trim: false);
+        _titleFont = MakeFmt(d2d, font, FontWeight.SemiBold, 13.4f, trim: true);
+        _subFont = MakeFmt(d2d, font, FontWeight.Medium, 11.6f, trim: true);
+        _bodyFont = MakeFmt(d2d, font, FontWeight.Normal, 11.1f, trim: true);
+        _timeFont = MakeFmt(d2d, font, FontWeight.Normal, 10.6f, trim: false);
+        _btnFont = MakeFmt(d2d, font, FontWeight.SemiBold, 11.0f, trim: false);
 
         // macOS floating '×' circle overlaps the top-left corner of the banner by 6 DIP
-        _closeHitRect = new RectangleF(PadDip - 7f, PadDip - 7f, CloseBtnSizeDip, CloseBtnSizeDip);
+        _closeHitRect = new RectangleF(PadLeftDip - 7f, PadTopDip - 7f, CloseBtnSizeDip, CloseBtnSizeDip);
         _actionRect = new RectangleF(CardW - 86f, (CardH - 26f) * 0.5f, 74f, 26f);
 
         var (winX, winY, winW, winH) = ComputeWindowRectPx(_stackIndex);
@@ -151,7 +153,7 @@ internal sealed class GlassNotificationToast : IDisposable
         };
         _card.ApplyTheme(theme);
         _rootVisual.Children.InsertAtTop(_card.RootVisual);
-        _card.SetBounds(PadDip, PadDip, CardW, CardH, CornerRadius, _dpiScale, animatePosition: false);
+        _card.SetBounds(PadLeftDip, PadTopDip, CardW, CardH, CornerRadius, _dpiScale, animatePosition: false);
 
         // Create floating top-left '×' badge visual above the glass card
         int closePx = Math.Max(1, (int)MathF.Ceiling(CloseBtnSizeDip * _dpiScale));
@@ -185,15 +187,16 @@ internal sealed class GlassNotificationToast : IDisposable
 
     private (int x, int y, int w, int h) ComputeWindowRectPx(int stackIndex)
     {
-        int winW = (int)MathF.Ceiling((CardW + PadDip * 2f) * _dpiScale);
-        int winH = (int)MathF.Ceiling((CardH + PadDip * 2f) * _dpiScale);
-        int marginRightPx = (int)MathF.Round(14f * _dpiScale);
-        int marginTopPx = (int)MathF.Round(14f * _dpiScale);
-        int padPx = (int)MathF.Round(PadDip * _dpiScale);
+        int winW = (int)MathF.Ceiling((CardW + PadLeftDip + PadRightDip) * _dpiScale);
+        int winH = (int)MathF.Ceiling((CardH + PadTopDip + PadBottomDip) * _dpiScale);
+        int marginRightPx = (int)MathF.Round(16f * _dpiScale);
+        int marginTopPx = (int)MathF.Round(16f * _dpiScale);
+        int padRightPx = (int)MathF.Round(PadRightDip * _dpiScale);
+        int padTopPx = (int)MathF.Round(PadTopDip * _dpiScale);
         int stackOffsetPx = (int)MathF.Round(stackIndex * (CardH + StackGapDip) * _dpiScale);
 
-        int winX = _monitor.WorkArea.Right - winW + padPx - marginRightPx;
-        int winY = _monitor.WorkArea.Top - padPx + marginTopPx + stackOffsetPx;
+        int winX = _monitor.WorkArea.Right - winW + padRightPx - marginRightPx;
+        int winY = _monitor.WorkArea.Top + Math.Max(0, marginTopPx - padTopPx) + stackOffsetPx;
         return (winX, winY, winW, winH);
     }
 
@@ -206,6 +209,29 @@ internal sealed class GlassNotificationToast : IDisposable
             HostWin32.SWP_NOACTIVATE | HostWin32.SWP_SHOWWINDOW);
     }
 
+    private void UpdateActionFlags(GlassNotificationItem item)
+    {
+        _hasPersistentAction = item.Kind == GlassNotificationKind.Calendar &&
+                               !string.IsNullOrWhiteSpace(item.CalendarEvent?.MeetingUrl);
+        _hasHoverAction = !_hasPersistentAction &&
+                          (!string.IsNullOrWhiteSpace(item.ActionLabel) &&
+                           (!string.IsNullOrWhiteSpace(item.ActionUrl) || item.TargetHwnd != 0 || item.OnActivate is not null));
+    }
+
+    /// <summary>
+    /// Updates an already-visible banner in place (e.g. Discord 1 -> 2 -> 3 unread messages)
+    /// without creating a duplicate toast or playing an extra chime.
+    /// </summary>
+    public void UpdateItem(GlassNotificationItem updated)
+    {
+        if (_disposed || _isClosing) return;
+        _item = updated;
+        UpdateActionFlags(updated);
+        _secondsElapsed = 0;
+        _card.PlaySoftMorphPulse();
+        Redraw();
+    }
+
     public void UpdateTheme(GlassTheme theme, CompositionBrush glassBrush)
     {
         if (_disposed) return;
@@ -216,11 +242,16 @@ internal sealed class GlassNotificationToast : IDisposable
         RedrawCloseBadge();
     }
 
-    private static IDWriteTextFormat MakeFmt(Direct2DContext dw, string font, FontWeight w, float size)
+    private static IDWriteTextFormat MakeFmt(Direct2DContext dw, string font, FontWeight w, float size, bool trim = false)
     {
         var f = dw.CreateTextFormat(font, w, FontStyle.Normal, FontStretch.Normal, size);
         f.ParagraphAlignment = ParagraphAlignment.Center;
         f.WordWrapping = WordWrapping.NoWrap;
+        if (trim)
+        {
+            using var ellipsis = dw.DWriteFactory.CreateEllipsisTrimmingSign(f);
+            f.SetTrimming(new Trimming { Granularity = TrimmingGranularity.Character }, ellipsis);
+        }
         return f;
     }
 
@@ -340,8 +371,8 @@ internal sealed class GlassNotificationToast : IDisposable
 
             float titleY = hasThreeLines ? 13f : 20f;
             _titleFont.TextAlignment = TextAlignment.Leading;
-            dc.DrawText(Truncate(_item.Title, showActionBtn ? 24 : 26), _titleFont,
-                new Vortice.Mathematics.Rect(tx, titleY, titleW, 19f), pBrush);
+            dc.DrawText(_item.Title, _titleFont,
+                new Vortice.Mathematics.Rect(tx, titleY, titleW, 19f), pBrush, DrawTextOptions.Clip);
 
             if (!showActionBtn)
             {
@@ -353,19 +384,19 @@ internal sealed class GlassNotificationToast : IDisposable
             if (hasThreeLines)
             {
                 _subFont.TextAlignment = TextAlignment.Leading;
-                dc.DrawText(Truncate(_item.Subtitle, showActionBtn ? 26 : 36), _subFont,
-                    new Vortice.Mathematics.Rect(tx, 34f, maxTextW, 17f), subBrush);
+                dc.DrawText(_item.Subtitle, _subFont,
+                    new Vortice.Mathematics.Rect(tx, 34f, maxTextW, 17f), subBrush, DrawTextOptions.Clip);
 
                 _bodyFont.TextAlignment = TextAlignment.Leading;
-                dc.DrawText(Truncate(_item.Body, showActionBtn ? 28 : 38), _bodyFont,
-                    new Vortice.Mathematics.Rect(tx, 52f, maxTextW, 17f), bodyBrush);
+                dc.DrawText(_item.Body, _bodyFont,
+                    new Vortice.Mathematics.Rect(tx, 52f, maxTextW, 17f), bodyBrush, DrawTextOptions.Clip);
             }
             else
             {
                 string line2 = !string.IsNullOrWhiteSpace(_item.Body) ? _item.Body : _item.Subtitle;
                 _bodyFont.TextAlignment = TextAlignment.Leading;
-                dc.DrawText(Truncate(line2, showActionBtn ? 28 : 38), _bodyFont,
-                    new Vortice.Mathematics.Rect(tx, 43f, maxTextW, 18f), bodyBrush);
+                dc.DrawText(line2, _bodyFont,
+                    new Vortice.Mathematics.Rect(tx, 43f, maxTextW, 18f), bodyBrush, DrawTextOptions.Clip);
             }
 
             // 3. Action Pill ("Rejoindre" or hover "Ouvrir")
@@ -431,29 +462,57 @@ internal sealed class GlassNotificationToast : IDisposable
             return;
         }
 
-        // App notification with real Windows HICON inside macOS squircle tile
+        // App notification with real Windows HICON inside clean macOS squircle tile (no double grey box!)
         if (_item.AppIconHandle != 0)
         {
             using var bmp = _d2d.CreateBitmapFromHIcon(dc, _item.AppIconHandle);
             if (bmp is not null)
             {
+                var analysis = _d2d.AnalyzeHIcon(_item.AppIconHandle);
                 bool isDiscord = _item.AppName.Contains("Discord", StringComparison.OrdinalIgnoreCase);
-                Color4 tileBg = isDiscord
-                    ? new Color4(88f / 255f, 101f / 255f, 242f / 255f, 1f)
-                    : (dark ? new Color4(1f, 1f, 1f, 0.11f) : new Color4(1f, 1f, 1f, 0.82f));
+                bool isSteam = _item.AppName.Contains("Steam", StringComparison.OrdinalIgnoreCase);
+                bool isSpotify = _item.AppName.Contains("Spotify", StringComparison.OrdinalIgnoreCase);
+
+                Color4 tileBg;
+                if (isDiscord)
+                    tileBg = new Color4(88f / 255f, 101f / 255f, 242f / 255f, 1f);
+                else if (isSteam)
+                    tileBg = new Color4(0.11f, 0.23f, 0.39f, 1f);
+                else if (isSpotify)
+                    tileBg = new Color4(0.09f, 0.10f, 0.12f, 1f);
+                else if (analysis.IsAlreadySquareTile && analysis.HasBorderColor)
+                    tileBg = analysis.BorderColor;
+                else if (analysis.AverageLuminance >= 0.84f)
+                    tileBg = new Color4(0.14f, 0.15f, 0.18f, 1f);
+                else
+                    tileBg = new Color4(0.98f, 0.98f, 0.99f, 1f); // Clean macOS pure-white squircle (Slack, Brave, etc.)
 
                 using (var bg = dc.CreateSolidColorBrush(tileBg))
-                using (var rim = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.16f) : new Color4(0f, 0f, 0f, 0.08f)))
+                using (var rim = dc.CreateSolidColorBrush(new Color4(0f, 0f, 0f, dark ? 0.22f : 0.08f)))
                 {
                     var rr = new RoundedRectangle(r, rad, rad);
                     dc.FillRoundedRectangle(rr, bg);
-                    dc.DrawRoundedRectangle(rr, rim, 0.8f);
+                    dc.DrawRoundedRectangle(rr, rim, 0.75f);
                 }
 
-                float inset = isDiscord ? 5.5f : 6.0f;
+                float inset = (analysis.IsAlreadySquareTile && !isDiscord) ? 2.0f : 5.5f;
                 dc.DrawBitmap(bmp,
                     new Vortice.RawRectF(r.X + inset, r.Y + inset, r.Right - inset, r.Bottom - inset),
                     1f, InterpolationMode.HighQualityCubic, null, null);
+
+                // Subtle macOS red unread counter badge on top-right corner of the app icon
+                if (_item.UnreadCount > 0)
+                {
+                    string badgeTxt = _item.UnreadCount > 99 ? "99+" : _item.UnreadCount.ToString(CultureInfo.InvariantCulture);
+                    float bw = badgeTxt.Length > 1 ? 20f : 16f;
+                    const float bh = 16f;
+                    var badgeR = new RectangleF(r.Right - bw * 0.65f, r.Y - bh * 0.30f, bw, bh);
+                    using var redB = dc.CreateSolidColorBrush(new Color4(1.00f, 0.27f, 0.23f, 1f));
+                    using var wB = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.99f));
+                    dc.FillRoundedRectangle(new RoundedRectangle(badgeR, bh * 0.5f, bh * 0.5f), redB);
+                    _badgeMonthFont.TextAlignment = TextAlignment.Center;
+                    dc.DrawText(badgeTxt, _badgeMonthFont, new Vortice.Mathematics.Rect(badgeR.X, badgeR.Y, badgeR.Width, badgeR.Height), wB);
+                }
                 return;
             }
         }
@@ -468,12 +527,8 @@ internal sealed class GlassNotificationToast : IDisposable
             ? new Color4(0.08f, 0.09f, 0.12f, 0.95f)
             : new Color4(1f, 1f, 1f, 0.98f);
         using var fg = dc.CreateSolidColorBrush(fgCol);
-        dc.DrawRoundedRectangle(new RoundedRectangle(new RectangleF(cx - 5.5f, cy - 6.8f, 11f, 9.6f), 5.2f, 5.2f), fg, 1.8f);
-        dc.DrawLine(new Vector2(cx - 7.5f, cy + 3.4f), new Vector2(cx + 7.5f, cy + 3.4f), fg, 1.8f);
-        dc.FillEllipse(new Ellipse(new Vector2(cx, cy + 6.4f), 1.9f, 1.9f), fg);
+        _d2d.DrawBellIcon(dc, cx, cy, 19f, fg, strokeWidth: 1.6f, fillBrush: fg);
     }
-
-    private static string Truncate(string s, int max) => s.Length <= max ? s : s[..(max - 1)] + "…";
 
     public nint HandleMessage(uint msg, nint wParam, nint lParam)
     {
@@ -539,10 +594,12 @@ internal sealed class GlassNotificationToast : IDisposable
                 }
 
                 // Activate the notification target (focus app, open meeting/url, or run callback)
+                var activatedItem = _item;
                 var onActivate = _item.OnActivate;
                 nint targetHwnd = _item.TargetHwnd;
                 string? url = _item.ActionUrl;
                 CloseImmediate();
+                _onActivated?.Invoke(activatedItem);
 
                 if (onActivate is not null)
                     onActivate();
@@ -564,8 +621,8 @@ internal sealed class GlassNotificationToast : IDisposable
     {
         float wx = clientX / _dpiScale;
         float wy = clientY / _dpiScale;
-        float lx = wx - PadDip;
-        float ly = wy - PadDip;
+        float lx = wx - PadLeftDip;
+        float ly = wy - PadTopDip;
 
         bool closeH = _closeHitRect.Contains(wx, wy);
         bool inside = closeH || (lx >= 0f && lx <= CardW && ly >= 0f && ly <= CardH);

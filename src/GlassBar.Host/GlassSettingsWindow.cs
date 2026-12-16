@@ -161,7 +161,7 @@ internal sealed class GlassSettingsWindow : IDisposable
         };
         _windowCard.ApplyTheme(theme);
         _rootVisual.Children.InsertAtTop(_windowCard.RootVisual);
-        _windowCard.SetBounds(PadDip, PadDip, CardW, CardH, 18f, _dpiScale, animatePosition: false);
+        _windowCard.SetBounds(PadDip, PadDip, CardW, CardH, 10f, _dpiScale, animatePosition: false);
         _framePacer = new HighResFramePacer(Hwnd, HostWin32.WM_APP_VSYNC_TICK, monitor.RefreshRateHz, $"GlassSettings-{monitor.RefreshRateHz}Hz");
 
         Redraw();
@@ -205,16 +205,16 @@ internal sealed class GlassSettingsWindow : IDisposable
 
         _windowCard.Redraw((dc, w, h) =>
         {
-            // Ultra-airy translucent macOS System Settings Frosted Glass base
-            Color4 mainGlass = dark ? new Color4(0.07f, 0.09f, 0.14f, 0.02f) : new Color4(0.95f, 0.97f, 1f, 0.06f);
+            // Crisp Windows 11 Fluent Settings base + subtle sidebar tint
+            Color4 mainGlass = dark ? new Color4(0.06f, 0.06f, 0.06f, 0.02f) : new Color4(0.96f, 0.96f, 0.96f, 0.06f);
             Color4 sidebarGlass = dark ? new Color4(1f, 1f, 1f, 0.025f) : new Color4(1f, 1f, 1f, 0.14f);
-            Color4 hairline = dark ? new Color4(1f, 1f, 1f, 0.10f) : new Color4(0f, 0f, 0f, 0.08f);
+            Color4 hairline = dark ? new Color4(1f, 1f, 1f, 0.09f) : new Color4(0f, 0f, 0f, 0.08f);
 
             using (var bg = dc.CreateSolidColorBrush(mainGlass))
-                dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(0.5f, 0.5f, w - 1f, h - 1f), 17.5f, 17.5f), bg);
+                dc.FillRoundedRectangle(new RoundedRectangle(new RectangleF(0.5f, 0.5f, w - 1f, h - 1f), 9.5f, 9.5f), bg);
 
             // Frosted left sidebar panel (clipped cleanly to left half)
-            using (var clipGeo = _d2d.D2DFactory.CreateRoundedRectangleGeometry(new RoundedRectangle(new RectangleF(1f, 1f, w - 2f, h - 2f), 17f, 17f)))
+            using (var clipGeo = _d2d.D2DFactory.CreateRoundedRectangleGeometry(new RoundedRectangle(new RectangleF(1f, 1f, w - 2f, h - 2f), 9f, 9f)))
             {
                 var lp = new LayerParameters1
                 {
@@ -242,60 +242,58 @@ internal sealed class GlassSettingsWindow : IDisposable
 
     private void DrawTrafficLightsAndSidebar(ID2D1DeviceContext dc, float w, bool dark, Color4 primary, Color4 secondary, Color4 accent)
     {
-        // Clean harmonized top-right Windows-style window controls (Minimize '—' & Close '✕')
-        const float btnSize = 28f;
-        const float btnY = 16f;
-        var closeRect = new RectangleF(w - 16f - btnSize, btnY, btnSize, btnSize);
-        var minRect = new RectangleF(closeRect.X - 8f - btnSize, btnY, btnSize, btnSize);
+        // Authentic Windows 11 top-right window controls (Minimize '—' & Close '✕')
+        const float btnW = 34f;
+        const float btnH = 28f;
+        const float btnY = 12f;
+        var closeRect = new RectangleF(w - 12f - btnW, btnY, btnW, btnH);
+        var minRect = new RectangleF(closeRect.X - 4f - btnW, btnY, btnW, btnH);
 
         _hits.Add(new ControlHit("min_win", minRect, "btn", OnClick: () => NativeWin32.ShowWindow(Hwnd, NativeWin32.SW_MINIMIZE)));
         _hits.Add(new ControlHit("close", closeRect, "btn", OnClick: Close));
 
         bool minHover = _hoveredControlId == "min_win";
-        Color4 minBg = dark
-            ? new Color4(1f, 1f, 1f, minHover ? 0.14f : 0.06f)
-            : new Color4(0f, 0f, 0f, minHover ? 0.10f : 0.05f);
-        using (var mb = dc.CreateSolidColorBrush(minBg))
-            dc.FillEllipse(new Ellipse(new Vector2(minRect.X + btnSize * 0.5f, minRect.Y + btnSize * 0.5f), btnSize * 0.5f, btnSize * 0.5f), mb);
+        if (minHover)
+        {
+            using var mb = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.09f) : new Color4(0f, 0f, 0f, 0.06f));
+            dc.FillRoundedRectangle(new RoundedRectangle(minRect, 5f, 5f), mb);
+        }
         using (var mLine = dc.CreateSolidColorBrush(minHover ? primary : secondary))
             dc.DrawLine(
-                new Vector2(minRect.X + 9f, minRect.Y + btnSize * 0.5f),
-                new Vector2(minRect.Right - 9f, minRect.Y + btnSize * 0.5f),
-                mLine, 1.5f);
+                new Vector2(minRect.X + 12f, minRect.Y + btnH * 0.5f),
+                new Vector2(minRect.Right - 12f, minRect.Y + btnH * 0.5f),
+                mLine, 1.3f);
 
         bool closeHover = _hoveredControlId == "close";
-        Color4 closeBg = closeHover
-            ? new Color4(0.95f, 0.27f, 0.25f, 0.94f)
-            : (dark ? new Color4(1f, 1f, 1f, 0.06f) : new Color4(0f, 0f, 0f, 0.05f));
-        using (var cb = dc.CreateSolidColorBrush(closeBg))
-            dc.FillEllipse(new Ellipse(new Vector2(closeRect.X + btnSize * 0.5f, closeRect.Y + btnSize * 0.5f), btnSize * 0.5f, btnSize * 0.5f), cb);
+        if (closeHover)
+        {
+            using var cb = dc.CreateSolidColorBrush(new Color4(0.77f, 0.17f, 0.11f, 0.96f)); // Win11 #C42B1C
+            dc.FillRoundedRectangle(new RoundedRectangle(closeRect, 5f, 5f), cb);
+        }
         using (var xBrush = dc.CreateSolidColorBrush(closeHover ? new Color4(1f, 1f, 1f, 0.98f) : secondary))
         {
-            float cx = closeRect.X + btnSize * 0.5f;
-            float cy = closeRect.Y + btnSize * 0.5f;
-            dc.DrawLine(new Vector2(cx - 4.2f, cy - 4.2f), new Vector2(cx + 4.2f, cy + 4.2f), xBrush, 1.55f);
-            dc.DrawLine(new Vector2(cx + 4.2f, cy - 4.2f), new Vector2(cx - 4.2f, cy + 4.2f), xBrush, 1.55f);
+            float cx = closeRect.X + btnW * 0.5f;
+            float cy = closeRect.Y + btnH * 0.5f;
+            dc.DrawLine(new Vector2(cx - 4.4f, cy - 4.4f), new Vector2(cx + 4.4f, cy + 4.4f), xBrush, 1.35f);
+            dc.DrawLine(new Vector2(cx + 4.4f, cy - 4.4f), new Vector2(cx - 4.4f, cy + 4.4f), xBrush, 1.35f);
         }
 
         // Sidebar Header (cleanly aligned with right-panel section title!)
         using var pBrush = dc.CreateSolidColorBrush(primary);
         using var sBrush = dc.CreateSolidColorBrush(secondary);
+        using var accBrush = dc.CreateSolidColorBrush(accent);
+        using var dimTabBrush = dc.CreateSolidColorBrush(dark ? new Color4(0.92f, 0.93f, 0.96f, 0.86f) : new Color4(0.14f, 0.16f, 0.20f, 0.86f));
         _sectionFont.TextAlignment = TextAlignment.Leading;
         dc.DrawText("Réglages GlassBar", _sectionFont, new Vortice.Mathematics.Rect(18f, 22f, SidebarW - 28f, 22f), sBrush);
 
-        (string Name, Color4 BadgeCol)[] tabs =
-        [
-            ("Apparence", new Color4(0.36f, 0.38f, 0.96f, 1f)),
-            ("Dock & Écrans", new Color4(0.04f, 0.56f, 0.98f, 1f)),
-            ("Applications", new Color4(0.66f, 0.34f, 0.96f, 1f)),
-            ("Widgets", new Color4(0.18f, 0.78f, 0.42f, 1f)),
-            ("Système", new Color4(0.96f, 0.56f, 0.14f, 1f))
-        ];
+        string[] tabs = ["Apparence", "Dock & Écrans", "Applications", "Widgets", "Système"];
 
-        // Gliding 144Hz active tab highlight pill behind sidebar items
+        // Authentic Windows 11 Settings gliding sidebar selection plate + left accent pill indicator!
         var glidePillRect = new RectangleF(10f, _sidebarPillY, SidebarW - 20f, 36f);
-        using (var selBrush = dc.CreateSolidColorBrush(new Color4(accent.R, accent.G, accent.B, dark ? 0.78f : 0.88f)))
-            dc.FillRoundedRectangle(new RoundedRectangle(glidePillRect, 10f, 10f), selBrush);
+        using (var selBrush = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.085f) : new Color4(0f, 0f, 0f, 0.06f)))
+            dc.FillRoundedRectangle(new RoundedRectangle(glidePillRect, 6f, 6f), selBrush);
+        var indicatorRect = new RectangleF(glidePillRect.X, glidePillRect.Y + 9f, 3.2f, 18f);
+        dc.FillRoundedRectangle(new RoundedRectangle(indicatorRect, 1.6f, 1.6f), accBrush);
 
         float y = 58f;
         for (int i = 0; i < tabs.Length; i++)
@@ -319,24 +317,19 @@ internal sealed class GlassSettingsWindow : IDisposable
 
             if (!selected && hovered)
             {
-                using var hovBrush = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.08f) : new Color4(0f, 0f, 0f, 0.06f));
-                dc.FillRoundedRectangle(new RoundedRectangle(rowRect, 10f, 10f), hovBrush);
+                using var hovBrush = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.06f) : new Color4(0f, 0f, 0f, 0.045f));
+                dc.FillRoundedRectangle(new RoundedRectangle(rowRect, 6f, 6f), hovBrush);
             }
 
-            // macOS rounded square icon badge with crisp native Direct2D vector glyph
-            var iconRect = new RectangleF(rowRect.X + 8f, rowRect.Y + 7f, 22f, 22f);
-            using (var badge = dc.CreateSolidColorBrush(selected ? new Color4(1f, 1f, 1f, 0.24f) : tabs[i].BadgeCol))
-                dc.FillRoundedRectangle(new RoundedRectangle(iconRect, 6f, 6f), badge);
-
-            using var whiteBrush = dc.CreateSolidColorBrush(new Color4(1f, 1f, 1f, 0.98f));
-            float accLuma = 0.299f * accent.R + 0.587f * accent.G + 0.114f * accent.B;
-            using var activeLabelBrush = dc.CreateSolidColorBrush(accLuma > 0.72f ? new Color4(0.08f, 0.09f, 0.12f, 0.96f) : new Color4(1f, 1f, 1f, 0.98f));
-            DrawSidebarBadgeIcon(dc, i, iconRect.X + iconRect.Width * 0.5f, iconRect.Y + iconRect.Height * 0.5f, selected ? activeLabelBrush : whiteBrush);
+            // Crisp Windows 11 Fluent vector icon (accent-tinted when selected, clean neutral otherwise)
+            float icx = rowRect.X + 20f;
+            float icy = rowRect.Y + rowRect.Height * 0.5f;
+            DrawSidebarBadgeIcon(dc, i, icx, icy, selected ? accBrush : (hovered ? pBrush : sBrush));
 
             _sidebarFont.TextAlignment = TextAlignment.Leading;
-            dc.DrawText(tabs[i].Name, _sidebarFont,
-                new Vortice.Mathematics.Rect(iconRect.Right + 10f, rowRect.Y, rowRect.Width - 44f, rowRect.Height),
-                selected ? activeLabelBrush : pBrush);
+            dc.DrawText(tabs[i], _sidebarFont,
+                new Vortice.Mathematics.Rect(rowRect.X + 38f, rowRect.Y, rowRect.Width - 44f, rowRect.Height),
+                selected || hovered ? pBrush : dimTabBrush);
 
             y += 40f;
         }
@@ -568,10 +561,10 @@ internal sealed class GlassSettingsWindow : IDisposable
         DrawRowLabel(dc, x + 14f, preRowY, 175f, topRowH, "Style de verre", primary);
         (string Id, string Label, float Blur, float Frost, float DockOp, float MenuOp)[] presets =
         [
-            ("pre_cristal", "Cristal", 16f, 22f, 14f, 52f),
-            ("pre_givre",   "Givré",   34f, 68f, 24f, 74f),
-            ("pre_fume",    "Fumé",    26f, 34f, 38f, 84f),
-            ("pre_onyx",    "Onyx",    18f, 12f, 74f, 94f)
+            ("pre_cristal", "Cristal", 14f,  8f, 10f, 14f),
+            ("pre_givre",   "Givré",   24f, 34f, 18f, 26f),
+            ("pre_fume",    "Fumé",    22f, 16f, 28f, 42f),
+            ("pre_onyx",    "Onyx",    16f,  8f, 62f, 74f)
         ];
         float pillW = 74f;
         float pillGap = 6f;
@@ -618,7 +611,7 @@ internal sealed class GlassSettingsWindow : IDisposable
         DrawRowDivider(dc, x, y + rH * 3, w, dark);
 
         DrawSliderRow(dc, x, y + rH * 3, w, rH, "menuop", "Opacité fond noir (Menus)", $"{_settings.MenuBackgroundOpacityPercent:0} %",
-            _settings.MenuBackgroundOpacityPercent, 10f, 98f, dark, primary, secondary, accent,
+            _settings.MenuBackgroundOpacityPercent, 0f, 95f, dark, primary, secondary, accent,
             v => { float r = MathF.Round(v); if (MathF.Abs(r - _settings.MenuBackgroundOpacityPercent) >= 0.5f) { _settings.MenuBackgroundOpacityPercent = r; _onAppearanceChanged(); } });
         DrawRowDivider(dc, x, y + rH * 4, w, dark);
 
@@ -787,15 +780,15 @@ internal sealed class GlassSettingsWindow : IDisposable
         float notifCardH = rH * 3 + soundRowH + volRowH;
         DrawGroupedCardBackground(dc, x, y, w, notifCardH, dark);
 
-        DrawToggleRow(dc, x, y, w, rH, "w_calnotif", "Rappels Agenda macOS (15 min avant)", _settings.EnableCalendarNotifications, dark, primary, macGreen,
+        DrawToggleRow(dc, x, y, w, rH, "w_calnotif", "Rappels Agenda (15 min avant · avec son GlassBar)", _settings.EnableCalendarNotifications, dark, primary, macGreen,
             () => { _settings.EnableCalendarNotifications = !_settings.EnableCalendarNotifications; _settings.Save(); Redraw(); });
         DrawRowDivider(dc, x, y + rH, w, dark);
 
-        DrawToggleRow(dc, x, y + rH, w, rH, "w_appnotif", "Bannières macOS pour nouveaux messages (Discord…)", _settings.EnableAppUnreadBanners, dark, primary, macGreen,
+        DrawToggleRow(dc, x, y + rH, w, rH, "w_appnotif", "Bannières GlassBar pour apps (OFF = notifs Windows seules)", _settings.EnableAppUnreadBanners, dark, primary, macGreen,
             () => { _settings.EnableAppUnreadBanners = !_settings.EnableAppUnreadBanners; _settings.Save(); Redraw(); });
         DrawRowDivider(dc, x, y + rH * 2, w, dark);
 
-        DrawToggleRow(dc, x, y + rH * 2, w, rH, "w_dnd", "Ne pas déranger (silencieux)", _settings.DoNotDisturb, dark, primary, macGreen,
+        DrawToggleRow(dc, x, y + rH * 2, w, rH, "w_dnd", "Ne pas déranger (couper bannières et sons GlassBar)", _settings.DoNotDisturb, dark, primary, macGreen,
             () => { _settings.DoNotDisturb = !_settings.DoNotDisturb; _settings.Save(); _onAppearanceChanged(); });
         DrawRowDivider(dc, x, y + rH * 3, w, dark);
 
@@ -820,7 +813,7 @@ internal sealed class GlassSettingsWindow : IDisposable
             float px = pillsRight - pillsTotalW + i * (pillW + pillGap);
             var pr = new RectangleF(px, pillY, pillW, pillH);
             string hitId = $"nsound_{preset.Id}";
-            bool isSel = _settings.NotificationSound.Equals(preset.Id, StringComparison.OrdinalIgnoreCase);
+            bool isSel = MacNotificationSound.NormalizeSoundId(_settings.NotificationSound).Equals(preset.Id, StringComparison.OrdinalIgnoreCase);
             bool isHov = _hoveredControlId == hitId;
 
             _hits.Add(new ControlHit(hitId, pr, "btn", OnClick: () =>
@@ -870,13 +863,15 @@ internal sealed class GlassSettingsWindow : IDisposable
         DrawPillButton(dc, x + w - 138f, y + 6f, 124f, 26f, "test_notif", "Tester la notif", dark, primary, true,
             () => _onTestCalendarToast());
 
-        DrawPillButton(dc, x + 14f, y + 42f, 224f, 32f, "cal_paste", "Coller un lien iCal (.ics)", dark, primary, false, () =>
+        DrawPillButton(dc, x + 14f, y + 42f, 184f, 32f, "cal_paste", "Coller un lien iCal (.ics)", dark, primary, false, () =>
         {
             _onPasteCalendarIcs();
             Redraw();
         });
-        DrawPillButton(dc, x + 248f, y + 42f, 196f, 32f, "cal_open", "Ouvrir Google Calendar", dark, primary, false,
+        DrawPillButton(dc, x + 206f, y + 42f, 166f, 32f, "cal_open", "Google Calendar", dark, primary, false,
             () => ShellActions.OpenSettingsUri("https://calendar.google.com/calendar/u/0/r/settings"));
+        DrawPillButton(dc, x + 380f, y + 42f, 146f, 32f, "win_notif_set", "Notifs Windows", dark, primary, false,
+            () => ShellActions.OpenSettingsUri("ms-settings:notifications"));
     }
 
     private void DrawSystemTab(ID2D1DeviceContext dc, float x, float y, float w, bool dark, Color4 primary, Color4 secondary, Color4 accent, Color4 macGreen, Color4 macRed)
@@ -930,9 +925,9 @@ internal sealed class GlassSettingsWindow : IDisposable
     private void DrawGroupedCardBackground(ID2D1DeviceContext dc, float x, float y, float w, float h, bool dark)
     {
         var rect = new RectangleF(x, y, w, h);
-        using var bg = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.055f) : new Color4(1f, 1f, 1f, 0.44f));
-        using var rim = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.11f) : new Color4(0f, 0f, 0f, 0.08f));
-        var rr = new RoundedRectangle(rect, 12f, 12f);
+        using var bg = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.05f) : new Color4(1f, 1f, 1f, 0.44f));
+        using var rim = dc.CreateSolidColorBrush(dark ? new Color4(1f, 1f, 1f, 0.09f) : new Color4(0f, 0f, 0f, 0.08f));
+        var rr = new RoundedRectangle(rect, 7f, 7f);
         dc.FillRoundedRectangle(rr, bg);
         dc.DrawRoundedRectangle(rr, rim, 0.8f);
     }
@@ -1062,7 +1057,7 @@ internal sealed class GlassSettingsWindow : IDisposable
 
         using var bg = dc.CreateSolidColorBrush(bgCol);
         using var rim = dc.CreateSolidColorBrush(rimCol);
-        var rr = new RoundedRectangle(rect, 9f, 9f);
+        var rr = new RoundedRectangle(rect, 5.5f, 5.5f);
         dc.FillRoundedRectangle(rr, bg);
         dc.DrawRoundedRectangle(rr, rim, 0.8f);
 

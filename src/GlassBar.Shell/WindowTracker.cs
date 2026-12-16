@@ -181,10 +181,48 @@ public sealed class WindowTracker : IDisposable
         return false;
     }
 
+    private static readonly Regex SlackMentionCountRegex = new(@"\b(\d{1,4})\s+(?:mentions?|messages?\s+directs?|direct\s+messages?|dm)\b", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
     private static AppBadgeInfo ParseNotificationBadge(string processName, string title, bool isFlashing)
     {
         if (!IsBadgeEligibleApp(processName, title))
             return default;
+
+        bool isSlack = processName.Equals("slack", StringComparison.OrdinalIgnoreCase) ||
+                       title.EndsWith("- Slack", StringComparison.OrdinalIgnoreCase) ||
+                       title.EndsWith("| Slack", StringComparison.OrdinalIgnoreCase) ||
+                       title.StartsWith("Slack |", StringComparison.OrdinalIgnoreCase);
+
+        if (isSlack)
+        {
+            // Slack puts "* " / "• " or "N new items" for regular unread channel noise.
+            // Only treat @mentions and Direct Messages as alerts:
+            //   - Leading numeric badge "(1)" / "[1]"
+            //   - Explicit "!" prefix (Slack's mention/DM title marker)
+            //   - Explicit mention/DM wording
+            //   - Taskbar window flash (HSHELL_FLASH, fired only on mentions/DMs)
+            int slackCount = 0;
+            bool hasSlackMentionMarker = false;
+            if (!string.IsNullOrWhiteSpace(title))
+            {
+                Match m = LeadingCountRegex.Match(title);
+                if (!m.Success) m = SlackMentionCountRegex.Match(title);
+                if (m.Success && int.TryParse(m.Groups[1].Value, out int parsed) && parsed > 0)
+                    slackCount = Math.Min(parsed, 999);
+
+                string trimmedSlack = title.TrimStart();
+                if (trimmedSlack.StartsWith("! ", StringComparison.Ordinal) ||
+                    trimmedSlack.StartsWith("!", StringComparison.Ordinal) && trimmedSlack.Length > 1 && char.IsWhiteSpace(trimmedSlack[1]))
+                {
+                    hasSlackMentionMarker = true;
+                }
+            }
+
+            if (slackCount > 0)
+                return new AppBadgeInfo(slackCount, true);
+
+            return new AppBadgeInfo(0, hasSlackMentionMarker || isFlashing);
+        }
 
         int count = 0;
         if (!string.IsNullOrWhiteSpace(title))
@@ -520,7 +558,7 @@ public sealed class WindowTracker : IDisposable
             return;
 
         if (NativeWin32.IsIconic(hwnd))
-            NativeWin32.ShowWindow(hwnd, NativeWin32.SW_RESTORE);
+            NativeWin32.ShowWindowAsync(hwnd, NativeWin32.SW_RESTORE);
         NativeWin32.SetForegroundWindow(hwnd);
     }
 
@@ -532,12 +570,12 @@ public sealed class WindowTracker : IDisposable
         nint foreground = NativeWin32.GetForegroundWindow();
         if (hwnd == foreground && !NativeWin32.IsIconic(hwnd))
         {
-            NativeWin32.ShowWindow(hwnd, NativeWin32.SW_MINIMIZE);
+            NativeWin32.ShowWindowAsync(hwnd, NativeWin32.SW_MINIMIZE);
         }
         else
         {
             if (NativeWin32.IsIconic(hwnd))
-                NativeWin32.ShowWindow(hwnd, NativeWin32.SW_RESTORE);
+                NativeWin32.ShowWindowAsync(hwnd, NativeWin32.SW_RESTORE);
             NativeWin32.SetForegroundWindow(hwnd);
         }
     }
