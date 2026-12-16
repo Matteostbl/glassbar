@@ -336,7 +336,7 @@ internal sealed class GlassSettingsWindow : IDisposable
 
         // Subtle version footer at bottom of sidebar
         _subFont.TextAlignment = TextAlignment.Leading;
-        dc.DrawText("GlassBar · Windows 11", _subFont, new Vortice.Mathematics.Rect(18f, CardH - 28f, SidebarW - 28f, 18f), sBrush);
+        dc.DrawText($"GlassBar {AppUpdates.Current}", _subFont, new Vortice.Mathematics.Rect(18f, CardH - 28f, SidebarW - 28f, 18f), sBrush);
     }
 
     private static void DrawSidebarBadgeIcon(ID2D1DeviceContext dc, int tabIndex, float cx, float cy, ID2D1Brush brush)
@@ -913,6 +913,8 @@ internal sealed class GlassSettingsWindow : IDisposable
         });
 
         y += 46f * 2 + 24f;
+        DrawPillButton(dc, x + w - 208f, y, 208f, 36f, "check_updates", "Vérifier les mises à jour", dark, primary, false,
+            () => { _ = Task.Run(() => AppUpdates.CheckAsync(true)); });
         DrawPillButton(dc, x, y, 260f, 36f, "quit_app", "Quitter GlassBar & restaurer Windows", dark, macRed, false, () =>
         {
             Close();

@@ -185,6 +185,7 @@ internal static class Program
 
             Log(logPath, $"GlassBar macOS/iOS Glassmorphism started on {WindowsByHwnd.Count} monitor(s) with {_pinnedStore.Items.Count} fixed pinned apps.");
 
+            _ = AppUpdates.MonitorAsync(_messageHwnd);
             while (HostWin32.GetMessageW(out var msg, 0, 0, 0) > 0)
             {
                 HostWin32.TranslateMessage(ref msg);
@@ -2752,6 +2753,7 @@ internal static class Program
                     RebuildMonitorBars();
                     return 0;
 
+                case AppUpdates.QuitForUpdate:
                 case HostWin32.WM_HOTKEY when (int)wParam == ExitHotKeyId || (int)wParam == RestoreHotKeyId:
                     HostWin32.PostQuitMessage(0);
                     return 0;

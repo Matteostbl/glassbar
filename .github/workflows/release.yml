@@ -1,0 +1,46 @@
+name: GlassBar Windows
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: glassbar-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build and package Windows x64
+        shell: pwsh
+        run: |
+          $version = "0.2.$env:GITHUB_RUN_NUMBER"
+          foreach ($project in 'Host','Watchdog') {
+            dotnet publish "src/GlassBar.$project" -c Release -r win-x64 --self-contained true -o publish "-p:Version=$version" -p:DebugType=None
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          foreach ($file in 'GlassBar.Host.exe','GlassBar.Watchdog.exe','themes/liquid-glass-dark.json','fonts/Outfit.ttf') {
+            if (!(Test-Path "publish/$file")) { throw "Missing $file" }
+          }
+          $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $compiler)) { choco install innosetup -y --no-progress }
+          & $compiler "/DBuildVersion=$version" GlassBar.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "VERSION=$version" >> $env:GITHUB_ENV
+      - name: Publish installer
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $head = gh api "repos/$env:GITHUB_REPOSITORY/commits/main" --jq .sha
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ($head -ne $env:GITHUB_SHA) { throw 'Superseded build' }
+          gh release create "v$env:VERSION" artifacts/GlassBar-Setup.exe --target $env:GITHUB_SHA --title "GlassBar $env:VERSION" --generate-notes --latest
